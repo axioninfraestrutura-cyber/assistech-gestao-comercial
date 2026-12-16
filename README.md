@@ -70,3 +70,23 @@ Para os links de confirmação de e-mail e de troca de senha abrirem o sistema, 
 
 - **Site URL**: o endereço do GitHub Pages
 - **Redirect URLs**: o endereço do GitHub Pages e `http://localhost:8080`
+
+## Qualificação dos leads
+
+Cada lead recebe uma **pontuação de 0 a 100** e uma faixa (**A** ≥ 70 · **B** ≥ 55 · **C** ≥ 40 · **D** < 40), calculada no banco
+(`supabase/004_qualificacao.sql`) sempre que o lead é salvo. A nota considera:
+
+- dados públicos da Receita Federal do CNPJ: porte, capital social, tempo de mercado, natureza jurídica, situação cadastral e MEI;
+- aderência do segmento às ofertas da Assistech (indústria, saúde, educação, logística e escritórios pontuam mais);
+- base de origem, prioridade, dados de contato e etapa do funil.
+
+Passe o mouse sobre o selo de qualificação para ver os motivos; a ficha do lead mostra os dados da Receita.
+
+## Assistente (botão "Assistente" no canto)
+
+O chat usa o **Claude** (API da Anthropic) por meio da Edge Function `assistente` (`supabase/functions/assistente`).
+Ele consulta e, quando você pede, atualiza os leads e a agenda, sempre com as permissões do usuário logado.
+
+Para ativar, um administrador cadastra a chave da API da Anthropic no Supabase:
+**Project Settings → Edge Functions → Secrets → Add new secret**, nome `ANTHROPIC_API_KEY`.
+A chave é criada em https://console.anthropic.com (o uso é cobrado pela Anthropic, separado do plano do Claude).
