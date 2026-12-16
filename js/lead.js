@@ -1,0 +1,360 @@
+// Painel de detalhe do lead, cadastro e modais de atividade
+const Lead = {
+  atual: null,
+  aoMudar: null,
+  aba: 'resumo',
+
+  fechar() {
+    $('#painel').classList.add('hidden'); $('#painel-fundo').classList.add('hidden');
+    $('#painel').innerHTML = '';
+    if (this.mudou && this.aoMudar) this.aoMudar();
+    this.atual = null; this.mudou = false;
+  },
+
+  async abrir(id, aoMudar) {
+    if (aoMudar) this.aoMudar = aoMudar; else if (!this.atual) this.aoMudar = () => App.recarregar && App.recarregar();
+    $('#painel').classList.remove('hidden'); $('#painel-fundo').classList.remove('hidden');
+    if (!this.atual || this.atual.lead.id !== id) $('#painel').innerHTML = '<div class="carregando" style="margin-top:80px">Carregando lead…</div>';
+    try {
+      this.atual = await Dados.obterLead(id);
+      this.render();
+    } catch (e) { erro(e); this.fechar(); }
+  },
+  async recarregar() { this.mudou = true; await this.abrir(this.atual.lead.id); },
+
+  render() {
+    const { lead: l, contatos, atividades, historico } = this.atual;
+    const idx = ETAPAS.indexOf(l.etapa);
+    const wa = linkWhats(l.whatsapp || l.telefone);
+    const p = $('#painel');
+    p.innerHTML = `
+      <div class="painel-topo">
+        <button class="btn-icone fechar" id="pl-fechar" title="Fechar">✕</button>
+        <h2>${esc(l.empresa)}</h2>
+        <div class="sub">${esc([l.nome_fantasia, l.segmento, l.categoria, l.cnpj ? 'CNPJ ' + l.cnpj : null].filter(Boolean).join(' · '))}</div>
+        <div class="painel-acoes">
+          ${l.telefone ? `<a class="btn btn-sm" href="tel:${esc(soDigitos(l.telefone))}">☎ ${esc(l.telefone)}</a>` : ''}
+          ${wa ? `<a class="btn btn-sm" href="${wa}" target="_blank" rel="noopener">✆ WhatsApp</a>` : ''}
+          ${l.email ? `<a class="btn btn-sm" href="mailto:${esc(l.email.split(/[;\s]/)[0])}">✉ E-mail</a>` : ''}
+          <button class="btn btn-sm" id="pl-registrar">✎ Registrar contato</button>
+          <button class="btn btn-sm" id="pl-agendar">◷ Agendar</button>
+        </div>
+      </div>
+      <div class="painel-corpo">
+        <div class="card card-pad">
+          <h3>Etapa do funil <span class="muted small" style="font-weight:500">${esc(ETAPA_DESC[l.etapa] || '')}</span></h3>
+          <div class="passos">
+            ${ETAPAS.map((e, i) => `<div class="passo ${i < idx && l.etapa !== 'Perdido' ? 'feito' : ''} ${i === idx ? 'atual' : ''} ${e === 'Perdido' ? 'perdido' : ''} ${e === 'Fechado' ? 'fechado' : ''}"
+              data-etapa="${e}" title="${esc(ETAPA_DESC[e])}">${e}</div>`).join('')}
+          </div>
+          ${l.etapa === 'Perdido' && l.motivo_perda ? `<p class="small" style="margin:10px 0 0"><strong>Motivo da perda:</strong> ${esc(l.motivo_perda)}</p>` : ''}
+        </div>
+
+        <div class="card card-pad">
+          <h3>Próximo passo</h3>
+          <div class="grid-form">
+            <label class="campo">Situação do contato<select id="pp-situacao">${opcoes(SITUACOES, l.situacao, '—')}</select></label>
+            <label class="campo">Responsável<select id="pp-resp">${opcoes(Dados.opcoesResponsavel(), l.responsavel_id, l.responsavel_nome ? l.responsavel_nome + ' (planilha)' : '— sem responsável —')}</select></label>
+            <label class="campo">Próxima ação<input id="pp-acao" list="dl-acoes" value="${esc(l.proxima_acao || '')}" placeholder="Ex.: Ligar novamente"></label>
+            <label class="campo">Data da próxima ação<input type="datetime-local" id="pp-data" value="${paraInputDT(l.data_proxima_acao)}"></label>
+            <label class="campo">Prioridade<select id="pp-prio">${opcoes(['A', 'B', 'C'], l.prioridade, '—')}</select></label>
+            <label class="campo">Valor estimado (R$)<input type="number" step="0.01" min="0" id="pp-valor" value="${l.valor_estimado ?? ''}"></label>
+          </div>
+          <datalist id="dl-acoes">${PROXIMAS_ACOES.map(a => `<option value="${esc(a)}">`).join('')}</datalist>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px;flex-wrap:wrap">
+            <span class="small muted">Último contato: <strong>${l.data_ultimo_contato ? fmtDataHora(l.data_ultimo_contato) : 'nunca'}</strong>
+              · Primeiro contato: <strong>${fmtData(l.data_primeiro_contato)}</strong></span>
+            <span style="display:flex;gap:8px">
+              <button class="btn btn-sm" id="pp-criar-ativ" title="Cria uma atividade na agenda com esta ação e data">+ Pôr na agenda</button>
+              <button class="btn btn-primario btn-sm" id="pp-salvar">Salvar próximo passo</button>
+            </span>
+          </div>
+        </div>
+
+        <div class="card card-pad">
+          <div class="abas">
+            ${[['resumo', 'Observações e histórico (' + historico.length + ')'], ['atividades', 'Agenda (' + atividades.length + ')'], ['dados', 'Dados da empresa'], ['contatos', 'Contatos (' + (contatos.length + (l.contato_nome ? 1 : 0)) + ')']]
+              .map(([k, t]) => `<div class="aba ${this.aba === k ? 'ativa' : ''}" data-aba="${k}">${t}</div>`).join('')}
+          </div>
+          <div id="aba-conteudo"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between" class="small muted">
+          <span>Origem: ${esc(l.base_origem || '—')} · Criado ${fmtData(l.created_at)} · Atualizado ${relativo(l.updated_at)}</span>
+          <a class="link" id="pl-excluir" style="color:var(--vermelho)">Excluir lead</a>
+        </div>
+      </div>`;
+
+    $('#pl-fechar').onclick = () => this.fechar();
+    $('#pl-registrar').onclick = () => this.modalRegistrar();
+    $('#pl-agendar').onclick = () => this.modalAtividade({ lead_id: l.id, leads: { empresa: l.empresa } }, () => this.recarregar());
+    $('#pl-excluir').onclick = async () => {
+      if (!confirm(`Excluir definitivamente o lead "${l.empresa}" com todo o histórico e agenda? Esta ação não pode ser desfeita.`)) return;
+      try { await Dados.excluirLead(l.id); toast('Lead excluído'); this.mudou = true; this.fechar(); } catch (e) { erro(e); }
+    };
+    $$('.passo', p).forEach(el => el.onclick = () => this.mudarEtapa(el.dataset.etapa));
+    $$('.aba', p).forEach(el => el.onclick = () => { this.aba = el.dataset.aba; $$('.aba', p).forEach(a => a.classList.toggle('ativa', a === el)); this.renderAba(); });
+    $('#pp-salvar').onclick = () => this.salvarProximo();
+    $('#pp-criar-ativ').onclick = () => {
+      const data = deInputDT($('#pp-data').value) || new Date(Date.now() + 86400000).toISOString();
+      const acao = $('#pp-acao').value || 'Follow-up';
+      const tipo = /whats/i.test(acao) ? 'WhatsApp' : /e-?mail/i.test(acao) ? 'E-mail' : /reuni/i.test(acao) ? 'Reunião' : /proposta/i.test(acao) ? 'Proposta' : /visit/i.test(acao) ? 'Visita' : /lig/i.test(acao) ? 'Ligação' : 'Follow-up';
+      this.modalAtividade({ lead_id: l.id, leads: { empresa: l.empresa }, titulo: acao, tipo, data_hora: data, responsavel_id: $('#pp-resp').value || Estado.usuario.id }, () => this.recarregar());
+    };
+    this.renderAba();
+  },
+
+  renderAba() {
+    const { lead: l, contatos, atividades, historico } = this.atual;
+    const box = $('#aba-conteudo');
+    if (this.aba === 'resumo') {
+      box.innerHTML = `
+        <label class="campo">Nova observação
+          <textarea id="obs-texto" placeholder="Registre necessidades, objeções, valores, decisões…"></textarea></label>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin:8px 0 18px">
+          <select id="obs-tipo" style="width:auto">${opcoes(['Nota', 'Ligação', 'WhatsApp', 'E-mail', 'Reunião', 'Visita'], 'Nota')}</select>
+          <button class="btn btn-primario btn-sm" id="obs-salvar">Adicionar</button></div>
+        ${l.observacoes ? `<div class="msg" style="background:var(--roxo-claro);margin:0 0 14px"><strong>Resumo do lead:</strong> ${esc(l.observacoes)}</div>` : ''}
+        <div class="timeline">${historico.length ? historico.map(h => `
+          <div class="tl-item"><div class="tl-ico">${TIPO_ICO[h.tipo] || '•'}</div>
+            <div><div class="quando">${fmtDataHora(h.created_at)} · ${esc(h.tipo)} · ${esc(Dados.nomeUsuario(h.autor_id) || 'Sistema')}
+              ${h.autor_id === Estado.usuario.id && h.tipo === 'Nota' ? ` · <a class="link" data-del-hist="${h.id}">excluir</a>` : ''}</div>
+            <div class="texto">${esc(h.descricao)}</div></div></div>`).join('') : '<div class="vazio">Sem histórico.</div>'}</div>`;
+      $('#obs-salvar').onclick = async () => {
+        const t = $('#obs-texto').value.trim(); if (!t) return;
+        const tipo = $('#obs-tipo').value;
+        try {
+          await Dados.registrar(l.id, tipo, t);
+          if (tipo !== 'Nota') await Dados.salvarLead(l.id, { data_ultimo_contato: new Date().toISOString(), data_primeiro_contato: l.data_primeiro_contato || new Date().toISOString().slice(0, 10) });
+          toast('Observação registrada'); this.recarregar();
+        } catch (e) { erro(e); }
+      };
+      $$('[data-del-hist]', box).forEach(a => a.onclick = async () => { if (confirm('Excluir esta observação?')) { await Dados.excluirHistorico(a.dataset.delHist).catch(erro); this.recarregar(); } });
+    } else if (this.aba === 'atividades') {
+      box.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn btn-primario btn-sm" id="at-nova">+ Agendar atividade</button></div>
+        ${atividades.length ? atividades.map(a => itemAtividade(a, { mostrarLead: false })).join('') : '<div class="vazio">Nenhuma atividade para este lead.</div>'}`;
+      $('#at-nova').onclick = () => $('#pl-agendar').click();
+      atividades.forEach(a => _ativCache[a.id] = a);
+      $$('[data-concluir]', box).forEach(el => el.onclick = () => this.modalConcluir(atividades.find(a => a.id == el.dataset.concluir), () => this.recarregar()));
+      $$('[data-editar-ativ]', box).forEach(el => el.onclick = () => this.modalAtividade({ ...atividades.find(a => a.id == el.dataset.editarAtiv), leads: { empresa: l.empresa } }, () => this.recarregar()));
+    } else if (this.aba === 'dados') {
+      box.innerHTML = `${this.formDados(l)}
+        <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primario btn-sm" id="dd-salvar">Salvar dados</button></div>`;
+      $('#dd-salvar').onclick = async () => {
+        try { await Dados.salvarLead(l.id, this.lerDados()); toast('Dados salvos'); this.recarregar(); } catch (e) { erro(e); }
+      };
+    } else if (this.aba === 'contatos') {
+      const todos = (l.contato_nome || l.email ? [{ id: null, nome: l.contato_nome || '(contato principal)', cargo: l.contato_cargo, telefone: l.telefone, email: l.email, principal: true }] : []).concat(contatos);
+      box.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn btn-primario btn-sm" id="ct-novo">+ Adicionar contato</button></div>
+        ${todos.length ? `<table><thead><tr><th>Nome</th><th>Cargo</th><th>Telefone</th><th>E-mail</th><th></th></tr></thead><tbody>
+        ${todos.map(c => `<tr><td><strong>${esc(c.nome)}</strong> ${c.principal ? '<span class="selo ok">principal</span>' : ''}</td><td class="small">${esc(c.cargo || '—')}</td>
+          <td class="small">${c.telefone ? `<a class="link" href="tel:${soDigitos(c.telefone)}">${esc(c.telefone)}</a>` : '—'} ${linkWhats(c.whatsapp || c.telefone) ? `<a class="link" target="_blank" rel="noopener" href="${linkWhats(c.whatsapp || c.telefone)}">✆</a>` : ''}</td>
+          <td class="small">${c.email ? `<a class="link" href="mailto:${esc(c.email.split(/[;\s]/)[0])}">${esc(c.email)}</a>` : '—'}</td>
+          <td style="white-space:nowrap">${c.id ? `<button class="btn btn-sm" data-ct-ed="${c.id}">Editar</button> <button class="btn btn-sm btn-perigo" data-ct-del="${c.id}">✕</button>` : '<span class="small muted">edite em “Dados”</span>'}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="vazio">Nenhum contato. Descubra quem decide em Compras, TI ou Administrativo.</div>'}`;
+      $('#ct-novo').onclick = () => this.modalContato({ lead_id: l.id });
+      $$('[data-ct-ed]', box).forEach(b => b.onclick = () => this.modalContato(contatos.find(c => c.id == b.dataset.ctEd)));
+      $$('[data-ct-del]', box).forEach(b => b.onclick = async () => { if (confirm('Excluir contato?')) { await Dados.excluirContato(b.dataset.ctDel).catch(erro); this.recarregar(); } });
+    }
+  },
+
+  formDados(l = {}) {
+    return `<div class="grid-form">
+      <label class="campo full">Empresa (razão social) *<input id="dd-empresa" value="${esc(l.empresa || '')}"></label>
+      <label class="campo">Nome fantasia<input id="dd-fantasia" value="${esc(l.nome_fantasia || '')}"></label>
+      <label class="campo">CNPJ<input id="dd-cnpj" value="${esc(l.cnpj || '')}"></label>
+      <label class="campo">Segmento<input id="dd-segmento" value="${esc(l.segmento || '')}"></label>
+      <label class="campo">Base / categoria<select id="dd-categoria">${opcoes(CATEGORIAS, l.categoria, '—')}</select></label>
+      <label class="campo">Contato principal<input id="dd-contato" value="${esc(l.contato_nome || '')}"></label>
+      <label class="campo">Cargo<input id="dd-cargo" value="${esc(l.contato_cargo || '')}" placeholder="Compras, TI, Administrativo…"></label>
+      <label class="campo">Telefone<input id="dd-telefone" value="${esc(l.telefone || '')}"></label>
+      <label class="campo">WhatsApp<input id="dd-whatsapp" value="${esc(l.whatsapp || '')}"></label>
+      <label class="campo">E-mail<input id="dd-email" value="${esc(l.email || '')}"></label>
+      <label class="campo">Site / fonte<input id="dd-site" value="${esc(l.site || '')}"></label>
+      <label class="campo">Bairro<input id="dd-bairro" value="${esc(l.bairro || '')}"></label>
+      <label class="campo">Cidade<input id="dd-cidade" value="${esc(l.cidade || 'Manaus/AM')}"></label>
+      <label class="campo full">Endereço<input id="dd-endereco" value="${esc(l.endereco || '')}"></label>
+      <label class="campo full">Oportunidade / produtos de interesse<input id="dd-oportunidade" list="dl-ofertas" value="${esc(l.oportunidade || '')}"></label>
+      <datalist id="dl-ofertas">${OFERTAS.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+      <label class="campo full">Resumo / observações gerais<textarea id="dd-obs">${esc(l.observacoes || '')}</textarea></label>
+    </div>`;
+  },
+  lerDados() {
+    const v = id => { const x = $('#' + id).value.trim(); return x || null; };
+    const r = { empresa: v('dd-empresa'), nome_fantasia: v('dd-fantasia'), cnpj: v('dd-cnpj'), segmento: v('dd-segmento'), categoria: v('dd-categoria'),
+      contato_nome: v('dd-contato'), contato_cargo: v('dd-cargo'), telefone: v('dd-telefone'), whatsapp: v('dd-whatsapp'), email: v('dd-email'),
+      site: v('dd-site'), bairro: v('dd-bairro'), cidade: v('dd-cidade'), endereco: v('dd-endereco'), oportunidade: v('dd-oportunidade'), observacoes: v('dd-obs') };
+    if (!r.empresa) throw new Error('Informe o nome da empresa');
+    return r;
+  },
+
+  async mudarEtapa(etapa) {
+    const l = this.atual.lead; if (etapa === l.etapa) return;
+    const campos = { etapa };
+    if (etapa === 'Perdido') { const m = prompt('Motivo da perda:', l.motivo_perda || ''); if (m === null) return; campos.motivo_perda = m || null; }
+    if (etapa !== 'Prospecção' && !l.responsavel_id && !l.responsavel_nome) campos.responsavel_id = Estado.usuario.id;
+    if (etapa === 'Contato' && !l.data_primeiro_contato) campos.data_primeiro_contato = new Date().toISOString().slice(0, 10);
+    if (etapa === 'Fechado' || etapa === 'Perdido') { campos.data_proxima_acao = null; campos.proxima_acao = null; }
+    try { await Dados.salvarLead(l.id, campos); toast(`Etapa: ${etapa}`); this.recarregar(); } catch (e) { erro(e); }
+  },
+
+  async salvarProximo() {
+    const l = this.atual.lead;
+    const campos = {
+      situacao: $('#pp-situacao').value || null,
+      proxima_acao: $('#pp-acao').value.trim() || null,
+      data_proxima_acao: deInputDT($('#pp-data').value),
+      prioridade: $('#pp-prio').value || null,
+      valor_estimado: $('#pp-valor').value === '' ? null : Number($('#pp-valor').value),
+    };
+    const resp = $('#pp-resp').value;
+    if (resp) campos.responsavel_id = resp;
+    if (l.etapa === 'Prospecção' && (campos.proxima_acao || campos.data_proxima_acao)) campos.etapa = 'Novo Lead';
+    try { await Dados.salvarLead(l.id, campos); toast('Próximo passo salvo'); this.recarregar(); } catch (e) { erro(e); }
+  },
+
+  modalRegistrar() {
+    const l = this.atual.lead;
+    abrirModal('Registrar contato com ' + l.empresa, `
+      <div class="grid-form">
+        <label class="campo">Canal<select id="rg-tipo">${opcoes(['Ligação', 'WhatsApp', 'E-mail', 'Reunião', 'Visita'], 'Ligação')}</select></label>
+        <label class="campo">Situação após o contato<select id="rg-sit">${opcoes(SITUACOES, l.situacao || 'Aguardando retorno')}</select></label>
+        <label class="campo full">O que aconteceu?<textarea id="rg-texto" placeholder="Ex.: Falei com Jorge (Compras). Pediu proposta de 10 impressoras."></textarea></label>
+        <label class="campo">Avançar etapa para<select id="rg-etapa">${opcoes(ETAPAS, l.etapa === 'Prospecção' || l.etapa === 'Novo Lead' ? 'Contato' : l.etapa)}</select></label>
+        <label class="campo">Próxima ação<input id="rg-acao" list="dl-acoes2" value="Fazer follow-up"></label>
+        <datalist id="dl-acoes2">${PROXIMAS_ACOES.map(a => `<option value="${esc(a)}">`).join('')}</datalist>
+        <label class="campo">Data da próxima ação<input type="datetime-local" id="rg-data" value="${paraInputDT(new Date(Date.now() + 2 * 86400000).setHours(9, 0, 0, 0))}"></label>
+        <label class="campo" style="flex-direction:row;align-items:center;gap:8px;margin-top:22px"><input type="checkbox" id="rg-agenda" checked style="width:auto"> Colocar a próxima ação na agenda</label>
+      </div>`, {
+      salvar: 'Registrar',
+      onSalvar: async () => {
+        const tipo = $('#rg-tipo').value, texto = $('#rg-texto').value.trim();
+        if (!texto) { toast('Descreva o contato', 'erro'); return false; }
+        const agora = new Date().toISOString();
+        await Dados.registrar(l.id, tipo, texto);
+        const campos = { situacao: $('#rg-sit').value, data_ultimo_contato: agora, proxima_acao: $('#rg-acao').value || null,
+          data_proxima_acao: deInputDT($('#rg-data').value), etapa: $('#rg-etapa').value };
+        if (!l.data_primeiro_contato) campos.data_primeiro_contato = agora.slice(0, 10);
+        if (!l.responsavel_id && !l.responsavel_nome) campos.responsavel_id = Estado.usuario.id;
+        await Dados.salvarLead(l.id, campos);
+        if ($('#rg-agenda').checked && campos.data_proxima_acao) {
+          const acao = campos.proxima_acao || 'Follow-up';
+          const t = /whats/i.test(acao) ? 'WhatsApp' : /e-?mail/i.test(acao) ? 'E-mail' : /reuni/i.test(acao) ? 'Reunião' : /proposta/i.test(acao) ? 'Proposta' : /lig/i.test(acao) ? 'Ligação' : 'Follow-up';
+          await Dados.salvarAtividade({ lead_id: l.id, tipo: t, titulo: acao, data_hora: campos.data_proxima_acao, responsavel_id: l.responsavel_id || Estado.usuario.id });
+        }
+        toast('Contato registrado'); this.recarregar();
+      }
+    });
+  },
+
+  modalContato(c) {
+    abrirModal(c.id ? 'Editar contato' : 'Novo contato', `
+      <div class="grid-form">
+        <label class="campo">Nome *<input id="ct-nome" value="${esc(c.nome || '')}"></label>
+        <label class="campo">Cargo<input id="ct-cargo" value="${esc(c.cargo || '')}"></label>
+        <label class="campo">Telefone<input id="ct-tel" value="${esc(c.telefone || '')}"></label>
+        <label class="campo">WhatsApp<input id="ct-whats" value="${esc(c.whatsapp || '')}"></label>
+        <label class="campo full">E-mail<input id="ct-email" value="${esc(c.email || '')}"></label>
+      </div>`, {
+      onSalvar: async () => {
+        const r = { lead_id: c.lead_id, nome: $('#ct-nome').value.trim(), cargo: $('#ct-cargo').value || null, telefone: $('#ct-tel').value || null,
+          whatsapp: $('#ct-whats').value || null, email: $('#ct-email').value || null };
+        if (!r.nome) { toast('Informe o nome', 'erro'); return false; }
+        if (c.id) r.id = c.id;
+        await Dados.salvarContato(r); toast('Contato salvo'); this.recarregar();
+      }
+    });
+  },
+
+  // Agendar / editar atividade. a = {id?, lead_id?, leads?:{empresa}, ...}
+  modalAtividade(a = {}, aoSalvar) {
+    const dt = a.data_hora || new Date(Date.now() + 86400000).setHours(9, 0, 0, 0);
+    const m = abrirModal(a.id ? 'Editar atividade' : 'Agendar atividade', `
+      <div class="grid-form">
+        <label class="campo full">Lead / empresa
+          <input id="av-lead-busca" placeholder="Digite para buscar a empresa…" value="${esc(a.leads?.empresa || '')}" ${a.lead_id && !a.id ? '' : ''}>
+          <input type="hidden" id="av-lead" value="${a.lead_id || ''}">
+          <div id="av-ac" class="ac-lista hidden"></div></label>
+        <label class="campo">Tipo<select id="av-tipo">${opcoes(TIPOS_ATIV, a.tipo || 'Ligação')}</select></label>
+        <label class="campo">Data e hora<input type="datetime-local" id="av-data" value="${paraInputDT(dt)}"></label>
+        <label class="campo full">Título *<input id="av-titulo" value="${esc(a.titulo || '')}" placeholder="Ex.: Ligar para Compras"></label>
+        <label class="campo">Duração (min)<input type="number" id="av-dur" value="${a.duracao_min || 30}" min="5" step="5"></label>
+        <label class="campo">Responsável<select id="av-resp">${opcoes(Dados.opcoesResponsavel(), a.responsavel_id || Estado.usuario.id)}</select></label>
+        ${a.id ? `<label class="campo">Status<select id="av-status">${opcoes(['Agendada', 'Concluída', 'Cancelada'], a.status)}</select></label>
+          <label class="campo">Resultado<input id="av-res" value="${esc(a.resultado || '')}"></label>` : ''}
+        <label class="campo full">Descrição / pauta<textarea id="av-desc">${esc(a.descricao || '')}</textarea></label>
+      </div>`, {
+      extraRodape: a.id ? `<button class="btn btn-perigo" style="margin-right:auto" id="av-excluir">Excluir</button>` : '',
+      onSalvar: async () => {
+        const r = { lead_id: Number($('#av-lead').value) || null, tipo: $('#av-tipo').value, data_hora: deInputDT($('#av-data').value),
+          titulo: $('#av-titulo').value.trim(), duracao_min: Number($('#av-dur').value) || 30, responsavel_id: $('#av-resp').value || null,
+          descricao: $('#av-desc').value || null };
+        if (!r.titulo) { toast('Informe o título', 'erro'); return false; }
+        if (!r.data_hora) { toast('Informe a data', 'erro'); return false; }
+        if (a.id) { r.id = a.id; r.status = $('#av-status').value; r.resultado = $('#av-res').value || null; }
+        await Dados.salvarAtividade(r); toast(a.id ? 'Atividade atualizada' : 'Atividade agendada');
+        if (aoSalvar) aoSalvar();
+      }
+    });
+    if (a.id) $('#av-excluir', m).onclick = async () => { if (confirm('Excluir esta atividade?')) { await Dados.excluirAtividade(a.id).catch(erro); fecharModal(); aoSalvar && aoSalvar(); } };
+    const busca = $('#av-lead-busca', m), ac = $('#av-ac', m);
+    busca.oninput = debounce(async () => {
+      $('#av-lead', m).value = '';
+      const t = busca.value.trim(); if (t.length < 2) { ac.classList.add('hidden'); return; }
+      const { data } = await Dados.buscarLeads({ q: t, ordem: 'empresa', asc: true }, 0, 12);
+      ac.innerHTML = data.map(l => `<div class="ac-item" data-id="${l.id}" data-nome="${esc(l.empresa)}"><strong>${esc(l.empresa)}</strong> <span class="muted small">${esc(l.etapa)} · ${esc(l.categoria || '')}</span></div>`).join('') || '<div class="ac-item muted">Nada encontrado</div>';
+      ac.classList.remove('hidden');
+      $$('.ac-item[data-id]', ac).forEach(it => it.onclick = () => { $('#av-lead', m).value = it.dataset.id; busca.value = it.dataset.nome; ac.classList.add('hidden');
+        if (!$('#av-titulo', m).value) $('#av-titulo', m).value = $('#av-tipo', m).value + ' — ' + it.dataset.nome; });
+    }, 300);
+  },
+
+  modalConcluir(a, aoSalvar) {
+    abrirModal('Concluir atividade', `
+      <p><strong>${esc(a.titulo)}</strong><br><span class="muted small">${esc(a.tipo)} · ${fmtDataHora(a.data_hora)}${a.leads ? ' · ' + esc(a.leads.empresa) : ''}</span></p>
+      <label class="campo">Resultado / observação<textarea id="cc-res" placeholder="Como foi? O que ficou combinado?"></textarea></label>
+      ${a.lead_id ? `<div class="grid-form" style="margin-top:12px">
+        <label class="campo">Situação do lead<select id="cc-sit">${opcoes(SITUACOES, a.leads?.situacao || 'Aguardando retorno', '— manter —')}</select></label>
+        <label class="campo">Etapa do lead<select id="cc-etapa">${opcoes(ETAPAS, a.leads?.etapa || '', '— manter —')}</select></label>
+        <label class="campo">Próxima ação<input id="cc-acao" list="dl-acoes3" placeholder="Opcional"></label>
+        <datalist id="dl-acoes3">${PROXIMAS_ACOES.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+        <label class="campo">Data da próxima ação<input type="datetime-local" id="cc-data"></label>
+      </div><p class="muted small">Se preencher a próxima ação com data, ela também entra na agenda.</p>` : ''}`, {
+      salvar: 'Concluir',
+      onSalvar: async () => {
+        await Dados.concluirAtividade(a, $('#cc-res').value.trim() || null);
+        if (a.lead_id) {
+          const campos = {};
+          if ($('#cc-sit').value) campos.situacao = $('#cc-sit').value;
+          if ($('#cc-etapa').value && $('#cc-etapa').value !== a.leads?.etapa) campos.etapa = $('#cc-etapa').value;
+          const acao = $('#cc-acao').value.trim(), data = deInputDT($('#cc-data').value);
+          if (acao || data) { campos.proxima_acao = acao || 'Follow-up'; campos.data_proxima_acao = data; }
+          else campos.data_proxima_acao = null;
+          if (Object.keys(campos).length) await Dados.salvarLead(a.lead_id, campos);
+          if (data) await Dados.salvarAtividade({ lead_id: a.lead_id, tipo: 'Follow-up', titulo: acao || 'Follow-up', data_hora: data, responsavel_id: a.responsavel_id });
+        }
+        toast('Atividade concluída');
+        if (aoSalvar) aoSalvar();
+      }
+    });
+  },
+
+  novo() {
+    abrirModal('Novo lead', this.formDados({}) + `
+      <div class="grid-form" style="margin-top:12px">
+        <label class="campo">Etapa<select id="nv-etapa">${opcoes(ETAPAS, 'Novo Lead')}</select></label>
+        <label class="campo">Prioridade<select id="nv-prio">${opcoes(['A', 'B', 'C'], 'B')}</select></label>
+      </div>`, {
+      salvar: 'Cadastrar lead',
+      onSalvar: async () => {
+        const r = this.lerDados();
+        r.etapa = $('#nv-etapa').value; r.prioridade = $('#nv-prio').value; r.base_origem = 'Cadastro manual';
+        r.responsavel_id = Estado.usuario.id;
+        const { count } = await sb.from('leads').select('id', { count: 'exact', head: true }).ilike('empresa', r.empresa);
+        if (count && !confirm(`Já existe ${count} lead com o nome "${r.empresa}". Cadastrar mesmo assim?`)) return false;
+        const l = await Dados.criarLead(r);
+        toast('Lead cadastrado'); fecharModal(); App.recarregar && App.recarregar(); this.abrir(l.id);
+        return false;
+      }
+    });
+  }
+};

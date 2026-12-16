@@ -1,0 +1,524 @@
+// Telas principais
+const Views = {};
+const vista = () => $('#vista');
+const filtroPadraoResp = () => (Estado.perfil?.papel === 'admin' ? '' : '');
+
+function seletorResponsavel(id, atual, rotuloTodos = 'Todos os responsáveis') {
+  const legados = ['Felipe'];
+  return `<select id="${id}">
+    ${opcoes([{ v: '', t: rotuloTodos }, { v: 'me', t: 'Meus leads' }, { v: 'none', t: 'Sem responsável' },
+      ...Dados.opcoesResponsavel(), ...legados.map(n => ({ v: 'nome:' + n, t: n + ' (planilha)' }))], atual)}
+  </select>`;
+}
+
+// ===================== DASHBOARD =====================
+Views.dashboard = async function () {
+  const resp = sessionStorage.getItem('dash_resp') || '';
+  vista().innerHTML = `
+    <div class="barra-filtros">${seletorResponsavel('dash-resp', resp, 'Toda a equipe')}<span class="espaco"></span>
+      <span class="muted small">Atualizado ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>
+    <div id="dash" class="carregando">Carregando indicadores…</div>`;
+  $('#dash-resp').onchange = e => { sessionStorage.setItem('dash_resp', e.target.value); Views.dashboard(); };
+
+  const agora = new Date(); const fim7 = new Date(); fim7.setDate(fim7.getDate() + 7);
+  const [r, cats, resps, proximas, vencidas, ultimas] = await Promise.all([
+    Dados.resumo(resp), Dados.porCategoria(), Dados.porResponsavel(),
+    Dados.atividadesPeriodo(inicioDoDia(), fim7, resp), Dados.atividadesVencidas(resp), Dados.ultimasInteracoes(10)
+  ]);
+  const e = r.porEtapa;
+  const total = ETAPAS.reduce((s, x) => s + (e[x] || 0), 0);
+  const noFunil = total - (e['Prospecção'] || 0);
+  const abertos = noFunil - (e['Fechado'] || 0) - (e['Perdido'] || 0);
+  const encerrados = (e['Fechado'] || 0) + (e['Perdido'] || 0);
+  const conv = encerrados ? Math.round((e['Fechado'] || 0) * 100 / encerrados) : 0;
+  const maxEtapa = Math.max(1, ...ETAPAS.filter(x => x !== 'Prospecção').map(x => e[x] || 0));
+  const proxAgendadas = proximas.filter(a => a.status === 'Agendada');
+
+  // categorias
+  const catMap = {};
+  cats.forEach(c => { catMap[c.categoria] = catMap[c.categoria] || { total: 0, funil: 0, fechado: 0 };
+    catMap[c.categoria].total += c.quantidade; if (c.etapa !== 'Prospecção') catMap[c.categoria].funil += c.quantidade;
+    if (c.etapa === 'Fechado') catMap[c.categoria].fechado += c.quantidade; });
+
+  $('#dash').className = '';
+  $('#dash').innerHTML = `
+    <div class="kpis">
+      <div class="card kpi" data-ir="#/leads?etapa="><small>Total na base</small><strong>${fmtNum(total)}</strong><span>${fmtNum(e['Prospecção'])} em prospecção</span></div>
+      <div class="card kpi ciano" data-ir="#/leads?etapa=abertos"><small>Em andamento</small><strong>${fmtNum(abertos)}</strong><span>${fmtNum(noFunil)} já no funil</span></div>
+      <div class="card kpi amarelo" data-ir="#/leads?etapa=Reunião"><small>Reuniões / Propostas</small><strong>${fmtNum((e['Reunião'] || 0) + (e['Proposta'] || 0))}</strong><span>${fmtNum(e['Negociação'])} em negociação</span></div>
+      <div class="card kpi verde" data-ir="#/leads?etapa=Fechado"><small>Fechados</small><strong>${fmtNum(e['Fechado'])}</strong><span>Conversão ${conv}% · ${fmtMoeda(r.valorAberto)} em aberto</span></div>
+      <div class="card kpi vermelho" data-ir="#/leads?prazo=vencidos"><small>Follow-ups vencidos</small><strong>${fmtNum(r.vencidos)}</strong><span>${fmtNum(r.hoje)} para hoje</span></div>
+      <div class="card kpi" data-ir="#/leads?prazo=sem"><small>Sem próxima ação</small><strong>${fmtNum(r.semProx)}</strong><span>leads abertos sem tarefa</span></div>
+    </div>
+    <div class="grid-2">
+      <div class="card card-pad">
+        <h3>Funil de vendas <a class="link small" href="#/funil">Abrir quadro →</a></h3>
+        <div class="funil-barras">
+          ${ETAPAS.filter(x => x !== 'Prospecção').map(x => `
+            <div class="funil-linha" data-ir="#/leads?etapa=${encodeURIComponent(x)}" title="${esc(ETAPA_DESC[x])}">
+              <span class="funil-nome">${x}</span>
+              <div class="funil-trilho"><div class="funil-barra" style="width:${(e[x] || 0) * 100 / maxEtapa}%;background:${ETAPA_COR[x]}"></div></div>
+              <span class="funil-valor">${fmtNum(e[x])}</span>
+            </div>`).join('')}
+        </div>
+        <p class="muted small" style="margin:14px 0 0">+ ${fmtNum(e['Prospecção'])} empresas na base de prospecção, ainda não trabalhadas.</p>
+      </div>
+      <div class="card card-pad">
+        <h3>Agenda dos próximos 7 dias <a class="link small" href="#/agenda">Ver agenda →</a></h3>
+        ${vencidas.length ? `<div class="msg erro" style="margin:0 0 10px">⚠ ${vencidas.length} atividade(s) atrasada(s). <a class="link" href="#/agenda">Resolver</a></div>` : ''}
+        ${proxAgendadas.length ? proxAgendadas.slice(0, 7).map(a => itemAtividade(a)).join('') : '<div class="vazio">Nenhuma atividade agendada. Use “+ Agendar”.</div>'}
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card card-pad">
+        <h3>Bases de leads</h3>
+        <table><thead><tr><th>Base</th><th>Total</th><th>No funil</th><th>Fech.</th></tr></thead><tbody>
+          ${Object.entries(catMap).sort((a, b) => b[1].total - a[1].total).map(([c, v]) => `
+            <tr class="clicavel" data-ir="#/leads?categoria=${encodeURIComponent(c)}"><td><strong>${esc(c)}</strong></td><td>${fmtNum(v.total)}</td><td>${fmtNum(v.funil)}</td><td>${fmtNum(v.fechado)}</td></tr>`).join('')}
+        </tbody></table>
+      </div>
+      <div class="card card-pad">
+        <h3>Carteira por responsável</h3>
+        <table><thead><tr><th>Responsável</th><th>Leads</th><th>Abertos</th><th>Venc.</th></tr></thead><tbody>
+          ${resps.map(x => `<tr><td><strong>${esc(x.responsavel)}</strong></td><td>${fmtNum(x.total)}</td><td>${fmtNum(x.em_andamento)}</td>
+            <td>${x.vencidos ? `<span class="selo vencido">${x.vencidos}</span>` : '0'}</td></tr>`).join('')}
+        </tbody></table>
+      </div>
+      <div class="card card-pad">
+        <h3>Últimas interações</h3>
+        <div class="timeline">
+          ${ultimas.length ? ultimas.map(h => `
+            <div class="tl-item"><div class="tl-ico">${TIPO_ICO[h.tipo] || '•'}</div>
+              <div><div class="quando">${relativo(h.created_at)} · ${esc(Dados.nomeUsuario(h.autor_id) || 'Sistema')}</div>
+              <a class="link" data-lead="${h.lead_id}">${esc(h.leads?.empresa || '')}</a>
+              <div class="texto small">${esc((h.descricao || '').slice(0, 140))}</div></div></div>`).join('') : '<div class="vazio">Sem interações ainda.</div>'}
+        </div>
+      </div>
+    </div>`;
+  ligarNavegacao(vista());
+};
+
+function itemAtividade(a, { mostrarLead = true } = {}) {
+  const dt = new Date(a.data_hora);
+  const venc = a.status === 'Agendada' && dt < new Date();
+  const cls = a.status === 'Concluída' ? 'feita' : venc ? 'vencida' : '';
+  return `<div class="ativ-item">
+    <div class="ativ-data ${cls}">${String(dt.getDate()).padStart(2, '0')}<small>${dt.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '')}</small><small>${fmtHora(a.data_hora)}</small></div>
+    <div class="ativ-corpo">
+      <strong>${TIPO_ICO[a.tipo] || ''} ${esc(a.titulo)}</strong>
+      <div class="sub">${esc(a.tipo)} · ${esc(Dados.nomeUsuario(a.responsavel_id) || '—')} · ${a.status === 'Agendada' ? (venc ? '<span class="selo vencido">Atrasada</span>' : 'Agendada') : esc(a.status)}</div>
+      ${mostrarLead && a.leads ? `<a class="link small" data-lead="${a.lead_id}">${esc(a.leads.empresa)}</a>` : ''}
+      ${a.descricao ? `<div class="sub">${esc(a.descricao)}</div>` : ''}
+      ${a.resultado ? `<div class="sub"><strong>Resultado:</strong> ${esc(a.resultado)}</div>` : ''}
+    </div>
+    <div style="display:flex;gap:4px;flex-direction:column">
+      ${a.status === 'Agendada' ? `<button class="btn btn-sm" data-concluir="${a.id}">✓ Concluir</button>` : ''}
+      <button class="btn btn-sm" data-editar-ativ="${a.id}">Editar</button>
+    </div>
+  </div>`;
+}
+
+// Liga cliques comuns: navegação, abrir lead, ações de atividade
+let _ativCache = {};
+function ligarNavegacao(raiz, ativs) {
+  if (ativs) ativs.forEach(a => _ativCache[a.id] = a);
+  $$('[data-ir]', raiz).forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+  $$('[data-lead]', raiz).forEach(el => el.onclick = ev => { ev.stopPropagation(); Lead.abrir(Number(el.dataset.lead)); });
+  $$('[data-concluir]', raiz).forEach(el => el.onclick = async ev => {
+    ev.stopPropagation();
+    const a = await buscarAtiv(el.dataset.concluir); Lead.modalConcluir(a, () => App.recarregar());
+  });
+  $$('[data-editar-ativ]', raiz).forEach(el => el.onclick = async ev => {
+    ev.stopPropagation();
+    const a = await buscarAtiv(el.dataset.editarAtiv); Lead.modalAtividade(a, () => App.recarregar());
+  });
+}
+async function buscarAtiv(id) {
+  const { data, error } = await sb.from('atividades').select('*, leads(id,empresa,telefone,etapa)').eq('id', id).single();
+  if (error) throw error; return data;
+}
+
+// ===================== FUNIL (KANBAN) =====================
+Views.funil = async function (params) {
+  const f = {
+    categoria: params.get('categoria') || sessionStorage.getItem('fun_cat') || '',
+    responsavel: params.get('responsavel') ?? (sessionStorage.getItem('fun_resp') || ''),
+    q: sessionStorage.getItem('fun_q') || '',
+    prosp: sessionStorage.getItem('fun_prosp') === '1'
+  };
+  const etapas = ETAPAS.filter(e => f.prosp || e !== 'Prospecção');
+  vista().innerHTML = `
+    <div class="barra-filtros">
+      <input type="search" id="fun-q" placeholder="Filtrar por empresa…" value="${esc(f.q)}">
+      <select id="fun-cat">${opcoes(CATEGORIAS, f.categoria, 'Todas as bases')}</select>
+      ${seletorResponsavel('fun-resp', f.responsavel)}
+      <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="fun-prosp" style="width:auto" ${f.prosp ? 'checked' : ''}> Mostrar coluna Prospecção</label>
+      <span class="espaco"></span><span class="muted small">Arraste os cards para mudar a etapa</span>
+    </div>
+    <div class="kanban" id="kanban">
+      ${etapas.map(e => `<div class="coluna" data-etapa="${e}">
+        <div class="coluna-topo" style="border-top-color:${ETAPA_COR[e]}"><strong title="${esc(ETAPA_DESC[e])}">${e}</strong><span data-cont="${e}">…</span></div>
+        <div class="coluna-cards" data-cards="${e}"><div class="carregando"></div></div></div>`).join('')}
+    </div>`;
+  const salvar = () => { sessionStorage.setItem('fun_cat', $('#fun-cat').value); sessionStorage.setItem('fun_resp', $('#fun-resp').value);
+    sessionStorage.setItem('fun_q', $('#fun-q').value); sessionStorage.setItem('fun_prosp', $('#fun-prosp').checked ? '1' : '0'); Views.funil(new URLSearchParams()); };
+  $('#fun-cat').onchange = salvar; $('#fun-resp').onchange = salvar; $('#fun-prosp').onchange = salvar;
+  $('#fun-q').oninput = debounce(salvar, 450);
+
+  const limite = {};
+  const carregarColuna = async (e) => {
+    limite[e] = limite[e] || 40;
+    const { data, count } = await Dados.buscarLeads({ ...f, etapa: e, ordem: 'data_proxima_acao', asc: true }, 0, limite[e]);
+    $(`[data-cont="${CSS.escape(e)}"]`).textContent = fmtNum(count);
+    const box = $(`[data-cards="${CSS.escape(e)}"]`);
+    box.innerHTML = data.map(l => `
+      <div class="kcard" draggable="true" data-id="${l.id}">
+        <div class="empresa">${esc(l.empresa)}</div>
+        <div class="linha">${seloPrio(l.prioridade)} ${l.categoria ? `<span>${esc(l.categoria)}</span>` : ''}</div>
+        <div class="linha" style="margin-top:6px">${l.etapa !== 'Prospecção' ? seloPrazo(l.data_proxima_acao) : ''}
+          ${l.valor_estimado ? `<span class="selo ok">${fmtMoeda(l.valor_estimado)}</span>` : ''}</div>
+        ${l.proxima_acao ? `<div class="linha" style="margin-top:4px">→ ${esc(l.proxima_acao)}</div>` : ''}
+        ${Dados.nomeResp(l) ? `<div class="linha" style="margin-top:4px">☺ ${esc(Dados.nomeResp(l))}</div>` : ''}
+      </div>`).join('') + (count > data.length ? `<button class="btn btn-sm mais" data-mais="${e}">Ver mais (${fmtNum(count - data.length)})</button>` : '') +
+      (!data.length ? '<div class="vazio small">Vazio</div>' : '');
+    $$('.kcard', box).forEach(c => {
+      c.onclick = () => Lead.abrir(Number(c.dataset.id), () => recarregarTudo());
+      c.ondragstart = ev => { ev.dataTransfer.setData('text/plain', c.dataset.id); ev.dataTransfer.setData('de', e); c.style.opacity = .5; };
+      c.ondragend = () => { c.style.opacity = 1; };
+    });
+    const mais = $('[data-mais]', box); if (mais) mais.onclick = () => { limite[e] += 60; carregarColuna(e); };
+  };
+  const recarregarTudo = () => Promise.all(etapas.map(carregarColuna)).catch(erro);
+  $$('.coluna').forEach(col => {
+    col.ondragover = ev => { ev.preventDefault(); col.classList.add('arrastando-sobre'); };
+    col.ondragleave = () => col.classList.remove('arrastando-sobre');
+    col.ondrop = async ev => {
+      ev.preventDefault(); col.classList.remove('arrastando-sobre');
+      const id = Number(ev.dataTransfer.getData('text/plain')); const para = col.dataset.etapa;
+      if (!id) return;
+      try {
+        const campos = { etapa: para };
+        if (para === 'Perdido') {
+          const motivo = prompt('Motivo da perda (opcional):'); if (motivo === null) return; campos.motivo_perda = motivo || null;
+        }
+        if (!Estado.perfil) return;
+        await Dados.salvarLead(id, campos);
+        toast(`Lead movido para ${para}`);
+        recarregarTudo();
+      } catch (e) { erro(e); }
+    };
+  });
+  App.recarregar = recarregarTudo;
+  await recarregarTudo();
+};
+
+// ===================== LISTA DE LEADS =====================
+Views.leads = async function (params) {
+  const salvo = JSON.parse(sessionStorage.getItem('leads_f') || '{}');
+  const f = { etapa: '', categoria: '', prioridade: '', responsavel: '', situacao: '', segmento: '', prazo: '', q: '', ordem: 'updated_at', asc: false, ...salvo };
+  let veioDeLink = false;
+  for (const k of ['etapa', 'categoria', 'prioridade', 'responsavel', 'situacao', 'prazo', 'q']) if (params.has(k)) { veioDeLink = true; }
+  if (veioDeLink) { for (const k of ['etapa', 'categoria', 'prioridade', 'responsavel', 'situacao', 'segmento', 'prazo', 'q']) f[k] = params.get(k) || ''; }
+  let pagina = 0; const porPagina = 50; let selecionados = new Set();
+
+  vista().innerHTML = `
+    <div class="card card-pad" style="margin-bottom:14px">
+      <div class="barra-filtros" style="margin:0">
+        <input type="search" id="lf-q" placeholder="Buscar empresa, CNPJ, contato, e-mail…" value="${esc(f.q)}" style="min-width:260px">
+        <select id="lf-etapa">${opcoes([{ v: '', t: 'Todas as etapas' }, { v: 'funil', t: 'Somente no funil (sem prospecção)' }, { v: 'abertos', t: 'Em andamento' }, ...ETAPAS], f.etapa)}</select>
+        <select id="lf-categoria">${opcoes(CATEGORIAS, f.categoria, 'Todas as bases')}</select>
+        <select id="lf-prioridade">${opcoes([{ v: 'A', t: 'Prioridade A' }, { v: 'B', t: 'Prioridade B' }, { v: 'C', t: 'Prioridade C' }], f.prioridade, 'Todas as prioridades')}</select>
+        ${seletorResponsavel('lf-responsavel', f.responsavel)}
+        <select id="lf-situacao">${opcoes(SITUACOES, f.situacao, 'Todas as situações')}</select>
+        <select id="lf-prazo">${opcoes([{ v: 'vencidos', t: 'Follow-up vencido' }, { v: 'hoje', t: 'Ação para hoje' }, { v: 'semana', t: 'Próximos 7 dias' }, { v: 'sem', t: 'Sem próxima ação' }], f.prazo, 'Qualquer prazo')}</select>
+        <select id="lf-segmento"><option value="">Todos os segmentos</option></select>
+        <button class="btn btn-sm" id="lf-limpar">Limpar filtros</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="barra-filtros" style="padding:12px 14px 0;margin-bottom:8px">
+        <strong id="lf-total">…</strong><span class="espaco"></span>
+        <span id="lf-acoes-lote" class="hidden" style="display:flex;gap:8px;align-items:center">
+          <span class="small muted" id="lf-sel"></span>
+          <select id="lf-lote-etapa">${opcoes(ETAPAS, '', 'Mover para etapa…')}</select>
+          <select id="lf-lote-resp">${opcoes(Dados.opcoesResponsavel(), '', 'Atribuir responsável…')}</select>
+        </span>
+        <button class="btn btn-sm" id="lf-csv">⇩ Exportar CSV</button>
+      </div>
+      <div class="tabela-wrap"><table>
+        <thead><tr>
+          <th style="width:30px"><input type="checkbox" id="lf-todos" style="width:auto"></th>
+          <th class="ordenavel" data-ord="empresa">Empresa</th>
+          <th class="ordenavel" data-ord="etapa">Etapa</th>
+          <th>Situação</th>
+          <th class="ordenavel" data-ord="prioridade">Prio.</th>
+          <th>Contato</th>
+          <th>Responsável</th>
+          <th class="ordenavel" data-ord="data_proxima_acao">Próxima ação</th>
+          <th class="ordenavel" data-ord="updated_at">Atualizado</th>
+        </tr></thead>
+        <tbody id="lf-corpo"><tr><td colspan="9"><div class="carregando"></div></td></tr></tbody>
+      </table></div>
+      <div class="paginacao"><span id="lf-pag"></span><span><button class="btn btn-sm" id="lf-ant">← Anterior</button> <button class="btn btn-sm" id="lf-prox">Próxima →</button></span></div>
+    </div>`;
+
+  Dados.segmentos().then(segs => { $('#lf-segmento').innerHTML = opcoes(segs, f.segmento, 'Todos os segmentos'); }).catch(() => {});
+
+  const ler = () => { for (const k of ['etapa', 'categoria', 'prioridade', 'responsavel', 'situacao', 'prazo', 'segmento', 'q']) f[k] = $('#lf-' + k).value;
+    sessionStorage.setItem('leads_f', JSON.stringify(f)); pagina = 0; carregar(); };
+  ['etapa', 'categoria', 'prioridade', 'responsavel', 'situacao', 'prazo', 'segmento'].forEach(k => $('#lf-' + k).onchange = ler);
+  $('#lf-q').oninput = debounce(ler, 400);
+  $('#lf-limpar').onclick = () => { sessionStorage.removeItem('leads_f'); location.hash = '#/leads'; Views.leads(new URLSearchParams()); };
+  $$('th[data-ord]').forEach(th => th.onclick = () => { if (f.ordem === th.dataset.ord) f.asc = !f.asc; else { f.ordem = th.dataset.ord; f.asc = th.dataset.ord !== 'updated_at'; }
+    sessionStorage.setItem('leads_f', JSON.stringify(f)); carregar(); });
+  $('#lf-ant').onclick = () => { if (pagina > 0) { pagina--; carregar(); } };
+  $('#lf-prox').onclick = () => { pagina++; carregar(); };
+  $('#lf-csv').onclick = async () => {
+    toast('Gerando CSV…');
+    try {
+      const todos = await Dados.todosLeads(f);
+      baixarCSV(`leads-assistech-${new Date().toISOString().slice(0, 10)}.csv`, todos.map(l => ({
+        ID: l.id, Empresa: l.empresa, CNPJ: l.cnpj, Segmento: l.segmento, Base: l.categoria, Etapa: l.etapa, Situação: l.situacao, Prioridade: l.prioridade,
+        Contato: l.contato_nome, Cargo: l.contato_cargo, Telefone: l.telefone, WhatsApp: l.whatsapp, 'E-mail': l.email, Bairro: l.bairro, Endereço: l.endereco,
+        Cidade: l.cidade, Oportunidade: l.oportunidade, 'Valor estimado': l.valor_estimado, Responsável: Dados.nomeResp(l), 'Próxima ação': l.proxima_acao,
+        'Data próxima ação': l.data_proxima_acao ? fmtDataHora(l.data_proxima_acao) : '', 'Último contato': l.data_ultimo_contato ? fmtData(l.data_ultimo_contato) : '',
+        Observações: l.observacoes })));
+    } catch (e) { erro(e); }
+  };
+  const atualizarLote = () => {
+    $('#lf-acoes-lote').classList.toggle('hidden', !selecionados.size);
+    $('#lf-sel').textContent = `${selecionados.size} selecionado(s)`;
+  };
+  $('#lf-lote-etapa').onchange = async e => { if (!e.target.value) return;
+    try { await Dados.atualizarLeads([...selecionados], { etapa: e.target.value }); toast(`${selecionados.size} lead(s) movidos para ${e.target.value}`); selecionados.clear(); carregar(); } catch (x) { erro(x); } };
+  $('#lf-lote-resp').onchange = async e => { if (!e.target.value) return;
+    try { await Dados.atualizarLeads([...selecionados], { responsavel_id: e.target.value }); toast('Responsável atribuído'); selecionados.clear(); carregar(); } catch (x) { erro(x); } };
+
+  async function carregar() {
+    const corpo = $('#lf-corpo');
+    try {
+      const { data, count } = await Dados.buscarLeads(f, pagina, porPagina);
+      $('#lf-total').textContent = `${fmtNum(count)} lead(s)`;
+      $('#lf-pag').textContent = count ? `Mostrando ${pagina * porPagina + 1}–${Math.min(count, (pagina + 1) * porPagina)} de ${fmtNum(count)}` : '';
+      $('#lf-ant').disabled = pagina === 0; $('#lf-prox').disabled = (pagina + 1) * porPagina >= count;
+      $$('th[data-ord]').forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (f.ordem === th.dataset.ord ? (f.asc ? ' ▲' : ' ▼') : ''));
+      corpo.innerHTML = data.length ? data.map(l => `
+        <tr class="clicavel" data-id="${l.id}">
+          <td><input type="checkbox" class="lf-chk" value="${l.id}" style="width:auto" ${selecionados.has(l.id) ? 'checked' : ''}></td>
+          <td><div class="empresa">${esc(l.empresa)}</div><div class="sub">${esc([l.segmento, l.categoria].filter(Boolean).join(' · '))}</div></td>
+          <td>${seloEtapa(l.etapa)}</td>
+          <td class="small">${esc(l.situacao || '—')}</td>
+          <td>${seloPrio(l.prioridade) || '—'}</td>
+          <td><div class="small">${esc(l.contato_nome || '—')}</div><div class="sub">${esc(l.telefone || '')}</div></td>
+          <td class="small">${esc(Dados.nomeResp(l) || '—')}</td>
+          <td>${l.etapa === 'Prospecção' && !l.data_proxima_acao ? '<span class="muted small">—</span>' : seloPrazo(l.data_proxima_acao)}<div class="sub">${esc(l.proxima_acao || '')}</div></td>
+          <td class="small muted">${relativo(l.updated_at)}</td>
+        </tr>`).join('') : '<tr><td colspan="9"><div class="vazio">Nenhum lead com esses filtros.</div></td></tr>';
+      $$('tr[data-id]', corpo).forEach(tr => tr.onclick = ev => { if (ev.target.classList.contains('lf-chk')) return; Lead.abrir(Number(tr.dataset.id), carregar); });
+      $$('.lf-chk', corpo).forEach(c => c.onchange = () => { const id = Number(c.value); c.checked ? selecionados.add(id) : selecionados.delete(id); atualizarLote(); });
+      $('#lf-todos').checked = data.length && data.every(l => selecionados.has(l.id));
+      $('#lf-todos').onchange = e => { data.forEach(l => e.target.checked ? selecionados.add(l.id) : selecionados.delete(l.id)); $$('.lf-chk', corpo).forEach(c => c.checked = e.target.checked); atualizarLote(); };
+      atualizarLote();
+    } catch (e) { erro(e); corpo.innerHTML = '<tr><td colspan="9"><div class="vazio">Erro ao carregar.</div></td></tr>'; }
+  }
+  App.recarregar = carregar;
+  await carregar();
+};
+
+// ===================== AGENDA =====================
+Views.agenda = async function () {
+  let ref = new Date(Number(sessionStorage.getItem('ag_mes')) || Date.now()); ref.setDate(1);
+  let selecionado = inicioDoDia(new Date(Number(sessionStorage.getItem('ag_dia')) || Date.now()));
+  let resp = sessionStorage.getItem('ag_resp') ?? '';
+  let tipo = sessionStorage.getItem('ag_tipo') || '';
+  let ativs = [];
+
+  vista().innerHTML = `
+    <div class="barra-filtros">
+      ${seletorResponsavel('ag-resp', resp, 'Agenda de toda a equipe').replace(/<option value="none".*?<\/option>/, '').replace(/<option value="nome:.*?<\/option>/g, '')}
+      <select id="ag-tipo">${opcoes(TIPOS_ATIV, tipo, 'Todos os tipos')}</select>
+      <span class="espaco"></span>
+      <button class="btn btn-primario" id="ag-nova">+ Nova atividade</button>
+    </div>
+    <div class="agenda-layout">
+      <div class="card card-pad">
+        <div class="cal-topo"><button class="btn btn-sm" id="ag-ant">←</button><h3 id="ag-mes"></h3>
+          <button class="btn btn-sm" id="ag-hoje">Hoje</button><button class="btn btn-sm" id="ag-prox">→</button></div>
+        <div class="calendario" id="ag-cal"></div>
+      </div>
+      <div>
+        <div class="card card-pad" style="margin-bottom:14px"><h3 id="ag-dia-titulo"></h3><div id="ag-dia"></div></div>
+        <div class="card card-pad"><h3>Atrasadas</h3><div id="ag-atrasadas"><div class="carregando"></div></div></div>
+      </div>
+    </div>`;
+  $('#ag-resp').onchange = e => { resp = e.target.value; sessionStorage.setItem('ag_resp', resp); carregar(); };
+  $('#ag-tipo').onchange = e => { tipo = e.target.value; sessionStorage.setItem('ag_tipo', tipo); carregar(); };
+  $('#ag-ant').onclick = () => { ref.setMonth(ref.getMonth() - 1); carregar(); };
+  $('#ag-prox').onclick = () => { ref.setMonth(ref.getMonth() + 1); carregar(); };
+  $('#ag-hoje').onclick = () => { ref = new Date(); ref.setDate(1); selecionado = inicioDoDia(); carregar(); };
+  $('#ag-nova').onclick = () => { const d = new Date(selecionado); d.setHours(9, 0, 0, 0); Lead.modalAtividade({ data_hora: d.toISOString() }, carregar); };
+
+  function renderDia() {
+    sessionStorage.setItem('ag_dia', selecionado.getTime());
+    $('#ag-dia-titulo').innerHTML = `${selecionado.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' })}
+      <button class="btn btn-sm" id="ag-nova-dia">+ Agendar</button>`;
+    $('#ag-nova-dia').onclick = () => { const d = new Date(selecionado); d.setHours(9, 0, 0, 0); Lead.modalAtividade({ data_hora: d.toISOString() }, carregar); };
+    const doDia = ativs.filter(a => mesmoDia(a.data_hora, selecionado));
+    $('#ag-dia').innerHTML = doDia.length ? doDia.map(a => itemAtividade(a)).join('') : '<div class="vazio small">Nada agendado neste dia.</div>';
+    ligarNavegacao($('#ag-dia'), doDia);
+    $$('.cal-dia').forEach(d => d.classList.toggle('selecionado', Number(d.dataset.dia) === selecionado.getTime()));
+  }
+
+  async function carregar() {
+    sessionStorage.setItem('ag_mes', ref.getTime());
+    $('#ag-mes').textContent = ref.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const ini = new Date(ref); ini.setDate(1 - ini.getDay()); ini.setHours(0, 0, 0, 0);
+    const fim = new Date(ini); fim.setDate(fim.getDate() + 41); fim.setHours(23, 59, 59, 999);
+    try {
+      ativs = await Dados.atividadesPeriodo(ini, fim, resp);
+      if (tipo) ativs = ativs.filter(a => a.tipo === tipo);
+      const dias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+      let html = dias.map(d => `<div class="cal-cab">${d}</div>`).join('');
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(ini); d.setDate(ini.getDate() + i);
+        const evs = ativs.filter(a => mesmoDia(a.data_hora, d));
+        html += `<div class="cal-dia ${d.getMonth() !== ref.getMonth() ? 'fora' : ''} ${mesmoDia(d, new Date()) ? 'hoje' : ''}" data-dia="${inicioDoDia(d).getTime()}">
+          <span class="num">${d.getDate()}</span>
+          ${evs.slice(0, 3).map(a => `<div class="cal-ev ${a.status} ${a.status === 'Agendada' && new Date(a.data_hora) < new Date() ? 'vencida' : ''}" title="${esc(a.titulo)}">${fmtHora(a.data_hora)} ${esc(a.titulo)}</div>`).join('')}
+          ${evs.length > 3 ? `<div class="cal-mais">+${evs.length - 3} mais</div>` : ''}
+        </div>`;
+      }
+      $('#ag-cal').innerHTML = html;
+      $$('.cal-dia').forEach(el => {
+        el.onclick = () => { selecionado = new Date(Number(el.dataset.dia)); renderDia(); };
+        el.ondblclick = () => { const d = new Date(Number(el.dataset.dia)); d.setHours(9, 0, 0, 0); Lead.modalAtividade({ data_hora: d.toISOString() }, carregar); };
+      });
+      renderDia();
+      const atrasadas = (await Dados.atividadesVencidas(resp)).filter(a => !tipo || a.tipo === tipo);
+      $('#ag-atrasadas').innerHTML = atrasadas.length ? atrasadas.map(a => itemAtividade(a)).join('') : '<div class="vazio small">Nenhuma atividade atrasada. 👍</div>';
+      ligarNavegacao($('#ag-atrasadas'), atrasadas);
+    } catch (e) { erro(e); }
+  }
+  App.recarregar = carregar;
+  await carregar();
+};
+
+// ===================== PORTAIS DE FORNECEDOR =====================
+Views.portais = async function () {
+  vista().innerHTML = '<div class="carregando"></div>';
+  const lista = await Dados.portais();
+  const status = ['Não iniciado', 'Em cadastro', 'Cadastrado', 'Homologado', 'Recusado', 'Sem canal'];
+  const filtro = sessionStorage.getItem('port_f') || '';
+  const render = (q = filtro) => {
+    const itens = lista.filter(p => !q || (p.empresa + ' ' + (p.segmento || '') + ' ' + (p.status_comercial || '')).toLowerCase().includes(q.toLowerCase()));
+    const cont = s => lista.filter(p => (p.status_comercial || 'Não iniciado') === s).length;
+    vista().innerHTML = `
+      <div class="kpis">${status.slice(0, 4).map(s => `<div class="card kpi"><small>${s}</small><strong>${cont(s)}</strong></div>`).join('')}
+        <div class="card kpi ciano"><small>Canal identificado</small><strong>${lista.filter(p => (p.validacao || '').startsWith('Canal')).length}</strong><span>de ${lista.length} empresas</span></div></div>
+      <div class="card">
+        <div class="barra-filtros" style="padding:12px 14px 0">
+          <input type="search" id="port-q" placeholder="Filtrar empresa, segmento ou status…" value="${esc(q)}">
+          <span class="espaco"></span><button class="btn btn-primario btn-sm" id="port-novo">+ Novo portal</button>
+        </div>
+        <p class="muted small" style="padding:0 14px">Cadastro de fornecedores em grandes empresas. Canais identificados não garantem acesso a cotações; valide compras indiretas.</p>
+        <div class="tabela-wrap"><table><thead><tr><th>Empresa</th><th>Segmento</th><th>Forma de acesso</th><th>Validação</th><th>Status</th><th>Responsável</th><th>Link</th></tr></thead>
+        <tbody>${itens.map(p => `<tr class="clicavel" data-port="${p.id}">
+          <td class="empresa">${esc(p.empresa)}</td><td class="small">${esc(p.segmento || '—')}</td><td class="small">${esc(p.forma_acesso || '—')}</td>
+          <td class="small">${esc(p.validacao || '—')}</td><td><span class="selo ${p.status_comercial === 'Cadastrado' || p.status_comercial === 'Homologado' ? 'ok' : ''}">${esc(p.status_comercial || 'Não iniciado')}</span></td>
+          <td class="small">${esc(p.responsavel_nome || '—')}</td>
+          <td>${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener" class="link small" data-nao-abrir>Abrir ↗</a>` : '—'}</td></tr>`).join('')}</tbody></table></div>
+      </div>`;
+    $('#port-q').oninput = debounce(e => { sessionStorage.setItem('port_f', e.target.value); render(e.target.value); $('#port-q').focus(); }, 300);
+    $('#port-novo').onclick = () => editar({});
+    $$('[data-port]').forEach(tr => tr.onclick = ev => { if (ev.target.closest('[data-nao-abrir]')) return; editar(lista.find(p => p.id === Number(tr.dataset.port))); });
+  };
+  const editar = (p) => abrirModal(p.id ? 'Editar portal de fornecedor' : 'Novo portal de fornecedor', `
+    <div class="grid-form">
+      <label class="campo full">Empresa<input id="pf-empresa" value="${esc(p.empresa || '')}"></label>
+      <label class="campo">Segmento<input id="pf-segmento" value="${esc(p.segmento || '')}"></label>
+      <label class="campo">Forma de acesso<input id="pf-forma" value="${esc(p.forma_acesso || '')}"></label>
+      <label class="campo full">Link<input id="pf-link" value="${esc(p.link || '')}"></label>
+      <label class="campo">Validação<select id="pf-valid">${opcoes(['Canal identificado', 'A validar', 'Sem canal'], p.validacao, '—')}</select></label>
+      <label class="campo">Status comercial<select id="pf-status">${opcoes(status, p.status_comercial || 'Não iniciado')}</select></label>
+      <label class="campo">Responsável<input id="pf-resp" value="${esc(p.responsavel_nome || Estado.perfil.nome)}"></label>
+      <label class="campo">Data de cadastro<input type="date" id="pf-data" value="${esc(p.data_cadastro || '')}"></label>
+      <label class="campo full">Observações<textarea id="pf-obs">${esc(p.observacoes || '')}</textarea></label>
+    </div>`, {
+    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="if(confirm('Excluir este portal?')) Dados.excluirPortal(${p.id}).then(()=>{fecharModal();Views.portais();}).catch(erro)">Excluir</button>` : '',
+    onSalvar: async () => {
+      const r = { id: p.id, empresa: $('#pf-empresa').value.trim(), segmento: $('#pf-segmento').value || null, forma_acesso: $('#pf-forma').value || null,
+        link: $('#pf-link').value || null, validacao: $('#pf-valid').value || null, status_comercial: $('#pf-status').value,
+        responsavel_nome: $('#pf-resp').value || null, data_cadastro: $('#pf-data').value || null, observacoes: $('#pf-obs').value || null };
+      if (!r.empresa) { toast('Informe a empresa', 'erro'); return false; }
+      if (!r.id) delete r.id;
+      await Dados.salvarPortal(r); toast('Portal salvo'); Views.portais();
+    }
+  });
+  render();
+};
+
+// ===================== PLATAFORMAS =====================
+Views.plataformas = async function () {
+  vista().innerHTML = '<div class="carregando"></div>';
+  const lista = await Dados.plataformas();
+  const status = ['Não cadastrado', 'Em cadastro', 'Cadastrado', 'Ativo recebendo cotações', 'Descartado'];
+  vista().innerHTML = `
+    <div class="card">
+      <div class="barra-filtros" style="padding:12px 14px 0"><strong>Plataformas de compras e fontes de prospecção</strong><span class="espaco"></span>
+        <button class="btn btn-primario btn-sm" id="pl-novo">+ Adicionar</button></div>
+      <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>Tipo</th><th>Prioridade</th><th>Status</th><th>Observações</th><th>Site</th></tr></thead>
+      <tbody>${lista.map(p => `<tr class="clicavel" data-pl="${p.id}"><td class="empresa">${esc(p.nome)}</td><td class="small">${esc(p.tipo || '')}</td>
+        <td>${p.prioridade ? `<span class="selo ${p.prioridade === 'Muito alta' ? 'prio-A' : 'prio-B'}">${esc(p.prioridade)}</span>` : '—'}</td>
+        <td><span class="selo ${(p.status || '').startsWith('Cadastrado') || (p.status || '').startsWith('Ativo') ? 'ok' : ''}">${esc(p.status || '—')}</span></td>
+        <td class="small">${esc(p.observacoes || '')}</td>
+        <td>${p.site ? `<a href="${esc(p.site)}" target="_blank" rel="noopener" class="link small" data-nao-abrir>Abrir ↗</a>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    </div>`;
+  const editar = (p) => abrirModal(p.id ? 'Editar plataforma' : 'Nova plataforma', `
+    <div class="grid-form">
+      <label class="campo full">Nome<input id="pl-nome" value="${esc(p.nome || '')}"></label>
+      <label class="campo full">Site<input id="pl-site" value="${esc(p.site || '')}"></label>
+      <label class="campo">Tipo<select id="pl-tipo">${opcoes(['Plataforma de compras', 'Fonte de prospecção'], p.tipo || 'Plataforma de compras')}</select></label>
+      <label class="campo">Prioridade<select id="pl-prio">${opcoes(['Muito alta', 'Alta', 'Média', 'Baixa'], p.prioridade, '—')}</select></label>
+      <label class="campo full">Status<select id="pl-status">${opcoes(status, p.status || 'Não cadastrado')}</select></label>
+      <label class="campo full">Observações<textarea id="pl-obs">${esc(p.observacoes || '')}</textarea></label>
+    </div>`, {
+    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="if(confirm('Excluir?')) Dados.excluirPlataforma(${p.id}).then(()=>{fecharModal();Views.plataformas();}).catch(erro)">Excluir</button>` : '',
+    onSalvar: async () => {
+      const r = { nome: $('#pl-nome').value.trim(), site: $('#pl-site').value || null, tipo: $('#pl-tipo').value, prioridade: $('#pl-prio').value || null,
+        status: $('#pl-status').value, observacoes: $('#pl-obs').value || null };
+      if (!r.nome) { toast('Informe o nome', 'erro'); return false; }
+      if (p.id) r.id = p.id;
+      await Dados.salvarPlataforma(r); toast('Salvo'); Views.plataformas();
+    }
+  });
+  $('#pl-novo').onclick = () => editar({});
+  $$('[data-pl]').forEach(tr => tr.onclick = ev => { if (ev.target.closest('[data-nao-abrir]')) return; editar(lista.find(p => p.id === Number(tr.dataset.pl))); });
+};
+
+// ===================== EQUIPE =====================
+Views.equipe = async function () {
+  if (Estado.perfil?.papel !== 'admin') { vista().innerHTML = '<div class="vazio">Apenas administradores.</div>'; return; }
+  await Dados.carregarEquipe();
+  const pend = Estado.equipe.filter(p => !p.aprovado);
+  vista().innerHTML = `
+    ${pend.length ? `<div class="msg erro" style="margin:0 0 14px">${pend.length} pessoa(s) aguardando aprovação de acesso.</div>` : ''}
+    <div class="card">
+      <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Acesso</th><th>Desde</th><th></th></tr></thead>
+      <tbody>${Estado.equipe.map(p => `<tr>
+        <td><input value="${esc(p.nome)}" data-nome="${p.id}" style="max-width:220px"></td>
+        <td class="small">${esc(p.email)}</td>
+        <td><select data-papel="${p.id}" ${p.id === Estado.usuario.id ? 'disabled' : ''} style="width:auto">${opcoes([{ v: 'vendedor', t: 'Vendedor' }, { v: 'admin', t: 'Administrador' }], p.papel)}</select></td>
+        <td>${p.aprovado ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Pendente</span>'}</td>
+        <td class="small muted">${fmtData(p.created_at)}</td>
+        <td style="white-space:nowrap">${p.id === Estado.usuario.id ? '<span class="muted small">Você</span>' :
+          (p.aprovado ? `<button class="btn btn-sm" data-bloq="${p.id}">Bloquear</button>` : `<button class="btn btn-primario btn-sm" data-aprov="${p.id}">Aprovar</button>`) +
+          ` <button class="btn btn-sm btn-perigo" data-rem="${p.id}">Remover</button>`}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted small" style="padding:0 14px 14px">Novos vendedores se cadastram na tela de login e aparecem aqui para aprovação.</p>
+    </div>`;
+  const acao = async (fn, msg) => { try { await fn(); toast(msg); Views.equipe(); } catch (e) { erro(e); } };
+  $$('[data-aprov]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.aprov, { aprovado: true }), 'Acesso liberado'));
+  $$('[data-bloq]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.bloq, { aprovado: false }), 'Acesso bloqueado'));
+  $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover este usuário da equipe? Os leads dele ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
+  $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
+  $$('[data-nome]').forEach(i => i.onchange = () => acao(() => Dados.salvarPerfil(i.dataset.nome, { nome: i.value.trim() }), 'Nome atualizado'));
+};

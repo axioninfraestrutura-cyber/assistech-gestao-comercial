@@ -1,0 +1,11 @@
+# Nunca versionar planilhas ou exportações com dados de clientes
+*.xlsx
+*.xls
+*.csv
+*.pdf
+import/
+.env
+.env.*
+.claude/
+Thumbs.db
+desktop.ini

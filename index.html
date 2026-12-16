@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Assistech • Gestão Comercial</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Tela de login -->
+  <section id="tela-login" class="login hidden">
+    <div class="login-arte">
+      <div class="login-marca">
+        <img src="assets/logo-branco.png" alt="Assistech Outsourcing de TI" class="login-logo">
+      </div>
+      <h1>Gestão Comercial</h1>
+      <p>Leads, funil de vendas, agenda e follow-ups da equipe Assistech em um só lugar.</p>
+      <ul class="login-bullets">
+        <li>Funil com as etapas de cada lead</li>
+        <li>Agenda de ligações, reuniões e visitas</li>
+        <li>Histórico e observações de cada contato</li>
+      </ul>
+      <div class="login-rodape">CONFIANÇA • DESEMPENHO • CONTINUIDADE</div>
+    </div>
+    <div class="login-form-wrap">
+      <form id="form-login" class="login-form">
+        <h2 id="login-titulo">Entrar</h2>
+        <p class="muted" id="login-sub">Acesse com seu e-mail e senha.</p>
+        <label class="campo hidden" id="campo-nome">Nome
+          <input type="text" id="login-nome" autocomplete="name">
+        </label>
+        <label class="campo">E-mail
+          <input type="email" id="login-email" required autocomplete="email">
+        </label>
+        <label class="campo">Senha
+          <input type="password" id="login-senha" required minlength="6" autocomplete="current-password">
+        </label>
+        <button class="btn btn-primario btn-bloco" type="submit" id="login-botao">Entrar</button>
+        <p class="login-alterna">
+          <a href="#" id="link-alterna">Não tem conta? Cadastre-se</a>
+        </p>
+        <p class="login-alterna"><a href="#" id="link-esqueci">Esqueci minha senha</a></p>
+        <div id="login-msg" class="msg hidden"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- Aguardando aprovação -->
+  <section id="tela-aguardando" class="aguardando hidden">
+    <div class="card centro">
+      <img src="assets/simbolo.svg" alt="" class="simbolo-grande">
+      <h2>Cadastro recebido</h2>
+      <p>Seu acesso precisa ser aprovado por um administrador da Assistech. Assim que for liberado, é só entrar novamente.</p>
+      <button class="btn" id="btn-sair-aguardando">Sair</button>
+    </div>
+  </section>
+
+  <!-- Aplicação -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-logo">
+        <img src="assets/logo-branco.png" alt="Assistech Outsourcing de TI">
+      </div>
+      <nav class="menu">
+        <a href="#/dashboard" data-rota="dashboard"><span class="ico">▦</span>Dashboard</a>
+        <a href="#/funil" data-rota="funil"><span class="ico">⇶</span>Funil de vendas</a>
+        <a href="#/leads" data-rota="leads"><span class="ico">☰</span>Leads</a>
+        <a href="#/agenda" data-rota="agenda"><span class="ico">▣</span>Agenda</a>
+        <a href="#/portais" data-rota="portais"><span class="ico">⌂</span>Portais de fornecedor</a>
+        <a href="#/plataformas" data-rota="plataformas"><span class="ico">◎</span>Plataformas de compras</a>
+        <a href="#/equipe" data-rota="equipe" class="so-admin"><span class="ico">☺</span>Equipe</a>
+      </nav>
+      <div class="sidebar-user">
+        <div class="avatar" id="user-avatar">?</div>
+        <div class="user-info">
+          <strong id="user-nome">—</strong>
+          <small id="user-papel">—</small>
+        </div>
+        <button class="btn-icone" id="btn-perfil" title="Meu perfil (nome, e-mail e senha)">⚙</button>
+        <button class="btn-icone" id="btn-sair" title="Sair">⎋</button>
+      </div>
+    </aside>
+    <main class="conteudo">
+      <header class="topo">
+        <button class="btn-icone menu-mobile" id="btn-menu">☰</button>
+        <h1 id="titulo-pagina">Dashboard</h1>
+        <div class="topo-acoes">
+          <div class="busca-global">
+            <input type="search" id="busca-global" placeholder="Buscar empresa, CNPJ, contato…">
+          </div>
+          <button class="btn btn-primario" id="btn-novo-lead">+ Novo lead</button>
+          <button class="btn" id="btn-nova-atividade">+ Agendar</button>
+        </div>
+      </header>
+      <div id="vista" class="vista"></div>
+    </main>
+  </div>
+
+  <!-- Painel lateral do lead -->
+  <div id="painel-fundo" class="painel-fundo hidden"></div>
+  <aside id="painel" class="painel hidden" aria-live="polite"></aside>
+
+  <!-- Modal genérico -->
+  <div id="modal-fundo" class="modal-fundo hidden">
+    <div class="modal" id="modal"></div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/dados.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/lead.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
