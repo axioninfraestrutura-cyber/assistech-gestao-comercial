@@ -417,20 +417,53 @@ td .sub { font-size: 12px; color: var(--muted); }
 }
 [data-tema="escuro"] input, [data-tema="escuro"] select, [data-tema="escuro"] textarea { background: var(--superficie-2); color: var(--texto); border-color: var(--borda); }
 [data-tema="escuro"] .btn { background: var(--superficie-2); color: var(--texto); }
-[data-tema="escuro"] .btn-primario { background: var(--roxo); color: #fff; }
+[data-tema="escuro"] .btn-primario { background: #6A45FF; border-color: #6A45FF; color: #fff; }
+[data-tema="escuro"] .btn.btn-sair-confirma { background: #D93848; border-color: #D93848; color: #fff; }
 [data-tema="escuro"] .btn-perigo { color: var(--vermelho); }
 [data-tema="escuro"] .menu a.ativo { background: rgba(255,255,255,.95); color: #4A1FE0; }
 [data-tema="escuro"] .sidebar, [data-tema="escuro"] .portal-topo { background: linear-gradient(180deg, #2A1580 0%, #0B0A24 100%); }
 [data-tema="escuro"] .portal-topo { background: linear-gradient(110deg, #2A1580 0%, #0B0A24 100%); }
 [data-tema="escuro"] .login-arte { background: radial-gradient(circle at 85% 10%, #3D22B8 0, transparent 40%), linear-gradient(150deg, #2A1580 0%, #0B0A24 100%); }
-[data-tema="escuro"] .coluna { background: var(--superficie-2); }
-[data-tema="escuro"] .kcard { border-color: var(--borda); }
+[data-tema="escuro"] .coluna { background: #12112A; border: 1px solid var(--borda); }
+[data-tema="escuro"] .coluna-topo span { background: #2A2950; color: #fff; }
+[data-tema="escuro"] .kcard { background: #1F1E42; border-color: #34335E; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+[data-tema="escuro"] .kcard:hover { border-color: var(--roxo); background: #25244D; }
+[data-tema="escuro"] .kcard .linha { color: #B4B3D0; }
+/* Selos com cor cheia e texto claro: legíveis no fundo escuro */
+[data-tema="escuro"] .selo { background: #2E2D55; color: #DCDBF0; }
+[data-tema="escuro"] .selo.qualif-A, [data-tema="escuro"] .selo.ok { background: #0F6B3A; color: #E8FFF1; }
+[data-tema="escuro"] .selo.qualif-B, [data-tema="escuro"] .selo.prio-C { background: #0B6A8E; color: #EAF9FF; }
+[data-tema="escuro"] .selo.qualif-C, [data-tema="escuro"] .selo.prio-B, [data-tema="escuro"] .selo.hoje { background: #8A6200; color: #FFF6DD; }
+[data-tema="escuro"] .selo.qualif-D { background: #3A3960; color: #D4D3EA; }
+[data-tema="escuro"] .selo.prio-A, [data-tema="escuro"] .selo.vencido { background: #9E2433; color: #FFECEE; }
+[data-tema="escuro"] .selo.selo-etapa { color: #F1F0FF !important; background: #2A2950 !important; }
+[data-tema="escuro"] .chip { background: #0F6B3A; color: #E8FFF1; }
+[data-tema="escuro"] .chip.neg { background: #9E2433; color: #FFECEE; }
+[data-tema="escuro"] .msg.erro { background: #3A1520; color: #FFB3BC; }
+[data-tema="escuro"] .msg.ok { background: #0E3A24; color: #9BF0C2; }
+[data-tema="escuro"] a { color: #A795FF; }
+[data-tema="escuro"] .menu a, [data-tema="escuro"] .portal-marca, [data-tema="escuro"] .portal-card { color: inherit; }
+[data-tema="escuro"] .menu a { color: rgba(255,255,255,.85); }
+[data-tema="escuro"] .menu a.ativo { color: #4A1FE0; }
+[data-tema="escuro"] .portal-card { color: var(--texto); }
+[data-tema="escuro"] .portal-status { color: #A795FF; }
+[data-tema="escuro"] ::placeholder { color: #75749A; }
 [data-tema="escuro"] .cal-dia.fora { color: #55547A; }
 [data-tema="escuro"] .cal-ev { color: #CFC4FF; }
 [data-tema="escuro"] .toast { background: #2C2B55; }
 [data-tema="escuro"] .modal-fundo, [data-tema="escuro"] .painel-fundo { background: rgba(0,0,0,.6); }
 [data-tema="escuro"] .avatar { color: #0B0A24; }
 [data-tema="escuro"] img.simbolo-grande { filter: brightness(1.6); }
+
+/* ---------- Confirmação de saída ---------- */
+.modal.modal-saida { width: min(440px, 100%); }
+.saida { display: flex; gap: 16px; align-items: center; }
+.saida .avatar.saida-avatar { width: 56px; height: 56px; font-size: 20px; flex: none; }
+.saida strong { font-size: 16px; color: var(--titulo); }
+.saida p { margin: 6px 0 0; line-height: 1.5; }
+.btn.btn-sair-confirma { background: #D93848; border-color: #D93848; color: #fff; }
+.btn.btn-sair-confirma:hover { background: #B82A39; border-color: #B82A39; color: #fff; }
+.btn.btn-sair-confirma:focus-visible { outline: 3px solid rgba(217,56,72,.35); outline-offset: 2px; }
 
 /* ---------- Responsivo ---------- */
 @media (max-width: 1100px) {

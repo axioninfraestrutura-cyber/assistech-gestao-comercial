@@ -73,7 +73,7 @@ function seloPrazo(d) {
   return `<span class="selo">${fmtData(d)}</span>`;
 }
 function seloEtapa(e) {
-  return `<span class="selo" style="background:${ETAPA_COR[e]}1f;color:${ETAPA_COR[e]}"><span class="ponto" style="background:${ETAPA_COR[e]}"></span>${esc(e)}</span>`;
+  return `<span class="selo selo-etapa" style="background:${ETAPA_COR[e]}1f;color:${ETAPA_COR[e]}"><span class="ponto" style="background:${ETAPA_COR[e]}"></span>${esc(e)}</span>`;
 }
 function seloPrio(p) { return p ? `<span class="selo prio-${p}">${p}</span>` : ''; }
 function opcoes(lista, atual, vazio) {
@@ -104,7 +104,7 @@ function erro(e) { console.error(e); toast('Erro: ' + (e?.message || e), 'erro')
 
 // Modal genérico. Retorna o elemento do modal.
 function abrirModal(titulo, corpoHtml, { salvar = 'Salvar', onSalvar, extraRodape = '' } = {}) {
-  const m = $('#modal');
+  const m = $('#modal'); m.className = 'modal';
   m.innerHTML = `
     <div class="modal-topo"><h3>${esc(titulo)}</h3><button class="btn-icone" data-fechar>✕</button></div>
     <div class="modal-corpo">${corpoHtml}</div>

@@ -16,7 +16,11 @@ const App = {
     Tema.ligar();
     this.ligarLogin();
     sb.auth.onAuthStateChange((evento, sessao) => {
-      if (evento === 'SIGNED_OUT') this.mostrarLogin();
+      if (evento === 'SIGNED_OUT') {
+        // Ao entrar de novo, começa pelo painel de sistemas
+        history.replaceState(null, '', location.pathname + location.search);
+        this.mostrarLogin();
+      }
       if (evento === 'PASSWORD_RECOVERY') this.trocarSenha();
     });
     const { data: { session } } = await sb.auth.getSession();
@@ -72,6 +76,29 @@ const App = {
       } finally { $('#login-botao').disabled = false; }
     };
     $('#btn-sair-aguardando').onclick = () => sb.auth.signOut();
+  },
+
+  // Confirmação de saída no padrão visual do sistema
+  confirmarSaida() {
+    const p = Estado.perfil || {};
+    const m = abrirModal('Sair do sistema', `
+      <div class="saida">
+        <div class="avatar saida-avatar">${esc(iniciais(p.nome || '?'))}</div>
+        <div>
+          <strong>${esc(p.nome || '')}</strong>
+          <p class="muted">Você vai sair do <b>Sistema Assistech</b> neste navegador. Para voltar, é só entrar de novo com seu e-mail e senha.</p>
+        </div>
+      </div>`, {
+      salvar: '⎋ Sair agora',
+      onSalvar: async () => {
+        Lead.fechar?.();
+        await sb.auth.signOut();
+        const msg = $('#login-msg'); msg.textContent = 'Você saiu do sistema com segurança.'; msg.className = 'msg ok';
+      }
+    });
+    m.classList.add('modal-saida');
+    $('[data-salvar]', m).classList.add('btn-sair-confirma');
+    setTimeout(() => $('[data-salvar]', m).focus(), 60);
   },
 
   async trocarSenha() {
@@ -145,7 +172,7 @@ const App = {
   ligarApp() {
     if (this._ligado) return; this._ligado = true;
     window.addEventListener('hashchange', () => this.navegar());
-    $('#btn-sair').onclick = $('#portal-sair').onclick = () => { if (confirm('Sair do sistema?')) sb.auth.signOut(); };
+    $('#btn-sair').onclick = $('#portal-sair').onclick = () => this.confirmarSaida();
     $('#portal-perfil').onclick = () => this.meuPerfil();
     $('#btn-novo-lead').onclick = () => Lead.novo();
     $('#btn-nova-atividade').onclick = () => Lead.modalAtividade({}, () => App.recarregar && App.recarregar());
