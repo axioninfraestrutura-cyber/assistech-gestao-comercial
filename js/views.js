@@ -549,6 +549,7 @@ Views.equipe = async function () {
   await Dados.carregarEquipe();
   const pend = Estado.equipe.filter(p => !p.aprovado);
   vista().innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 14px;gap:10px;flex-wrap:wrap"><span class="muted small">${Estado.equipe.length} pessoa(s) na equipe</span><button class="btn btn-primario" id="eq-novo">+ Cadastrar pessoa</button></div>
     ${pend.length ? `<div class="msg erro" style="margin:0 0 14px">${pend.length} pessoa(s) aguardando aprovação de acesso.</div>` : ''}
     <div class="card">
       <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Acesso</th><th>Desde</th><th></th></tr></thead>
@@ -561,7 +562,7 @@ Views.equipe = async function () {
         <td style="white-space:nowrap">${p.id === Estado.usuario.id ? '<span class="muted small">Você</span>' :
           (p.aprovado ? `<button class="btn btn-sm" data-bloq="${p.id}">Bloquear</button>` : `<button class="btn btn-primario btn-sm" data-aprov="${p.id}">Aprovar</button>`) +
           ` <button class="btn btn-sm btn-perigo" data-rem="${p.id}">Remover</button>`}</td></tr>`).join('')}</tbody></table></div>
-      <p class="muted small" style="padding:0 14px 14px">Novos vendedores se cadastram na tela de login e aparecem aqui para aprovação.</p>
+      <p class="muted small" style="padding:0 14px 14px">Cadastre pela opção "+ Cadastrar pessoa" (acesso já liberado) ou peça para a pessoa se cadastrar na tela de login e aprove aqui.</p>
     </div>`;
   const acao = async (fn, msg) => { try { await fn(); toast(msg); Views.equipe(); } catch (e) { erro(e); } };
   $$('[data-aprov]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.aprov, { aprovado: true }), 'Acesso liberado'));
@@ -569,4 +570,36 @@ Views.equipe = async function () {
   $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover este usuário da equipe? Os leads dele ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
   $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
   $$('[data-nome]').forEach(i => i.onchange = () => acao(() => Dados.salvarPerfil(i.dataset.nome, { nome: i.value.trim() }), 'Nome atualizado'));
+  $('#eq-novo').onclick = () => Views.modalNovoMembro();
+};
+
+Views.modalNovoMembro = function () {
+  abrirModal('Cadastrar pessoa na equipe', `
+    <div class="grid-form">
+      <label class="campo full">Nome *<input id="nm-nome" placeholder="Nome e sobrenome"></label>
+      <label class="campo">E-mail *<input id="nm-email" type="email" placeholder="pessoa@empresa.com"></label>
+      <label class="campo">Papel<select id="nm-papel"><option value="vendedor">Vendedor</option><option value="admin">Administrador</option></select></label>
+      <div class="campo full">Como a pessoa vai entrar
+        <label class="opcao-radio"><input type="radio" name="nm-modo" value="senha" checked> Eu defino uma senha provisória e passo para ela</label>
+        <label class="opcao-radio"><input type="radio" name="nm-modo" value="convite"> Enviar convite por e-mail (ela cria a própria senha)</label>
+      </div>
+      <label class="campo full" id="nm-senha-campo">Senha provisória (mínimo 8 caracteres)<input id="nm-senha" type="password" autocomplete="new-password"></label>
+    </div>
+    <p class="small muted" style="margin:12px 0 0">O acesso já fica liberado. Com senha provisória, peça para a pessoa trocar a senha no ⚙ depois do primeiro login.</p>`, {
+    salvar: 'Cadastrar',
+    onSalvar: async () => {
+      const modo = $('input[name="nm-modo"]:checked').value;
+      const corpo = { nome: $('#nm-nome').value.trim(), email: $('#nm-email').value.trim(), papel: $('#nm-papel').value, modo,
+        senha: modo === 'senha' ? $('#nm-senha').value : undefined, site: location.origin + location.pathname };
+      if (!corpo.nome) throw new Error('Informe o nome');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(corpo.email)) throw new Error('E-mail inválido');
+      if (modo === 'senha' && corpo.senha.length < 8) throw new Error('A senha provisória precisa ter pelo menos 8 caracteres');
+      const { data, error } = await sb.functions.invoke('equipe', { body: corpo });
+      if (error) { let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch { /* usa a mensagem padrão */ } throw new Error(msg); }
+      if (data?.erro) throw new Error(data.erro);
+      toast(modo === 'convite' ? 'Convite enviado para ' + corpo.email : corpo.nome + ' cadastrado(a) com acesso liberado');
+      Views.equipe();
+    }
+  });
+  $$('input[name="nm-modo"]').forEach(r => r.onchange = () => $('#nm-senha-campo').classList.toggle('hidden', $('input[name="nm-modo"]:checked').value !== 'senha'));
 };

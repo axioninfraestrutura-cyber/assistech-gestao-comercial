@@ -174,6 +174,7 @@ const App = {
     const rota = this.rotas[nome] || this.rotas.dashboard;
     $$('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === (this.rotas[nome] ? nome : 'dashboard')));
     $('#titulo-pagina').textContent = rota.titulo;
+    $('#btn-novo-lead').classList.toggle('hidden', nome !== 'leads');
     $('#sidebar').classList.remove('aberta');
     this.recarregar = null;
     try { await rota.fn(new URLSearchParams(qs || '')); }
