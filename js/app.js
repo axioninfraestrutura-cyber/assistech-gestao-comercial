@@ -44,7 +44,8 @@ const App = {
       const email = $('#login-email').value.trim();
       if (!email) { msg('Digite seu e-mail acima e clique novamente em “Esqueci minha senha”.'); return; }
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-      if (error) msg(error.message); else msg('Enviamos um link para redefinir a senha no seu e-mail.', 'ok');
+      if (error) msg(/rate limit/i.test(error.message) ? 'Limite de e-mails do Supabase atingido. Aguarde cerca de 1 hora e tente de novo (uma vez só).' : error.message);
+      else msg('Enviamos um link para redefinir a senha no seu e-mail.', 'ok');
     };
     $('#form-login').onsubmit = async ev => {
       ev.preventDefault();
@@ -65,7 +66,8 @@ const App = {
         }
       } catch (e) {
         const t = e.message || String(e);
-        msg(/Invalid login/i.test(t) ? 'E-mail ou senha incorretos.' : /not confirmed/i.test(t) ? 'Confirme seu e-mail pelo link recebido antes de entrar.' : t);
+        msg(/Invalid login/i.test(t) ? 'E-mail ou senha incorretos.' : /not confirmed/i.test(t) ? 'Confirme seu e-mail pelo link recebido antes de entrar.' :
+          /rate limit/i.test(t) ? 'Limite de e-mails do Supabase atingido. Aguarde cerca de 1 hora e tente de novo.' : t);
       } finally { $('#login-botao').disabled = false; }
     };
     $('#btn-sair-aguardando').onclick = () => sb.auth.signOut();
