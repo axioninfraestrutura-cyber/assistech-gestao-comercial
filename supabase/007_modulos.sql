@@ -1,4 +1,4 @@
--- Sistemas (módulos) liberados para cada pessoa: comercial, logistica, compras, financeiro
+-- Sistemas (módulos) liberados para cada pessoa: comercial, logistica, compras, financeiro, helpdesk
 alter table public.perfis add column if not exists modulos text[] not null default '{}';
 update public.perfis set modulos = array['comercial'] where aprovado and papel <> 'admin' and modulos = '{}';
 

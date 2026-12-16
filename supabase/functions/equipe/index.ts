@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
   const nome = String(b.nome ?? "").trim();
   const email = String(b.email ?? "").trim().toLowerCase();
   const papel = b.papel === "admin" ? "admin" : "vendedor";
-  const MODULOS = ["comercial", "logistica", "compras", "financeiro"];
+  const MODULOS = ["comercial", "logistica", "compras", "financeiro", "helpdesk"];
   const modulos = Array.isArray(b.modulos) ? [...new Set(b.modulos.filter((m) => MODULOS.includes(m)))] : [];
   if (!nome) return json({ erro: "Informe o nome." }, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ erro: "E-mail inválido." }, 400);

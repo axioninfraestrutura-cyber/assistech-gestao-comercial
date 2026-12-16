@@ -4,6 +4,7 @@ const MODULOS = [
   { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas, rotas, estoque e movimentação de equipamentos.' },
   { id: 'compras', nome: 'Compras', ico: '⛁', desc: 'Pedidos de compra, cotações e fornecedores.' },
   { id: 'financeiro', nome: 'Financeiro', ico: '$', desc: 'Contas a pagar e receber, faturamento e fluxo de caixa.' },
+  { id: 'helpdesk', nome: 'Helpdesk', ico: '☎', desc: 'Chamados de suporte, atendimento aos clientes e acompanhamento de SLA.' },
 ];
 
 const Tema = {
