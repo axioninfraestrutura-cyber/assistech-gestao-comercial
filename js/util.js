@@ -154,3 +154,30 @@ function filtroPontuacao(prefixo, f) {
   </span>`;
 }
 function unidadeDoLead(l) { return l.tipo_unidade || (l.rf_matriz === false ? 'Filial' : l.rf_matriz ? 'Matriz' : null); }
+
+// ---------- Filiais pela raiz do CNPJ ----------
+// Matriz e filiais têm os mesmos 8 primeiros dígitos; /0001 é a matriz, /0002 em diante são filiais.
+function cnpjComDv(d12) {
+  const calc = (base, pesos) => { const r = base.split('').reduce((s, c, i) => s + Number(c) * pesos[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
+  const a = calc(d12, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return d12 + a + calc(d12 + a, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+}
+async function buscarFiliaisReceita(cnpj, aoProgredir, limite = 60) {
+  const raiz = String(cnpj || '').replace(/\D/g, '').slice(0, 8);
+  if (raiz.length !== 8) throw new Error('CNPJ inválido');
+  let ativas = 0, total = 0, seguidas = 0, ordem = 1;
+  while (seguidas < 2 && ordem < limite) {
+    ordem++;
+    const num = cnpjComDv(raiz + String(ordem).padStart(4, '0'));
+    let resp;
+    for (let t = 1; t <= 4; t++) {
+      try { resp = await fetch('https://brasilapi.com.br/api/cnpj/v1/' + num); if (resp.status === 404 || resp.ok) break; } catch { /* tenta de novo */ }
+      await new Promise(r => setTimeout(r, 1500 * t));
+    }
+    if (!resp || (!resp.ok && resp.status !== 404)) throw new Error('A consulta pública da Receita não respondeu. Tente de novo em instantes.');
+    if (resp.status === 404) seguidas++;
+    else { seguidas = 0; total++; const j = await resp.json(); if (j.descricao_situacao_cadastral === 'ATIVA') ativas++; }
+    if (aoProgredir) aoProgredir(ordem - 1, total);
+  }
+  return { ativas, total, limite: ordem >= limite };
+}

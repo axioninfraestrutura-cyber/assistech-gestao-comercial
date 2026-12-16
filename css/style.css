@@ -342,6 +342,11 @@ td .sub { font-size: 12px; color: var(--muted); }
 .qualif-info { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--borda); }
 .grid-3col { grid-template-columns: repeat(3, 1fr); }
 
+.campo-botao { display: flex; gap: 6px; align-items: stretch; }
+.campo-botao input { flex: 1; min-width: 60px; }
+.campo-botao .btn { white-space: nowrap; }
+.qualif-info .grid-3col { grid-template-columns: 1.5fr 1fr 1fr; }
+
 /* ---------- Responsivo ---------- */
 @media (max-width: 1100px) {
   .grid-2, .grid-3, .agenda-layout { grid-template-columns: 1fr; }
@@ -362,5 +367,5 @@ td .sub { font-size: 12px; color: var(--muted); }
   .topo-acoes { width: 100%; }
   .busca-global { flex: 1; } .busca-global input { width: 100%; }
   .vista { padding: 16px; }
-  .grid-form { grid-template-columns: 1fr; }
+  .grid-form, .qualif-info .grid-3col { grid-template-columns: 1fr; }
 }

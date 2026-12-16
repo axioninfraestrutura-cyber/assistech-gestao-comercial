@@ -69,7 +69,8 @@ const Lead = {
           : `<p class="small muted" style="margin:10px 0 0">${l.cnpj ? 'Dados da Receita ainda não consultados para este CNPJ.' : 'Sem CNPJ cadastrado: a nota usa segmento, base, contato e os dados informados abaixo.'}</p>`}
           <div class="qualif-info">
             <div class="grid-form grid-3col">
-              <label class="campo">Quantidade de filiais<input type="number" min="0" step="1" id="qi-filiais" value="${l.qtd_filiais ?? ''}" placeholder="Ex.: 5"></label>
+              <label class="campo">Quantidade de filiais <span class="campo-botao"><input type="number" min="0" step="1" id="qi-filiais" value="${l.qtd_filiais ?? ''}" placeholder="Ex.: 5"><button type="button" class="btn btn-sm" id="qi-buscar" title="Procura na Receita as filiais com a mesma raiz de CNPJ" ${l.cnpj ? '' : 'disabled'}>⌕ Buscar na Receita</button></span>
+                <small class="muted" style="font-weight:500">${l.filiais_consultado_em ? 'Buscado na Receita em ' + fmtData(l.filiais_consultado_em) : (l.cnpj ? 'Clique para buscar pelo CNPJ' : 'Cadastre o CNPJ para buscar')}</small></label>
               <label class="campo">Esta unidade é<select id="qi-unidade">${opcoes(['Matriz', 'Filial'], l.tipo_unidade || '', unidadeDoLead(l) ? unidadeDoLead(l) + ' (Receita)' : 'Não informado')}</select></label>
               <label class="campo">Capital social (R$)<input type="number" min="0" step="0.01" id="qi-capital" value="${l.capital_social ?? ''}" placeholder="${l.rf_capital_social != null ? 'Receita: ' + fmtMoeda(l.rf_capital_social) : 'Ex.: 500000'}"></label>
             </div>
@@ -129,6 +130,21 @@ const Lead = {
       const campos = { qtd_filiais: num('#qi-filiais'), tipo_unidade: $('#qi-unidade').value || null, capital_social: num('#qi-capital') };
       if ((campos.qtd_filiais != null && (campos.qtd_filiais < 0 || !Number.isInteger(campos.qtd_filiais))) || (campos.capital_social != null && campos.capital_social < 0)) return toast('Confira os números informados', 'erro');
       try { const r = await Dados.salvarLead(l.id, campos); toast('Dados salvos · nova nota ' + r.qualificacao + ' · ' + r.score); this.recarregar(); } catch (e) { erro(e); }
+    };
+    $('#qi-buscar').onclick = async () => {
+      const b = $('#qi-buscar'); b.disabled = true;
+      try {
+        let qtd;
+        if (l.rf_mei) { qtd = 0; toast('MEI não pode ter filiais: quantidade 0'); }
+        else {
+          b.textContent = 'Buscando…';
+          const r = await buscarFiliaisReceita(l.cnpj, (n, achadas) => { b.textContent = `Verificando /${String(n + 1).padStart(4, '0')} · ${achadas} achada(s)`; });
+          qtd = r.ativas;
+          toast(r.limite ? `${r.ativas} filiais ativas (ou mais, a busca para em 60)` : `${r.ativas} filial(is) ativa(s)` + (r.total > r.ativas ? ` · ${r.total - r.ativas} encerrada(s)` : ''));
+        }
+        const s = await Dados.salvarLead(l.id, { qtd_filiais: qtd, filiais_consultado_em: new Date().toISOString() });
+        toast('Nota recalculada: ' + s.qualificacao + ' · ' + s.score); this.recarregar();
+      } catch (e) { erro(e); b.disabled = false; b.textContent = '⌕ Buscar na Receita'; }
     };
     $('#pp-criar-ativ').onclick = () => {
       const data = deInputDT($('#pp-data').value) || new Date(Date.now() + 86400000).toISOString();
