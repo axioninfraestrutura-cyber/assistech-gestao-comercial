@@ -36,7 +36,8 @@ const Lead = {
           ${l.telefone ? `<a class="btn btn-sm" href="tel:${esc(soDigitos(l.telefone))}">☎ ${esc(l.telefone)}</a>` : ''}
           ${wa ? `<a class="btn btn-sm" href="${wa}" target="_blank" rel="noopener">✆ WhatsApp</a>` : ''}
           ${l.email ? `<a class="btn btn-sm" href="mailto:${esc(l.email.split(/[;\s]/)[0])}">✉ E-mail</a>` : ''}
-          <button class="btn btn-sm" id="pl-registrar">✎ Registrar contato</button>
+          <button class="btn btn-sm" id="pl-editar" title="Alterar telefone, WhatsApp, e-mail, CNPJ, contato e endereço">✎ Editar dados</button>
+          <button class="btn btn-sm" id="pl-registrar">☏ Registrar contato</button>
           <button class="btn btn-sm" id="pl-agendar">◷ Agendar</button>
         </div>
       </div>
@@ -116,6 +117,7 @@ const Lead = {
       </div>`;
 
     $('#pl-fechar').onclick = () => this.fechar();
+    $('#pl-editar').onclick = () => this.modalEditar();
     $('#pl-registrar').onclick = () => this.modalRegistrar();
     $('#pl-agendar').onclick = () => this.modalAtividade({ lead_id: l.id, leads: { empresa: l.empresa } }, () => this.recarregar());
     $('#pl-excluir').onclick = async () => {
@@ -209,6 +211,32 @@ const Lead = {
     }
   },
 
+  modalEditar() {
+    const l = this.atual.lead;
+    if (this.aba === 'dados') $('#painel .aba[data-aba="resumo"]')?.click(); // evita campos repetidos na tela
+    abrirModal('Editar dados · ' + l.empresa, this.formDados(l) +
+      '<p class="small muted" style="margin:12px 0 0">Se trocar o CNPJ, o sistema busca os dados da Receita do novo número e recalcula a nota.</p>', {
+      salvar: 'Salvar alterações',
+      onSalvar: async () => {
+        const campos = this.lerDados();
+        const novo = (campos.cnpj || '').replace(/\D/g, ''), antigo = (l.cnpj || '').replace(/\D/g, '');
+        if (novo && novo.length !== 14) throw new Error('O CNPJ precisa ter 14 dígitos');
+        if (novo) campos.cnpj = novo.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+        if (novo !== antigo) {
+          Object.assign(campos, { rf_porte: null, rf_capital_social: null, rf_data_abertura: null, rf_natureza_juridica: null, rf_cnae_principal: null,
+            rf_situacao: null, rf_mei: null, rf_simples: null, rf_qtd_socios: null, rf_qtd_cnaes_sec: null, rf_matriz: null, rf_consultado_em: null,
+            qtd_filiais: null, filiais_consultado_em: null });
+          if (novo) {
+            try { Object.assign(campos, await buscarReceita(novo)); if (campos.rf_mei) Object.assign(campos, { qtd_filiais: 0, filiais_consultado_em: new Date().toISOString() }); toast('Dados da Receita atualizados para o novo CNPJ'); }
+            catch (e) { toast('Não foi possível consultar a Receita agora: ' + e.message, 'erro'); }
+          }
+        }
+        const r = await Dados.salvarLead(l.id, campos);
+        toast('Dados salvos · nota ' + r.qualificacao + ' · ' + r.score);
+        this.recarregar();
+      }
+    });
+  },
   formDados(l = {}) {
     return `<div class="grid-form">
       <label class="campo full">Empresa (razão social) *<input id="dd-empresa" value="${esc(l.empresa || '')}"></label>
