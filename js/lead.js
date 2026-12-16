@@ -51,6 +51,25 @@ const Lead = {
         </div>
 
         <div class="card card-pad">
+          <h3>Qualificação do cliente ${seloQualif(l.qualificacao, l.score)}</h3>
+          <div class="qualif-grade">
+            <div class="qualif-medidor"><div class="qualif-barra-${esc(l.qualificacao || 'D')}" style="width:${Math.max(3, l.score || 0)}%"></div></div>
+            <span class="small muted">${l.qualificacao ? esc(QUALIF_DESC[l.qualificacao]) + ' · ' + (l.score ?? 0) + ' de 100 pontos' : 'Sem pontuação'}</span>
+          </div>
+          ${l.score_motivos ? `<div class="qualif-motivos">${l.score_motivos.split(' · ').map(m => `<span class="chip ${/baixo|baixa|MEI|recente|sem |individual|Situação na Receita/i.test(m) ? 'neg' : ''}">${esc(m)}</span>`).join('')}</div>` : ''}
+          ${l.rf_consultado_em ? `<dl class="dl" style="margin-top:12px">
+            <dt>Situação na Receita</dt><dd>${esc(l.rf_situacao || '—')}</dd>
+            <dt>Porte</dt><dd>${esc(l.rf_porte || '—')}${l.rf_mei ? ' · MEI' : ''}${l.rf_simples ? ' · Simples Nacional' : ''}</dd>
+            <dt>Capital social</dt><dd>${l.rf_capital_social != null ? fmtMoeda(l.rf_capital_social) : '—'}</dd>
+            <dt>Abertura</dt><dd>${l.rf_data_abertura ? fmtData(l.rf_data_abertura) + ' (' + Math.floor((Date.now() - new Date(l.rf_data_abertura)) / 31557600000) + ' anos)' : '—'}</dd>
+            <dt>Natureza jurídica</dt><dd>${esc(l.rf_natureza_juridica || '—')}</dd>
+            <dt>Atividade principal</dt><dd>${esc(l.rf_cnae_principal || '—')}</dd>
+            <dt>Estrutura</dt><dd>${l.rf_matriz === false ? 'Filial' : 'Matriz'} · ${l.rf_qtd_socios ?? 0} sócio(s) · ${l.rf_qtd_cnaes_sec ?? 0} atividade(s) secundária(s)</dd>
+          </dl><p class="small muted" style="margin:8px 0 0">Dados públicos da Receita Federal consultados em ${fmtData(l.rf_consultado_em)}.</p>`
+          : `<p class="small muted" style="margin:10px 0 0">${l.cnpj ? 'Dados da Receita ainda não consultados para este CNPJ.' : 'Sem CNPJ cadastrado: a nota usa apenas segmento, base e contato.'}</p>`}
+        </div>
+
+        <div class="card card-pad">
           <h3>Próximo passo</h3>
           <div class="grid-form">
             <label class="campo">Situação do contato<select id="pp-situacao">${opcoes(SITUACOES, l.situacao, '—')}</select></label>

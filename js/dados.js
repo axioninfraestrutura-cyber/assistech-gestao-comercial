@@ -34,10 +34,12 @@ const Dados = {
       if (t) q = q.or(['empresa','nome_fantasia','cnpj','contato_nome','email','telefone','segmento'].map(c => `${c}.ilike."*${t}*"`).join(','));
     }
     if (f.etapa === 'abertos') q = q.not('etapa', 'in', '("Prospecção","Fechado","Perdido")');
+    else if (f.etapa === 'abertosEProsp') q = q.not('etapa', 'in', '("Fechado","Perdido")');
     else if (f.etapa === 'funil') q = q.neq('etapa', 'Prospecção');
     else if (f.etapa) q = q.eq('etapa', f.etapa);
     if (f.categoria) q = q.eq('categoria', f.categoria);
     if (f.prioridade) q = q.eq('prioridade', f.prioridade);
+    if (f.qualificacao) q = q.eq('qualificacao', f.qualificacao);
     if (f.situacao) q = q.eq('situacao', f.situacao);
     if (f.segmento) q = q.eq('segmento', f.segmento);
     if (f.responsavel === 'me') q = q.eq('responsavel_id', Estado.usuario.id);
@@ -153,7 +155,12 @@ const Dados = {
     let qv = this.consultaLeads({ etapa: 'abertos', responsavel: resp }, 'valor_estimado').not('valor_estimado', 'is', null);
     const valores = chk(await qv.limit(5000));
     const valorAberto = valores.reduce((s, r) => s + Number(r.valor_estimado || 0), 0);
-    return { porEtapa, vencidos, hoje, semProx, valorAberto };
+    const porQualif = {};
+    await Promise.all(['A', 'B', 'C', 'D'].map(async x => { porQualif[x] = await contar({ qualificacao: x }); }));
+    return { porEtapa, vencidos, hoje, semProx, valorAberto, porQualif };
+  },
+  async melhoresLeads(resp, n = 8) {
+    return chk(await this.consultaLeads({ etapa: 'abertosEProsp', responsavel: resp }, 'id,empresa,segmento,categoria,etapa,score,qualificacao,score_motivos,telefone').order('score', { ascending: false, nullsFirst: false }).limit(n));
   },
   async porCategoria() { return chk(await sb.from('v_categorias').select('*')); },
   async porResponsavel() { return chk(await sb.from('v_responsaveis').select('*').order('total', { ascending: false })); },

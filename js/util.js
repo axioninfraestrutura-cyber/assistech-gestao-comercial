@@ -137,3 +137,10 @@ function baixarCSV(nome, linhas) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// Qualificação do lead (pontuação 0–100 calculada no banco a partir do CNPJ e do perfil)
+const QUALIF_DESC = { A: 'Muito qualificado', B: 'Qualificado', C: 'Pouco qualificado', D: 'Baixa qualificação' };
+function seloQualif(q, score, motivos) {
+  if (!q) return '<span class="muted small">—</span>';
+  return `<span class="selo qualif-${q}" title="${esc(QUALIF_DESC[q] + (score != null ? ' · ' + score + ' pts' : '') + (motivos ? '\n' + motivos.split(' · ').join('\n') : ''))}">${q}${score != null ? ' · ' + score : ''}</span>`;
+}

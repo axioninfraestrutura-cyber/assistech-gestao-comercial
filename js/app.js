@@ -150,6 +150,10 @@ const App = {
     $('#painel-fundo').onclick = () => Lead.fechar();
     $('#modal-fundo').onclick = ev => { if (ev.target.id === 'modal-fundo') fecharModal(); };
     $('#btn-menu').onclick = () => $('#sidebar').classList.toggle('aberta');
+    const recolher = (sim) => { $('#app').classList.toggle('recolhida', sim); localStorage.setItem('menu_recolhido', sim ? '1' : ''); $('#btn-recolher').textContent = sim ? '⇥' : '⇤'; };
+    recolher(localStorage.getItem('menu_recolhido') === '1');
+    $('#btn-recolher').onclick = () => recolher(!$('#app').classList.contains('recolhida'));
+    Chat.iniciar();
     $('#busca-global').onkeydown = ev => {
       if (ev.key === 'Enter') {
         const q = ev.target.value.trim();
