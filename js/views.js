@@ -171,7 +171,12 @@ Views.funil = async function (params) {
     categoria: params.get('categoria') || sessionStorage.getItem('fun_cat') || '',
     responsavel: params.get('responsavel') ?? (sessionStorage.getItem('fun_resp') || ''),
     q: sessionStorage.getItem('fun_q') || '',
-    prosp: sessionStorage.getItem('fun_prosp') === '1'
+    prosp: sessionStorage.getItem('fun_prosp') === '1',
+    qualificacao: sessionStorage.getItem('fun_qualif') || '',
+    score_min: sessionStorage.getItem('fun_smin') || '',
+    score_max: sessionStorage.getItem('fun_smax') || '',
+    unidade: sessionStorage.getItem('fun_unid') || '',
+    ordemFunil: sessionStorage.getItem('fun_ord') || 'score'
   };
   const etapas = ETAPAS.filter(e => f.prosp || e !== 'Prospecção');
   vista().innerHTML = `
@@ -179,7 +184,11 @@ Views.funil = async function (params) {
       <input type="search" id="fun-q" placeholder="Filtrar por empresa…" value="${esc(f.q)}">
       <select id="fun-cat">${opcoes(CATEGORIAS, f.categoria, 'Todas as bases')}</select>
       ${seletorResponsavel('fun-resp', f.responsavel)}
-      <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="fun-prosp" style="width:auto" ${f.prosp ? 'checked' : ''}> Mostrar coluna Prospecção</label>
+      <select id="fun-qualif">${opcoes(['A', 'B', 'C', 'D'].map(x => ({ v: x, t: 'Qualificação ' + x })), f.qualificacao, 'Toda qualificação')}</select>
+      ${filtroPontuacao('fun', f)}
+      <select id="fun-unid">${opcoes(['Matriz', 'Filial'], f.unidade, 'Matriz e filial')}</select>
+      <select id="fun-ord">${opcoes([{ v: 'score', t: 'Ordenar: maior pontuação' }, { v: 'data_proxima_acao', t: 'Ordenar: próxima ação' }, { v: 'updated_at', t: 'Ordenar: atualizados' }], f.ordemFunil)}</select>
+      <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="fun-prosp" style="width:auto" ${f.prosp ? 'checked' : ''}> Mostrar Prospecção</label>
       <span class="espaco"></span><span class="muted small">Arraste os cards para mudar a etapa</span>
     </div>
     <div class="kanban" id="kanban">
@@ -188,20 +197,25 @@ Views.funil = async function (params) {
         <div class="coluna-cards" data-cards="${e}"><div class="carregando"></div></div></div>`).join('')}
     </div>`;
   const salvar = () => { sessionStorage.setItem('fun_cat', $('#fun-cat').value); sessionStorage.setItem('fun_resp', $('#fun-resp').value);
-    sessionStorage.setItem('fun_q', $('#fun-q').value); sessionStorage.setItem('fun_prosp', $('#fun-prosp').checked ? '1' : '0'); Views.funil(new URLSearchParams()); };
-  $('#fun-cat').onchange = salvar; $('#fun-resp').onchange = salvar; $('#fun-prosp').onchange = salvar;
+    sessionStorage.setItem('fun_q', $('#fun-q').value); sessionStorage.setItem('fun_prosp', $('#fun-prosp').checked ? '1' : '0');
+    sessionStorage.setItem('fun_qualif', $('#fun-qualif').value); sessionStorage.setItem('fun_smin', $('#fun-score_min').value);
+    sessionStorage.setItem('fun_smax', $('#fun-score_max').value); sessionStorage.setItem('fun_unid', $('#fun-unid').value);
+    sessionStorage.setItem('fun_ord', $('#fun-ord').value); Views.funil(new URLSearchParams()); };
+  ['#fun-cat', '#fun-resp', '#fun-prosp', '#fun-qualif', '#fun-unid', '#fun-ord'].forEach(s => $(s).onchange = salvar);
   $('#fun-q').oninput = debounce(salvar, 450);
+  $('#fun-score_min').oninput = debounce(salvar, 700); $('#fun-score_max').oninput = debounce(salvar, 700);
 
   const limite = {};
   const carregarColuna = async (e) => {
     limite[e] = limite[e] || 40;
-    const { data, count } = await Dados.buscarLeads({ ...f, etapa: e, ordem: 'data_proxima_acao', asc: true }, 0, limite[e]);
+    const { data, count } = await Dados.buscarLeads({ ...f, etapa: e, ordem: f.ordemFunil, asc: f.ordemFunil === 'data_proxima_acao' }, 0, limite[e]);
     $(`[data-cont="${CSS.escape(e)}"]`).textContent = fmtNum(count);
     const box = $(`[data-cards="${CSS.escape(e)}"]`);
     box.innerHTML = data.map(l => `
       <div class="kcard" draggable="true" data-id="${l.id}">
         <div class="empresa">${esc(l.empresa)}</div>
-        <div class="linha">${seloPrio(l.prioridade)} ${l.categoria ? `<span>${esc(l.categoria)}</span>` : ''}</div>
+        <div class="linha">${seloQualif(l.qualificacao, l.score, l.score_motivos)} ${seloPrio(l.prioridade)} ${l.categoria ? `<span>${esc(l.categoria)}</span>` : ''}</div>
+        ${unidadeDoLead(l) || l.qtd_filiais ? `<div class="linha" style="margin-top:4px">⌂ ${esc([unidadeDoLead(l), l.qtd_filiais ? l.qtd_filiais + ' filial(is)' : null].filter(Boolean).join(' · '))}</div>` : ''}
         <div class="linha" style="margin-top:6px">${l.etapa !== 'Prospecção' ? seloPrazo(l.data_proxima_acao) : ''}
           ${l.valor_estimado ? `<span class="selo ok">${fmtMoeda(l.valor_estimado)}</span>` : ''}</div>
         ${l.proxima_acao ? `<div class="linha" style="margin-top:4px">→ ${esc(l.proxima_acao)}</div>` : ''}
@@ -242,10 +256,10 @@ Views.funil = async function (params) {
 // ===================== LISTA DE LEADS =====================
 Views.leads = async function (params) {
   const salvo = JSON.parse(sessionStorage.getItem('leads_f') || '{}');
-  const f = { etapa: '', categoria: '', prioridade: '', qualificacao: '', responsavel: '', situacao: '', segmento: '', prazo: '', q: '', ordem: 'score', asc: false, ...salvo };
+  const f = { etapa: '', categoria: '', prioridade: '', qualificacao: '', score_min: '', score_max: '', unidade: '', filiais: '', responsavel: '', situacao: '', segmento: '', prazo: '', q: '', ordem: 'score', asc: false, ...salvo };
   let veioDeLink = false;
-  for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'responsavel', 'situacao', 'prazo', 'q']) if (params.has(k)) { veioDeLink = true; }
-  if (veioDeLink) { for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'responsavel', 'situacao', 'segmento', 'prazo', 'q']) f[k] = params.get(k) || ''; }
+  for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'score_min', 'score_max', 'unidade', 'filiais', 'responsavel', 'situacao', 'prazo', 'q']) if (params.has(k)) { veioDeLink = true; }
+  if (veioDeLink) { for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'score_min', 'score_max', 'unidade', 'filiais', 'responsavel', 'situacao', 'segmento', 'prazo', 'q']) f[k] = params.get(k) || ''; }
   let pagina = 0; const porPagina = 50; let selecionados = new Set();
 
   vista().innerHTML = `
@@ -256,6 +270,9 @@ Views.leads = async function (params) {
         <select id="lf-categoria">${opcoes(CATEGORIAS, f.categoria, 'Todas as bases')}</select>
         <select id="lf-prioridade">${opcoes([{ v: 'A', t: 'Prioridade A' }, { v: 'B', t: 'Prioridade B' }, { v: 'C', t: 'Prioridade C' }], f.prioridade, 'Todas as prioridades')}</select>
         <select id="lf-qualificacao">${opcoes(['A', 'B', 'C', 'D'].map(x => ({ v: x, t: 'Qualificação ' + x + ' — ' + QUALIF_DESC[x] })), f.qualificacao, 'Toda qualificação')}</select>
+        ${filtroPontuacao('lf', f)}
+        <select id="lf-unidade">${opcoes(['Matriz', 'Filial'], f.unidade, 'Matriz e filial')}</select>
+        <select id="lf-filiais">${opcoes([{ v: 'com', t: 'Com filiais' }, { v: 'sem', t: 'Sem filiais informadas' }], f.filiais, 'Qualquer nº de filiais')}</select>
         ${seletorResponsavel('lf-responsavel', f.responsavel)}
         <select id="lf-situacao">${opcoes(SITUACOES, f.situacao, 'Todas as situações')}</select>
         <select id="lf-prazo">${opcoes([{ v: 'vencidos', t: 'Follow-up vencido' }, { v: 'hoje', t: 'Ação para hoje' }, { v: 'semana', t: 'Próximos 7 dias' }, { v: 'sem', t: 'Sem próxima ação' }], f.prazo, 'Qualquer prazo')}</select>
@@ -293,9 +310,10 @@ Views.leads = async function (params) {
 
   Dados.segmentos().then(segs => { $('#lf-segmento').innerHTML = opcoes(segs, f.segmento, 'Todos os segmentos'); }).catch(() => {});
 
-  const ler = () => { for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'responsavel', 'situacao', 'prazo', 'segmento', 'q']) f[k] = $('#lf-' + k).value;
+  const ler = () => { for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'score_min', 'score_max', 'unidade', 'filiais', 'responsavel', 'situacao', 'prazo', 'segmento', 'q']) f[k] = $('#lf-' + k).value;
     sessionStorage.setItem('leads_f', JSON.stringify(f)); pagina = 0; carregar(); };
-  ['etapa', 'categoria', 'prioridade', 'qualificacao', 'responsavel', 'situacao', 'prazo', 'segmento'].forEach(k => $('#lf-' + k).onchange = ler);
+  ['etapa', 'categoria', 'prioridade', 'qualificacao', 'unidade', 'filiais', 'responsavel', 'situacao', 'prazo', 'segmento'].forEach(k => $('#lf-' + k).onchange = ler);
+  $('#lf-score_min').oninput = debounce(ler, 600); $('#lf-score_max').oninput = debounce(ler, 600);
   $('#lf-q').oninput = debounce(ler, 400);
   $('#lf-limpar').onclick = () => { sessionStorage.removeItem('leads_f'); location.hash = '#/leads'; Views.leads(new URLSearchParams()); };
   $$('th[data-ord]').forEach(th => th.onclick = () => { if (f.ordem === th.dataset.ord) f.asc = !f.asc; else { f.ordem = th.dataset.ord; f.asc = !['updated_at', 'score'].includes(th.dataset.ord); }
@@ -307,7 +325,7 @@ Views.leads = async function (params) {
     try {
       const todos = await Dados.todosLeads(f);
       baixarCSV(`leads-assistech-${new Date().toISOString().slice(0, 10)}.csv`, todos.map(l => ({
-        ID: l.id, Empresa: l.empresa, CNPJ: l.cnpj, Segmento: l.segmento, Base: l.categoria, Etapa: l.etapa, Situação: l.situacao, Prioridade: l.prioridade, Qualificação: l.qualificacao, Pontuação: l.score, 'Motivos da nota': l.score_motivos, Porte: l.rf_porte, 'Capital social': l.rf_capital_social, Abertura: l.rf_data_abertura, 'Situação Receita': l.rf_situacao,
+        ID: l.id, Empresa: l.empresa, CNPJ: l.cnpj, Segmento: l.segmento, Base: l.categoria, Etapa: l.etapa, Situação: l.situacao, Prioridade: l.prioridade, Qualificação: l.qualificacao, Pontuação: l.score, 'Motivos da nota': l.score_motivos, Porte: l.rf_porte, 'Capital social': l.capital_social ?? l.rf_capital_social, Unidade: unidadeDoLead(l), Filiais: l.qtd_filiais, Abertura: l.rf_data_abertura, 'Situação Receita': l.rf_situacao,
         Contato: l.contato_nome, Cargo: l.contato_cargo, Telefone: l.telefone, WhatsApp: l.whatsapp, 'E-mail': l.email, Bairro: l.bairro, Endereço: l.endereco,
         Cidade: l.cidade, Oportunidade: l.oportunidade, 'Valor estimado': l.valor_estimado, Responsável: Dados.nomeResp(l), 'Próxima ação': l.proxima_acao,
         'Data próxima ação': l.data_proxima_acao ? fmtDataHora(l.data_proxima_acao) : '', 'Último contato': l.data_ultimo_contato ? fmtData(l.data_ultimo_contato) : '',
@@ -334,7 +352,7 @@ Views.leads = async function (params) {
       corpo.innerHTML = data.length ? data.map(l => `
         <tr class="clicavel" data-id="${l.id}">
           <td><input type="checkbox" class="lf-chk" value="${l.id}" style="width:auto" ${selecionados.has(l.id) ? 'checked' : ''}></td>
-          <td class="col-empresa"><div class="empresa corta" title="${esc(l.empresa)}">${esc(l.empresa)}</div><div class="sub corta">${esc([l.segmento, l.categoria, l.rf_porte].filter(Boolean).join(' · '))}</div></td>
+          <td class="col-empresa"><div class="empresa corta" title="${esc(l.empresa)}">${esc(l.empresa)}</div><div class="sub corta">${esc([l.segmento, l.categoria, l.rf_porte, unidadeDoLead(l), l.qtd_filiais ? l.qtd_filiais + ' filial(is)' : null].filter(Boolean).join(' · '))}</div></td>
           <td>${seloQualif(l.qualificacao, l.score, l.score_motivos)}</td>
           <td>${seloEtapa(l.etapa)}</td>
           <td class="small corta" style="max-width:120px">${esc(l.situacao || '—')}</td>

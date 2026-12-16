@@ -144,3 +144,13 @@ function seloQualif(q, score, motivos) {
   if (!q) return '<span class="muted small">—</span>';
   return `<span class="selo qualif-${q}" title="${esc(QUALIF_DESC[q] + (score != null ? ' · ' + score + ' pts' : '') + (motivos ? '\n' + motivos.split(' · ').join('\n') : ''))}">${q}${score != null ? ' · ' + score : ''}</span>`;
 }
+
+// Filtro de pontuação reutilizado no funil e na lista de leads
+function filtroPontuacao(prefixo, f) {
+  return `<span class="filtro-pontos" title="Pontuação de qualificação (0 a 100)">
+    <span class="small muted">Pontuação</span>
+    <input type="number" id="${prefixo}-score_min" min="0" max="100" placeholder="de 0" value="${esc(f.score_min ?? '')}">
+    <input type="number" id="${prefixo}-score_max" min="0" max="100" placeholder="até 100" value="${esc(f.score_max ?? '')}">
+  </span>`;
+}
+function unidadeDoLead(l) { return l.tipo_unidade || (l.rf_matriz === false ? 'Filial' : l.rf_matriz ? 'Matriz' : null); }

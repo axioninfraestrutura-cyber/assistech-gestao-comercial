@@ -40,6 +40,11 @@ const Dados = {
     if (f.categoria) q = q.eq('categoria', f.categoria);
     if (f.prioridade) q = q.eq('prioridade', f.prioridade);
     if (f.qualificacao) q = q.eq('qualificacao', f.qualificacao);
+    if (f.score_min !== '' && f.score_min != null && !isNaN(f.score_min)) q = q.gte('score', Number(f.score_min));
+    if (f.score_max !== '' && f.score_max != null && !isNaN(f.score_max)) q = q.lte('score', Number(f.score_max));
+    if (f.unidade === 'Matriz') q = q.or('tipo_unidade.eq.Matriz,and(tipo_unidade.is.null,rf_matriz.eq.true)');
+    else if (f.unidade === 'Filial') q = q.or('tipo_unidade.eq.Filial,and(tipo_unidade.is.null,rf_matriz.eq.false)');
+    if (f.filiais === 'com') q = q.gte('qtd_filiais', 1); else if (f.filiais === 'sem') q = q.or('qtd_filiais.is.null,qtd_filiais.eq.0');
     if (f.situacao) q = q.eq('situacao', f.situacao);
     if (f.segmento) q = q.eq('segmento', f.segmento);
     if (f.responsavel === 'me') q = q.eq('responsavel_id', Estado.usuario.id);

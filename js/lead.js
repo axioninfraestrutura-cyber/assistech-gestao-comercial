@@ -60,13 +60,24 @@ const Lead = {
           ${l.rf_consultado_em ? `<dl class="dl" style="margin-top:12px">
             <dt>Situação na Receita</dt><dd>${esc(l.rf_situacao || '—')}</dd>
             <dt>Porte</dt><dd>${esc(l.rf_porte || '—')}${l.rf_mei ? ' · MEI' : ''}${l.rf_simples ? ' · Simples Nacional' : ''}</dd>
-            <dt>Capital social</dt><dd>${l.rf_capital_social != null ? fmtMoeda(l.rf_capital_social) : '—'}</dd>
+            <dt>Capital (Receita)</dt><dd>${l.rf_capital_social != null ? fmtMoeda(l.rf_capital_social) : '—'}</dd>
             <dt>Abertura</dt><dd>${l.rf_data_abertura ? fmtData(l.rf_data_abertura) + ' (' + Math.floor((Date.now() - new Date(l.rf_data_abertura)) / 31557600000) + ' anos)' : '—'}</dd>
             <dt>Natureza jurídica</dt><dd>${esc(l.rf_natureza_juridica || '—')}</dd>
             <dt>Atividade principal</dt><dd>${esc(l.rf_cnae_principal || '—')}</dd>
             <dt>Estrutura</dt><dd>${l.rf_matriz === false ? 'Filial' : 'Matriz'} · ${l.rf_qtd_socios ?? 0} sócio(s) · ${l.rf_qtd_cnaes_sec ?? 0} atividade(s) secundária(s)</dd>
           </dl><p class="small muted" style="margin:8px 0 0">Dados públicos da Receita Federal consultados em ${fmtData(l.rf_consultado_em)}.</p>`
-          : `<p class="small muted" style="margin:10px 0 0">${l.cnpj ? 'Dados da Receita ainda não consultados para este CNPJ.' : 'Sem CNPJ cadastrado: a nota usa apenas segmento, base e contato.'}</p>`}
+          : `<p class="small muted" style="margin:10px 0 0">${l.cnpj ? 'Dados da Receita ainda não consultados para este CNPJ.' : 'Sem CNPJ cadastrado: a nota usa segmento, base, contato e os dados informados abaixo.'}</p>`}
+          <div class="qualif-info">
+            <div class="grid-form grid-3col">
+              <label class="campo">Quantidade de filiais<input type="number" min="0" step="1" id="qi-filiais" value="${l.qtd_filiais ?? ''}" placeholder="Ex.: 5"></label>
+              <label class="campo">Esta unidade é<select id="qi-unidade">${opcoes(['Matriz', 'Filial'], l.tipo_unidade || '', unidadeDoLead(l) ? unidadeDoLead(l) + ' (Receita)' : 'Não informado')}</select></label>
+              <label class="campo">Capital social (R$)<input type="number" min="0" step="0.01" id="qi-capital" value="${l.capital_social ?? ''}" placeholder="${l.rf_capital_social != null ? 'Receita: ' + fmtMoeda(l.rf_capital_social) : 'Ex.: 500000'}"></label>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
+              <span class="small muted">Informe o que souber: filiais e capital entram na pontuação.</span>
+              <button class="btn btn-primario btn-sm" id="qi-salvar">Salvar e recalcular nota</button>
+            </div>
+          </div>
         </div>
 
         <div class="card card-pad">
@@ -113,6 +124,12 @@ const Lead = {
     $$('.passo', p).forEach(el => el.onclick = () => this.mudarEtapa(el.dataset.etapa));
     $$('.aba', p).forEach(el => el.onclick = () => { this.aba = el.dataset.aba; $$('.aba', p).forEach(a => a.classList.toggle('ativa', a === el)); this.renderAba(); });
     $('#pp-salvar').onclick = () => this.salvarProximo();
+    $('#qi-salvar').onclick = async () => {
+      const num = id => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+      const campos = { qtd_filiais: num('#qi-filiais'), tipo_unidade: $('#qi-unidade').value || null, capital_social: num('#qi-capital') };
+      if ((campos.qtd_filiais != null && (campos.qtd_filiais < 0 || !Number.isInteger(campos.qtd_filiais))) || (campos.capital_social != null && campos.capital_social < 0)) return toast('Confira os números informados', 'erro');
+      try { const r = await Dados.salvarLead(l.id, campos); toast('Dados salvos · nova nota ' + r.qualificacao + ' · ' + r.score); this.recarregar(); } catch (e) { erro(e); }
+    };
     $('#pp-criar-ativ').onclick = () => {
       const data = deInputDT($('#pp-data').value) || new Date(Date.now() + 86400000).toISOString();
       const acao = $('#pp-acao').value || 'Follow-up';

@@ -336,6 +336,12 @@ td .sub { font-size: 12px; color: var(--muted); }
 .chat-form textarea { min-height: 40px; max-height: 140px; resize: none; font-size: 13.5px; }
 .chat-form .btn { height: 40px; }
 
+.filtro-pontos { display: inline-flex; align-items: center; gap: 6px; background: #fff; border: 1px solid var(--borda); border-radius: 9px; padding: 2px 4px 2px 10px; }
+.barra-filtros .filtro-pontos input { min-width: 0; width: 74px; border: 0; padding: 6px 6px; box-shadow: none; }
+.barra-filtros .filtro-pontos input:focus { box-shadow: none; background: var(--roxo-claro); }
+.qualif-info { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--borda); }
+.grid-3col { grid-template-columns: repeat(3, 1fr); }
+
 /* ---------- Responsivo ---------- */
 @media (max-width: 1100px) {
   .grid-2, .grid-3, .agenda-layout { grid-template-columns: 1fr; }
