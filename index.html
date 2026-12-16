@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Assistech • Gestão Comercial</title>
+  <title>Sistema Assistech</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <script>document.documentElement.dataset.tema = localStorage.getItem("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "escuro" : "claro");</script>
 </head>
 <body>
   <!-- Tela de login -->
@@ -16,16 +17,18 @@
       <div class="login-marca">
         <img src="assets/logo-branco.png" alt="Assistech Outsourcing de TI" class="login-logo">
       </div>
-      <h1>Gestão Comercial</h1>
-      <p>Leads, funil de vendas, agenda e follow-ups da equipe Assistech em um só lugar.</p>
-      <ul class="login-bullets">
-        <li>Funil com as etapas de cada lead</li>
-        <li>Agenda de ligações, reuniões e visitas</li>
-        <li>Histórico e observações de cada contato</li>
-      </ul>
+      <h1>Sistema Assistech</h1>
+      <p>A plataforma de gestão integrada da Assistech: cada área com seu sistema, todos em um só acesso.</p>
+      <div class="login-modulos">
+        <div><span>◆</span><b>Comercial</b><small>Leads, funil e agenda</small></div>
+        <div><span>⛟</span><b>Logística</b><small>Entregas e estoque</small></div>
+        <div><span>⛁</span><b>Compras</b><small>Pedidos e fornecedores</small></div>
+        <div><span>$</span><b>Financeiro</b><small>Contas e fluxo de caixa</small></div>
+      </div>
       <div class="login-rodape">CONFIANÇA • DESEMPENHO • CONTINUIDADE</div>
     </div>
     <div class="login-form-wrap">
+      <button type="button" class="btn-icone btn-tema btn-tema-login" title="Alternar modo claro / escuro">◐</button>
       <form id="form-login" class="login-form">
         <h2 id="login-titulo">Entrar</h2>
         <p class="muted" id="login-sub">Acesse com seu e-mail e senha.</p>
@@ -58,6 +61,21 @@
     </div>
   </section>
 
+  <!-- Portal: escolha do sistema e administração -->
+  <section id="portal" class="portal hidden">
+    <header class="portal-topo">
+      <a href="#/inicio" class="portal-marca"><img src="assets/logo-branco.png" alt="Assistech Outsourcing de TI"><span>Sistema</span></a>
+      <div class="portal-usuario">
+        <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
+        <div class="avatar" id="portal-avatar">?</div>
+        <div class="user-info"><strong id="portal-nome">—</strong><small id="portal-papel">—</small></div>
+        <button class="btn-icone" id="portal-perfil" title="Meu perfil (nome, e-mail e senha)">⚙</button>
+        <button class="btn-icone" id="portal-sair" title="Sair">⎋</button>
+      </div>
+    </header>
+    <div id="portal-vista" class="portal-vista"></div>
+  </section>
+
   <!-- Aplicação -->
   <div id="app" class="app hidden">
     <aside class="sidebar" id="sidebar">
@@ -72,7 +90,8 @@
         <a href="#/agenda" data-rota="agenda" title="Agenda"><span class="ico">▣</span><span class="rotulo">Agenda</span></a>
         <a href="#/portais" data-rota="portais" title="Portais de fornecedor"><span class="ico">⌂</span><span class="rotulo">Portais de fornecedor</span></a>
         <a href="#/plataformas" data-rota="plataformas" title="Plataformas de compras"><span class="ico">◎</span><span class="rotulo">Plataformas de compras</span></a>
-        <a href="#/equipe" data-rota="equipe" class="so-admin" title="Equipe"><span class="ico">☺</span><span class="rotulo">Equipe</span></a>
+        <a href="#/admin" class="so-admin" title="Usuários e acessos"><span class="ico">☺</span><span class="rotulo">Usuários e acessos</span></a>
+        <a href="#/inicio" class="menu-voltar" title="Voltar aos sistemas"><span class="ico">⌂</span><span class="rotulo">Todos os sistemas</span></a>
       </nav>
       <div class="sidebar-user">
         <div class="avatar" id="user-avatar">?</div>
@@ -95,6 +114,7 @@
           </div>
           <button class="btn btn-primario" id="btn-novo-lead">+ Novo lead</button>
           <button class="btn" id="btn-nova-atividade">+ Agendar</button>
+          <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
         </div>
       </header>
       <div id="vista" class="vista"></div>
@@ -136,6 +156,7 @@
   <script src="js/views.js"></script>
   <script src="js/lead.js"></script>
   <script src="js/chat.js"></script>
+  <script src="js/portal.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

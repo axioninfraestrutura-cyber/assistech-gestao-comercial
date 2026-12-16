@@ -1,0 +1,157 @@
+// Portal do Sistema Assistech: escolha do sistema, administração de acessos e tema
+const MODULOS = [
+  { id: 'comercial', nome: 'Comercial', ico: '◆', desc: 'Leads, funil de vendas, agenda, follow-ups e qualificação de clientes.', rota: '#/dashboard', pronto: true },
+  { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas, rotas, estoque e movimentação de equipamentos.' },
+  { id: 'compras', nome: 'Compras', ico: '⛁', desc: 'Pedidos de compra, cotações e fornecedores.' },
+  { id: 'financeiro', nome: 'Financeiro', ico: '$', desc: 'Contas a pagar e receber, faturamento e fluxo de caixa.' },
+];
+
+const Tema = {
+  aplicar(t) {
+    document.documentElement.dataset.tema = t;
+    localStorage.setItem('tema', t);
+    $$('.btn-tema').forEach(b => { b.textContent = t === 'escuro' ? '☀' : '☾'; b.title = t === 'escuro' ? 'Usar modo claro' : 'Usar modo escuro'; });
+  },
+  ligar() {
+    this.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro');
+    $$('.btn-tema').forEach(b => b.onclick = () => this.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro'));
+  },
+};
+
+const Portal = {
+  ehAdmin: () => Estado.perfil?.papel === 'admin',
+  temModulo(id) { return this.ehAdmin() || (Estado.perfil?.modulos || []).includes(id); },
+
+  mostrar() {
+    $('#app').classList.add('hidden'); Lead.fechar?.();
+    $('#portal').classList.remove('hidden');
+    const p = Estado.perfil;
+    $('#portal-nome').textContent = p.nome;
+    $('#portal-papel').textContent = this.ehAdmin() ? 'Administrador' : 'Usuário';
+    $('#portal-avatar').textContent = iniciais(p.nome);
+  },
+
+  inicio() {
+    this.mostrar();
+    const meus = MODULOS.filter(m => this.temModulo(m.id));
+    const nome = (Estado.perfil.nome || '').split(' ')[0];
+    $('#portal-vista').innerHTML = `
+      <div class="portal-boasvindas">
+        <h1>Olá, ${esc(nome)}</h1>
+        <p class="muted">${meus.length ? 'Escolha o sistema que deseja acessar.' : 'Nenhum sistema foi liberado para você ainda. Peça a um administrador para liberar o seu acesso.'}</p>
+      </div>
+      <div class="portal-grade">
+        ${meus.map(m => `
+          <a class="portal-card ${m.pronto ? '' : 'em-breve'}" href="${m.pronto ? m.rota : '#/modulo?m=' + m.id}">
+            <span class="portal-ico">${m.ico}</span>
+            <strong>${esc(m.nome)}</strong>
+            <span class="muted">${esc(m.desc)}</span>
+            <span class="portal-status">${m.pronto ? 'Acessar →' : 'Em breve'}</span>
+          </a>`).join('')}
+        ${this.ehAdmin() ? `
+          <a class="portal-card admin" href="#/admin">
+            <span class="portal-ico">⚿</span>
+            <strong>Administração</strong>
+            <span class="muted">Cadastre pessoas e libere quais sistemas cada uma pode acessar.</span>
+            <span class="portal-status">Gerenciar acessos →</span>
+          </a>` : ''}
+      </div>`;
+  },
+
+  modulo(qs) {
+    const m = MODULOS.find(x => x.id === qs.get('m'));
+    if (!m || !this.temModulo(m.id)) { location.hash = '#/inicio'; return; }
+    this.mostrar();
+    $('#portal-vista').innerHTML = `
+      <a href="#/inicio" class="voltar">← Todos os sistemas</a>
+      <div class="card centro" style="margin:30px auto">
+        <div class="portal-ico grande">${m.ico}</div>
+        <h2>${esc(m.nome)}</h2>
+        <p class="muted">${esc(m.desc)}</p>
+        <p>Este sistema está em construção. Assim que estiver pronto, aparecerá aqui para quem tiver acesso liberado.</p>
+      </div>`;
+  },
+
+  async admin() {
+    if (!this.ehAdmin()) { location.hash = '#/inicio'; return; }
+    this.mostrar();
+    await Dados.carregarEquipe();
+    const pend = Estado.equipe.filter(p => !p.aprovado);
+    const eu = Estado.usuario.id;
+    $('#portal-vista').innerHTML = `
+      <a href="#/inicio" class="voltar">← Todos os sistemas</a>
+      <div class="portal-titulo">
+        <div><h1>Usuários e acessos</h1><p class="muted">${Estado.equipe.length} pessoa(s). Marque os sistemas que cada uma pode acessar. Administradores acessam todos.</p></div>
+        <button class="btn btn-primario" id="eq-novo">+ Cadastrar pessoa</button>
+      </div>
+      ${pend.length ? `<div class="msg erro" style="margin:0 0 14px">${pend.length} pessoa(s) aguardando aprovação de acesso.</div>` : ''}
+      <div class="card">
+        <div class="tabela-wrap"><table class="tabela-acessos"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th>
+          ${MODULOS.map(m => `<th class="col-mod">${esc(m.nome)}</th>`).join('')}<th>Acesso</th><th></th></tr></thead>
+        <tbody>${Estado.equipe.map(p => {
+          const adm = p.papel === 'admin';
+          return `<tr>
+          <td><input value="${esc(p.nome)}" data-nome="${p.id}" style="max-width:200px"></td>
+          <td class="small">${esc(p.email)}</td>
+          <td><select data-papel="${p.id}" ${p.id === eu ? 'disabled' : ''} style="width:auto">${opcoes([{ v: 'vendedor', t: 'Usuário' }, { v: 'admin', t: 'Administrador' }], p.papel)}</select></td>
+          ${MODULOS.map(m => `<td class="col-mod"><input type="checkbox" data-mod="${m.id}" data-pessoa="${p.id}" ${adm || (p.modulos || []).includes(m.id) ? 'checked' : ''} ${adm ? 'disabled title="Administrador acessa todos os sistemas"' : ''}></td>`).join('')}
+          <td>${p.aprovado ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Pendente</span>'}</td>
+          <td style="white-space:nowrap">${p.id === eu ? '<span class="muted small">Você</span>' :
+            (p.aprovado ? `<button class="btn btn-sm" data-bloq="${p.id}">Bloquear</button>` : `<button class="btn btn-primario btn-sm" data-aprov="${p.id}">Aprovar</button>`) +
+            ` <button class="btn btn-sm btn-perigo" data-rem="${p.id}">Remover</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="muted small" style="padding:0 14px 14px">Quem se cadastra pela tela de login aparece como pendente: aprove e marque os sistemas. Bloquear tira o acesso a tudo.</p>
+      </div>`;
+    const acao = async (fn, msg) => { try { await fn(); toast(msg); this.admin(); } catch (e) { erro(e); } };
+    const modsDe = id => $$(`[data-pessoa="${id}"]:checked`).map(c => c.dataset.mod);
+    $$('[data-aprov]').forEach(b => b.onclick = () => {
+      const mods = modsDe(b.dataset.aprov);
+      acao(() => Dados.salvarPerfil(b.dataset.aprov, { aprovado: true, modulos: mods.length ? mods : ['comercial'] }), mods.length ? 'Acesso liberado' : 'Acesso liberado ao Comercial');
+    });
+    $$('[data-bloq]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.bloq, { aprovado: false }), 'Acesso bloqueado'));
+    $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover esta pessoa? Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
+    $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
+    $$('[data-nome]').forEach(i => i.onchange = () => acao(() => Dados.salvarPerfil(i.dataset.nome, { nome: i.value.trim() }), 'Nome atualizado'));
+    $$('[data-mod]').forEach(c => c.onchange = () => {
+      const m = MODULOS.find(x => x.id === c.dataset.mod).nome;
+      acao(() => Dados.salvarPerfil(c.dataset.pessoa, { modulos: modsDe(c.dataset.pessoa) }), (c.checked ? 'Liberado: ' : 'Removido: ') + m);
+    });
+    $('#eq-novo').onclick = () => this.modalNovoMembro();
+  },
+
+  modalNovoMembro() {
+    abrirModal('Cadastrar pessoa', `
+      <div class="grid-form">
+        <label class="campo full">Nome *<input id="nm-nome" placeholder="Nome e sobrenome"></label>
+        <label class="campo">E-mail *<input id="nm-email" type="email" placeholder="pessoa@empresa.com"></label>
+        <label class="campo">Papel<select id="nm-papel"><option value="vendedor">Usuário</option><option value="admin">Administrador (acessa tudo)</option></select></label>
+        <div class="campo full" id="nm-mods">Sistemas liberados
+          <div class="mods-escolha">${MODULOS.map(m => `<label class="opcao-radio"><input type="checkbox" value="${m.id}" ${m.id === 'comercial' ? 'checked' : ''}> ${m.ico} ${esc(m.nome)}</label>`).join('')}</div>
+        </div>
+        <div class="campo full">Como a pessoa vai entrar
+          <label class="opcao-radio"><input type="radio" name="nm-modo" value="senha" checked> Eu defino uma senha provisória e passo para ela</label>
+          <label class="opcao-radio"><input type="radio" name="nm-modo" value="convite"> Enviar convite por e-mail (ela cria a própria senha)</label>
+        </div>
+        <label class="campo full" id="nm-senha-campo">Senha provisória (mínimo 8 caracteres)<input id="nm-senha" type="password" autocomplete="new-password"></label>
+      </div>
+      <p class="small muted" style="margin:12px 0 0">O acesso já fica liberado. Com senha provisória, peça para a pessoa trocar a senha no ⚙ depois do primeiro login.</p>`, {
+      salvar: 'Cadastrar',
+      onSalvar: async () => {
+        const modo = $('input[name="nm-modo"]:checked').value;
+        const corpo = { nome: $('#nm-nome').value.trim(), email: $('#nm-email').value.trim(), papel: $('#nm-papel').value, modo,
+          modulos: $$('#nm-mods input:checked').map(c => c.value),
+          senha: modo === 'senha' ? $('#nm-senha').value : undefined, site: location.origin + location.pathname };
+        if (!corpo.nome) throw new Error('Informe o nome');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(corpo.email)) throw new Error('E-mail inválido');
+        if (corpo.papel !== 'admin' && !corpo.modulos.length) throw new Error('Marque pelo menos um sistema');
+        if (modo === 'senha' && corpo.senha.length < 8) throw new Error('A senha provisória precisa ter pelo menos 8 caracteres');
+        const { data, error } = await sb.functions.invoke('equipe', { body: corpo });
+        if (error) { let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch { /* usa a mensagem padrão */ } throw new Error(msg); }
+        if (data?.erro) throw new Error(data.erro);
+        toast(modo === 'convite' ? 'Convite enviado para ' + corpo.email : corpo.nome + ' cadastrado(a) com acesso liberado');
+        this.admin();
+      }
+    });
+    $$('input[name="nm-modo"]').forEach(r => r.onchange = () => $('#nm-senha-campo').classList.toggle('hidden', $('input[name="nm-modo"]:checked').value !== 'senha'));
+    $('#nm-papel').onchange = () => $('#nm-mods').classList.toggle('hidden', $('#nm-papel').value === 'admin');
+  },
+};

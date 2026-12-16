@@ -19,7 +19,7 @@ const Dados = {
     return data;
   },
   async carregarEquipe() {
-    Estado.equipe = chk(await sb.from('perfis').select('id,nome,email,papel,aprovado,created_at').order('nome'));
+    Estado.equipe = chk(await sb.from('perfis').select('id,nome,email,papel,aprovado,modulos,created_at').order('nome'));
     return Estado.equipe;
   },
   nomeUsuario(id) { const p = Estado.equipe.find(x => x.id === id); return p ? p.nome : null; },

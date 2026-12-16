@@ -25,11 +25,13 @@ Deno.serve(async (req) => {
   const { data: eu } = await usuario.from("perfis").select("papel,aprovado").eq("id", u.user.id).maybeSingle();
   if (!eu?.aprovado || eu.papel !== "admin") return json({ erro: "Apenas administradores podem cadastrar pessoas na equipe." }, 403);
 
-  let b: { nome?: string; email?: string; papel?: string; modo?: string; senha?: string; site?: string };
+  let b: { nome?: string; email?: string; papel?: string; modo?: string; senha?: string; site?: string; modulos?: string[] };
   try { b = await req.json(); } catch { return json({ erro: "Requisição inválida" }, 400); }
   const nome = String(b.nome ?? "").trim();
   const email = String(b.email ?? "").trim().toLowerCase();
   const papel = b.papel === "admin" ? "admin" : "vendedor";
+  const MODULOS = ["comercial", "logistica", "compras", "financeiro"];
+  const modulos = Array.isArray(b.modulos) ? [...new Set(b.modulos.filter((m) => MODULOS.includes(m)))] : [];
   if (!nome) return json({ erro: "Informe o nome." }, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ erro: "E-mail inválido." }, 400);
 
@@ -52,8 +54,8 @@ Deno.serve(async (req) => {
   }
   if (!id) return json({ erro: "Não foi possível criar o acesso." }, 500);
 
-  // O gatilho do banco cria o perfil; aqui ele já é liberado com o nome e o papel escolhidos
-  const { error: e2 } = await admin.from("perfis").update({ nome, papel, aprovado: true }).eq("id", id);
+  // O gatilho do banco cria o perfil; aqui ele já é liberado com o nome, o papel e os sistemas escolhidos
+  const { error: e2 } = await admin.from("perfis").update({ nome, papel, aprovado: true, modulos }).eq("id", id);
   if (e2) return json({ erro: "Acesso criado, mas não consegui liberar o perfil: " + e2.message }, 500);
   return json({ ok: true, id, modo: b.modo === "convite" ? "convite" : "senha" });
 });

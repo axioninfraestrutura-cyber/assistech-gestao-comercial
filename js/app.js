@@ -9,10 +9,11 @@ const App = {
     agenda: { titulo: 'Agenda', fn: p => Views.agenda(p) },
     portais: { titulo: 'Portais de fornecedor', fn: p => Views.portais(p) },
     plataformas: { titulo: 'Plataformas de compras', fn: p => Views.plataformas(p) },
-    equipe: { titulo: 'Equipe e acessos', fn: p => Views.equipe(p) },
+
   },
 
   async iniciar() {
+    Tema.ligar();
     this.ligarLogin();
     sb.auth.onAuthStateChange((evento, sessao) => {
       if (evento === 'SIGNED_OUT') this.mostrarLogin();
@@ -23,7 +24,7 @@ const App = {
   },
 
   mostrarLogin() {
-    $('#app').classList.add('hidden'); $('#tela-aguardando').classList.add('hidden');
+    $('#app').classList.add('hidden'); $('#portal').classList.add('hidden'); $('#tela-aguardando').classList.add('hidden');
     $('#tela-login').classList.remove('hidden');
   },
 
@@ -88,7 +89,6 @@ const App = {
     if (!perfil || !perfil.aprovado) { $('#tela-aguardando').classList.remove('hidden'); return; }
     await Dados.carregarEquipe();
     $('#tela-aguardando').classList.add('hidden');
-    $('#app').classList.remove('hidden');
     this.mostrarUsuario();
     $$('.so-admin').forEach(el => el.classList.toggle('hidden', perfil.papel !== 'admin'));
     this.ligarApp();
@@ -98,7 +98,8 @@ const App = {
   mostrarUsuario() {
     const p = Estado.perfil;
     $('#user-nome').textContent = p.nome;
-    $('#user-papel').textContent = p.papel === 'admin' ? 'Administrador' : 'Vendedor';
+    $('#user-papel').textContent = p.papel === 'admin' ? 'Administrador' : 'Usuário';
+    if (!$('#portal').classList.contains('hidden')) Portal.mostrar();
     $('#user-avatar').textContent = iniciais(p.nome);
   },
 
@@ -144,7 +145,8 @@ const App = {
   ligarApp() {
     if (this._ligado) return; this._ligado = true;
     window.addEventListener('hashchange', () => this.navegar());
-    $('#btn-sair').onclick = () => { if (confirm('Sair do sistema?')) sb.auth.signOut(); };
+    $('#btn-sair').onclick = $('#portal-sair').onclick = () => { if (confirm('Sair do sistema?')) sb.auth.signOut(); };
+    $('#portal-perfil').onclick = () => this.meuPerfil();
     $('#btn-novo-lead').onclick = () => Lead.novo();
     $('#btn-nova-atividade').onclick = () => Lead.modalAtividade({}, () => App.recarregar && App.recarregar());
     $('#painel-fundo').onclick = () => Lead.fechar();
@@ -169,8 +171,17 @@ const App = {
   },
 
   async navegar() {
-    const h = location.hash.replace(/^#\/?/, '') || 'dashboard';
+    const h = location.hash.replace(/^#\/?/, '') || 'inicio';
     const [nome, qs] = h.split('?');
+    // Portal: escolha do sistema e administração
+    const portal = { inicio: () => Portal.inicio(), admin: () => Portal.admin(), modulo: p => Portal.modulo(p) };
+    if (portal[nome] || !Portal.temModulo('comercial')) {
+      this.recarregar = null; $('#chat-botao').classList.add('hidden'); $('#chat').classList.add('hidden');
+      try { await (portal[nome] || portal.inicio)(new URLSearchParams(qs || '')); }
+      catch (e) { erro(e); }
+      return;
+    }
+    $('#portal').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#chat-botao').classList.remove('hidden');
     const rota = this.rotas[nome] || this.rotas.dashboard;
     $$('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === (this.rotas[nome] ? nome : 'dashboard')));
     $('#titulo-pagina').textContent = rota.titulo;
