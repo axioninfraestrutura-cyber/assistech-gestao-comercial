@@ -10,3 +10,6 @@ alter table clientes
 comment on column clientes.modalidade is 'franquia = paga a franquia inteira (páginas x preço) + excedente; pagina = sem franquia, cobra cada página pelo preço';
 comment on column clientes.valor_franquia_pb is 'Preço por página dentro da franquia P&B (valor da franquia = franquia_pb x este preço)';
 comment on column clientes.valor_franquia_cor is 'Preço por página dentro da franquia colorida';
+
+-- clientes usa permissão por coluna (o token do agente não é lido pelo site): libera a leitura das colunas novas
+grant select (modalidade, valor_franquia_pb, valor_franquia_cor) on clientes to authenticated;
