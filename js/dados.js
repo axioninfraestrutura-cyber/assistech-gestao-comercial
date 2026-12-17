@@ -189,5 +189,10 @@ const Dados = {
 
   // ---------- Equipe ----------
   async salvarPerfil(id, campos) { return chk(await sb.from('perfis').update(campos).eq('id', id).select().single()); },
-  async excluirPerfil(id) { chk(await sb.from('perfis').delete().eq('id', id)); },
+  // Remove a pessoa por completo (login + perfil), liberando o e-mail para um novo cadastro
+  async excluirPerfil(id) {
+    const { data, error } = await sb.functions.invoke('equipe', { body: { acao: 'excluir', id } });
+    if (error) { let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch { /* mensagem padrão */ } throw new Error(msg); }
+    if (data?.erro) throw new Error(data.erro);
+  },
 };

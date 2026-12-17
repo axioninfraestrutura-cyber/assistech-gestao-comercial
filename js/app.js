@@ -120,6 +120,27 @@ const App = {
     $$('.so-admin').forEach(el => el.classList.toggle('hidden', perfil.papel !== 'admin'));
     this.ligarApp();
     this.navegar();
+    if (window.VEIO_DE_CONVITE) { window.VEIO_DE_CONVITE = false; this.criarSenhaConvite(); }
+  },
+
+  // Primeiro acesso pelo convite: a pessoa cria a própria senha
+  criarSenhaConvite() {
+    abrirModal('Bem-vindo(a)! Crie sua senha', `
+      <p class="muted" style="margin:0 0 14px">Você entrou pelo convite. Crie uma senha para os próximos acessos com o seu e-mail.</p>
+      <div class="grid-form">
+        <label class="campo">Nova senha<input type="password" id="cv-senha" autocomplete="new-password" placeholder="mínimo 8 caracteres"></label>
+        <label class="campo">Repita a senha<input type="password" id="cv-senha2" autocomplete="new-password"></label>
+      </div>`, {
+      salvar: 'Criar senha',
+      onSalvar: async () => {
+        const s1 = $('#cv-senha').value, s2 = $('#cv-senha2').value;
+        if (s1.length < 8) { toast('A senha precisa ter pelo menos 8 caracteres', 'erro'); return false; }
+        if (s1 !== s2) { toast('As senhas não conferem', 'erro'); return false; }
+        const { error } = await sb.auth.updateUser({ password: s1 });
+        if (error) throw error;
+        toast('Senha criada! Use seu e-mail e esta senha para entrar.');
+      }
+    });
   },
 
   mostrarUsuario() {
@@ -202,6 +223,8 @@ const App = {
     const [nome, qs] = h.split('?');
     // Portal: escolha do sistema e administração
     const portal = { inicio: () => Portal.inicio(), admin: () => Portal.admin(), modulo: p => Portal.modulo(p) };
+    if (Portal.temModulo('quadros')) { portal.quadros = () => Quadros.inicio(); portal.quadro = p => Quadros.rota(p); }
+    if (nome !== 'quadro') { Quadros.fecharCartao(false); Quadros.sairDoQuadro(); Quadros.vista(); }
     if (portal[nome] || !Portal.temModulo('comercial')) {
       this.recarregar = null; $('#chat-botao').classList.add('hidden'); $('#chat').classList.add('hidden');
       try { await (portal[nome] || portal.inicio)(new URLSearchParams(qs || '')); }

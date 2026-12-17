@@ -1,6 +1,7 @@
 // Portal do Sistema Assistech: escolha do sistema, administração de acessos e tema
 const MODULOS = [
   { id: 'comercial', nome: 'Comercial', ico: '◆', desc: 'Leads, funil de vendas, agenda, follow-ups e qualificação de clientes.', rota: '#/dashboard', pronto: true },
+  { id: 'quadros', nome: 'Quadros', ico: '▦', desc: 'Quadros de tarefas e projetos com listas, cartões, checklists, prazos e anexos (estilo Trello).', rota: '#/quadros', pronto: true },
   { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas, rotas, estoque e movimentação de equipamentos.' },
   { id: 'compras', nome: 'Compras', ico: '⛁', desc: 'Pedidos de compra, cotações e fornecedores.' },
   { id: 'financeiro', nome: 'Financeiro', ico: '$', desc: 'Contas a pagar e receber, faturamento e fluxo de caixa.' },
@@ -109,7 +110,7 @@ const Portal = {
       acao(() => Dados.salvarPerfil(b.dataset.aprov, { aprovado: true, modulos: mods.length ? mods : ['comercial'] }), mods.length ? 'Acesso liberado' : 'Acesso liberado ao Comercial');
     });
     $$('[data-bloq]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.bloq, { aprovado: false }), 'Acesso bloqueado'));
-    $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover esta pessoa? Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
+    $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover esta pessoa? O login dela é apagado e o e-mail fica livre para um novo cadastro. Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
     $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
     $$('[data-nome]').forEach(i => i.onchange = () => acao(() => Dados.salvarPerfil(i.dataset.nome, { nome: i.value.trim() }), 'Nome atualizado'));
     $$('[data-mod]').forEach(c => c.onchange = () => {
@@ -148,7 +149,8 @@ const Portal = {
         const { data, error } = await sb.functions.invoke('equipe', { body: corpo });
         if (error) { let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch { /* usa a mensagem padrão */ } throw new Error(msg); }
         if (data?.erro) throw new Error(data.erro);
-        toast(modo === 'convite' ? 'Convite enviado para ' + corpo.email : corpo.nome + ' cadastrado(a) com acesso liberado');
+        toast(modo === 'convite' ? (data?.reaproveitado ? 'Este e-mail já tinha login: enviamos um link para criar a senha em ' : 'Convite enviado para ') + corpo.email
+          : corpo.nome + (data?.reaproveitado ? ' recadastrado(a) com a nova senha provisória' : ' cadastrado(a) com acesso liberado'));
         this.admin();
       }
     });
