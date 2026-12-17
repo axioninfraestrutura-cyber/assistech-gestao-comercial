@@ -682,3 +682,18 @@ td .sub { font-size: 12px; color: var(--muted); }
 .chip-periodo { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--roxo-claro); color: var(--roxo); font-size: 12px; font-weight: 600; }
 .chip-periodo button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 999px; }
 .chip-periodo button:hover { background: var(--hover); }
+
+/* Janela padrão de confirmação */
+.conf-fundo { position: fixed; inset: 0; z-index: 200; background: rgba(20,18,90,.45); display: flex; align-items: center; justify-content: center; padding: 16px; animation: conf-fade .12s ease-out; }
+.conf-caixa { background: var(--superficie); border-radius: 14px; width: min(420px, 100%); box-shadow: 0 20px 60px rgba(0,0,0,.35); padding: 22px 22px 18px; display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; animation: conf-sobe .14s ease-out; }
+.conf-ico { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 20px; background: var(--roxo-claro); color: var(--roxo); font-weight: 700; }
+.conf-caixa.perigo .conf-ico { background: var(--vermelho-claro); color: var(--vermelho); }
+.conf-corpo h3 { margin: 2px 0 6px; font-size: 17px; color: var(--titulo); }
+.conf-corpo p { margin: 0; color: var(--texto); line-height: 1.45; font-size: 14px; }
+.conf-corpo .conf-aviso { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.conf-botoes { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.btn-perigo-cheio { background: var(--vermelho); border-color: var(--vermelho); color: #fff; }
+.btn-perigo-cheio:hover { filter: brightness(.92); }
+[data-tema="escuro"] .conf-fundo { background: rgba(0,0,0,.6); }
+@keyframes conf-fade { from { opacity: 0; } }
+@keyframes conf-sobe { from { transform: translateY(8px) scale(.98); opacity: 0; } }

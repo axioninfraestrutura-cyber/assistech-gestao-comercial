@@ -69,7 +69,7 @@ const Quadros = {
     });
     $$('[data-restaurar]').forEach(b => b.onclick = async () => { try { chk(await sb.from('quadros').update({ arquivado: false }).eq('id', b.dataset.restaurar)); toast('Quadro restaurado'); this.inicio(); } catch (e) { erro(e); } });
     $$('[data-excluir]').forEach(b => b.onclick = async () => {
-      if (!confirm('Excluir este quadro para sempre, com todas as listas e cartões? Não dá para desfazer.')) return;
+      if (!await confirmar('Excluir este quadro para sempre, com todas as listas e cartões? Não dá para desfazer.')) return;
       try { chk(await sb.from('quadros').delete().eq('id', b.dataset.excluir)); toast('Quadro excluído'); this.inicio(); } catch (e) { erro(e); }
     });
   },
@@ -423,7 +423,7 @@ const Quadros = {
         : o === 'antigo' ? new Date(a.created_at) - new Date(b.created_at) : (a.data_entrega ? new Date(a.data_entrega) : Infinity) - (b.data_entrega ? new Date(b.data_entrega) : Infinity));
       for (let i = 0; i < ord.length; i++) chk(await sb.from('quadro_cartoes').update({ posicao: (i + 1) * PASSO }).eq('id', ord[i].id));
     }, 'Cartões ordenados'); };
-    $('[data-a="arq-cartoes"]', m).onclick = () => { if (cs.length && confirm(`Arquivar os ${cs.length} cartões desta lista?`)) fazer(async () => { chk(await sb.from('quadro_cartoes').update({ arquivado: true }).eq('lista_id', lid).eq('arquivado', false)); }, 'Cartões arquivados'); };
+    $('[data-a="arq-cartoes"]', m).onclick = async () => { if (cs.length && await confirmar(`Arquivar os ${cs.length} cartões desta lista?`)) fazer(async () => { chk(await sb.from('quadro_cartoes').update({ arquivado: true }).eq('lista_id', lid).eq('arquivado', false)); }, 'Cartões arquivados'); };
     $('[data-a="arquivar"]', m).onclick = () => fazer(async () => { chk(await sb.from('quadro_listas').update({ arquivada: true }).eq('id', lid)); this.registrar(`arquivou a lista ${l.nome}`); }, 'Lista arquivada (dá para restaurar no Menu → Itens arquivados)');
   },
 
@@ -466,19 +466,19 @@ const Quadros = {
       try { corpo.innerHTML = await abas[nome](); } catch (e) { erro(e); return; }
       const acao = async (fn, msg) => { try { await fn(); toast(msg); await recarregarTudo(); abrirAba(nome); } catch (e) { erro(e); } };
       $$('[data-rc]', corpo).forEach(b => b.onclick = () => acao(() => sb.from('quadro_cartoes').update({ arquivado: false }).eq('id', b.dataset.rc).then(chk), 'Cartão restaurado'));
-      $$('[data-xc]', corpo).forEach(b => b.onclick = () => confirm('Excluir este cartão para sempre?') && acao(() => sb.from('quadro_cartoes').delete().eq('id', b.dataset.xc).then(chk), 'Cartão excluído'));
+      $$('[data-xc]', corpo).forEach(b => b.onclick = async () => (await confirmar('Excluir este cartão para sempre?')) && acao(() => sb.from('quadro_cartoes').delete().eq('id', b.dataset.xc).then(chk), 'Cartão excluído'));
       $$('[data-rl]', corpo).forEach(b => b.onclick = () => acao(() => sb.from('quadro_listas').update({ arquivada: false }).eq('id', b.dataset.rl).then(chk), 'Lista restaurada'));
-      $$('[data-xl]', corpo).forEach(b => b.onclick = () => confirm('Excluir esta lista e todos os cartões dela para sempre?') && acao(() => sb.from('quadro_listas').delete().eq('id', b.dataset.xl).then(chk), 'Lista excluída'));
+      $$('[data-xl]', corpo).forEach(b => b.onclick = async () => (await confirmar('Excluir esta lista e todos os cartões dela para sempre?')) && acao(() => sb.from('quadro_listas').delete().eq('id', b.dataset.xl).then(chk), 'Lista excluída'));
       $$('[data-etq-nome]', corpo).forEach(i => i.onchange = () => acao(() => sb.from('quadro_etiquetas').update({ nome: i.value.trim() }).eq('id', i.dataset.etqNome).then(chk), 'Etiqueta renomeada'));
-      $$('[data-etq-x]', corpo).forEach(b => b.onclick = () => confirm('Excluir esta etiqueta? Ela sai de todos os cartões.') && acao(() => sb.from('quadro_etiquetas').delete().eq('id', b.dataset.etqX).then(chk), 'Etiqueta excluída'));
+      $$('[data-etq-x]', corpo).forEach(b => b.onclick = async () => (await confirmar('Excluir esta etiqueta? Ela sai de todos os cartões.')) && acao(() => sb.from('quadro_etiquetas').delete().eq('id', b.dataset.etqX).then(chk), 'Etiqueta excluída'));
       $$('[data-etq-nova]', corpo).forEach(b => b.onclick = () => acao(() => sb.from('quadro_etiquetas').insert({ quadro_id: q.id, cor: b.dataset.etqNova, nome: '' }).then(chk), 'Etiqueta criada'));
       $$('[data-cfg]', corpo).forEach(b => b.onclick = async () => {
         const a = b.dataset.cfg;
         if (a === 'editar') { fecharModal(); this.modalQuadro(q); }
-        if (a === 'arquivar' && confirm('Arquivar este quadro? Ele sai da lista, mas dá para restaurar depois.')) {
+        if (a === 'arquivar' && await confirmar('Arquivar este quadro? Ele sai da lista, mas dá para restaurar depois.')) {
           try { chk(await sb.from('quadros').update({ arquivado: true }).eq('id', q.id)); fecharModal(); toast('Quadro arquivado'); location.hash = '#/quadros'; } catch (e) { erro(e); }
         }
-        if (a === 'excluir' && confirm('Excluir este quadro para sempre, com todas as listas e cartões? Não dá para desfazer.')) {
+        if (a === 'excluir' && await confirmar('Excluir este quadro para sempre, com todas as listas e cartões? Não dá para desfazer.')) {
           try { chk(await sb.from('quadros').delete().eq('id', q.id)); fecharModal(); toast('Quadro excluído'); location.hash = '#/quadros'; } catch (e) { erro(e); }
         }
         if (a === 'copiar') {
@@ -659,12 +659,12 @@ const Quadros = {
       chk(await sb.from('cartao_comentarios').insert({ cartao_id: c.id, texto: t, autor_id: Estado.usuario.id }));
       await this.recarregarTudo();
     });
-    $$('[data-x-coment]', fundo).forEach(a => a.onclick = tentar(async ev => { ev.preventDefault(); if (!confirm('Excluir este comentário?')) return;
+    $$('[data-x-coment]', fundo).forEach(a => a.onclick = tentar(async ev => { ev.preventDefault(); if (!await confirmar('Excluir este comentário?')) return;
       chk(await sb.from('cartao_comentarios').delete().eq('id', a.dataset.xComent)); await this.recarregarTudo(); }));
     // Checklists
     const recarregarCartao = async () => { await this.recarregarTudo(); };
     $$('[data-chk-titulo]', fundo).forEach(i => i.onchange = tentar(async () => { chk(await sb.from('cartao_checklists').update({ titulo: i.value.trim() || 'Checklist' }).eq('id', i.dataset.chkTitulo)); }));
-    $$('[data-chk-x]', fundo).forEach(b => b.onclick = tentar(async () => { if (!confirm('Excluir este checklist?')) return; chk(await sb.from('cartao_checklists').delete().eq('id', b.dataset.chkX)); await recarregarCartao(); }));
+    $$('[data-chk-x]', fundo).forEach(b => b.onclick = tentar(async () => { if (!await confirmar('Excluir este checklist?')) return; chk(await sb.from('cartao_checklists').delete().eq('id', b.dataset.chkX)); await recarregarCartao(); }));
     $$('[data-chk-ocultar]', fundo).forEach(b => b.onclick = () => { this._ocultos = { ...(this._ocultos || {}), [b.dataset.chkOcultar]: !this._ocultos?.[b.dataset.chkOcultar] }; this.desenharCartao(); });
     $$('[data-item]', fundo).forEach(i => i.onchange = tentar(async () => {
       // Mostra na hora (riscado e porcentagem) e grava em seguida, sem redesenhar o cartão inteiro
@@ -707,7 +707,7 @@ const Quadros = {
       if (error) throw error; await atualizar({ capa: `center/cover no-repeat url("${data.signedUrl}")` });
     }));
     $$('[data-x-anexo]', fundo).forEach(b => b.onclick = tentar(async () => {
-      if (!confirm('Excluir este anexo?')) return;
+      if (!await confirmar('Excluir este anexo?')) return;
       const x = anexos.find(y => y.id === +b.dataset.xAnexo);
       if (x.caminho) await sb.storage.from('quadros-anexos').remove([x.caminho]);
       chk(await sb.from('cartao_anexos').delete().eq('id', x.id)); await recarregarCartao();
@@ -845,7 +845,7 @@ const Quadros = {
       arquivar: () => tentar(async () => { await atualizar({ arquivado: true }, `arquivou “${c.titulo}”`); toast('Cartão arquivado'); })(),
       restaurar: () => tentar(async () => { await atualizar({ arquivado: false }, `restaurou “${c.titulo}”`); toast('Cartão restaurado'); })(),
       excluir: () => tentar(async () => {
-        if (!confirm('Excluir este cartão para sempre? Não dá para desfazer.')) return;
+        if (!await confirmar('Excluir este cartão para sempre? Não dá para desfazer.')) return;
         const anexos = chk(await sb.from('cartao_anexos').select('caminho').eq('cartao_id', c.id)).map(a => a.caminho).filter(Boolean);
         if (anexos.length) await sb.storage.from('quadros-anexos').remove(anexos);
         chk(await sb.from('quadro_cartoes').delete().eq('id', c.id));

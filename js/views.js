@@ -548,7 +548,7 @@ Views.portais = async function () {
       <label class="campo">Data de cadastro<input type="date" id="pf-data" value="${esc(p.data_cadastro || '')}"></label>
       <label class="campo full">Observações<textarea id="pf-obs">${esc(p.observacoes || '')}</textarea></label>
     </div>`, {
-    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="if(confirm('Excluir este portal?')) Dados.excluirPortal(${p.id}).then(()=>{fecharModal();Views.portais();}).catch(erro)">Excluir</button>` : '',
+    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="confirmar('Excluir este portal?').then(ok => ok && Dados.excluirPortal(${p.id}).then(()=>{fecharModal();Views.portais();}).catch(erro))">Excluir</button>` : '',
     onSalvar: async () => {
       const r = { id: p.id, empresa: $('#pf-empresa').value.trim(), segmento: $('#pf-segmento').value || null, forma_acesso: $('#pf-forma').value || null,
         link: $('#pf-link').value || null, validacao: $('#pf-valid').value || null, status_comercial: $('#pf-status').value,
@@ -586,7 +586,7 @@ Views.plataformas = async function () {
       <label class="campo full">Status<select id="pl-status">${opcoes(status, p.status || 'Não cadastrado')}</select></label>
       <label class="campo full">Observações<textarea id="pl-obs">${esc(p.observacoes || '')}</textarea></label>
     </div>`, {
-    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="if(confirm('Excluir?')) Dados.excluirPlataforma(${p.id}).then(()=>{fecharModal();Views.plataformas();}).catch(erro)">Excluir</button>` : '',
+    extraRodape: p.id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="confirmar('Excluir esta plataforma?').then(ok => ok && Dados.excluirPlataforma(${p.id}).then(()=>{fecharModal();Views.plataformas();}).catch(erro))">Excluir</button>` : '',
     onSalvar: async () => {
       const r = { nome: $('#pl-nome').value.trim(), site: $('#pl-site').value || null, tipo: $('#pl-tipo').value, prioridade: $('#pl-prio').value || null,
         status: $('#pl-status').value, observacoes: $('#pl-obs').value || null };

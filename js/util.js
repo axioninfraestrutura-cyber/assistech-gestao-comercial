@@ -196,3 +196,41 @@ async function buscarReceita(cnpj) {
     rf_mei: !!j.opcao_pelo_mei, rf_simples: !!j.opcao_pelo_simples, rf_qtd_socios: (j.qsa || []).length, rf_qtd_cnaes_sec: (j.cnaes_secundarios || []).length,
     rf_matriz: j.identificador_matriz_filial === 1, rf_consultado_em: new Date().toISOString() };
 }
+
+// Janela padrão de confirmação (no lugar do confirm() do navegador). Devolve uma Promise<boolean>.
+// O botão e o título saem da primeira palavra do texto (Excluir, Arquivar, Remover…); ações de excluir/remover ficam em vermelho.
+function confirmar(texto, { titulo, botao } = {}) {
+  const verbo = (String(texto).match(/^(Excluir|Remover|Arquivar|Apagar|Cancelar|Desfazer)/i) || [])[1];
+  const perigo = /^(excluir|remover|apagar)/i.test(verbo || '');
+  const ehPergunta = /\?\s*$/.test(texto);
+  // separa a pergunta do aviso que vem depois dela ("Excluir X? Não dá para desfazer.")
+  const [, pergunta = texto, aviso = ''] = String(texto).match(/^(.*?\?)\s*(.*)$/s) || [];
+  return new Promise(resolve => {
+    const fundo = document.createElement('div');
+    fundo.className = 'conf-fundo';
+    fundo.innerHTML = `
+      <div class="conf-caixa ${perigo ? 'perigo' : ''}" role="alertdialog" aria-modal="true">
+        <div class="conf-ico">${perigo ? '🗑' : verbo && /arquivar/i.test(verbo) ? '🗄' : '?'}</div>
+        <div class="conf-corpo">
+          <h3>${esc(titulo || (verbo ? verbo.charAt(0).toUpperCase() + verbo.slice(1).toLowerCase() : 'Confirmar'))}</h3>
+          <p>${esc(ehPergunta ? texto : pergunta)}</p>
+          ${!ehPergunta && aviso ? `<p class="conf-aviso">${esc(aviso)}</p>` : ''}
+        </div>
+        <div class="conf-botoes">
+          <button type="button" class="btn" data-conf="0">Cancelar</button>
+          <button type="button" class="btn ${perigo ? 'btn-perigo-cheio' : 'btn-primario'}" data-conf="1">${esc(botao || (verbo ? verbo.charAt(0).toUpperCase() + verbo.slice(1).toLowerCase() : 'Confirmar'))}</button>
+        </div>
+      </div>`;
+    const fim = ok => { document.removeEventListener('keydown', tecla, true); fundo.remove(); resolve(ok); };
+    const tecla = ev => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fim(false); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); fim(true); }
+    };
+    fundo.onclick = ev => { if (ev.target === fundo) fim(false); };
+    fundo.querySelector('[data-conf="0"]').onclick = () => fim(false);
+    fundo.querySelector('[data-conf="1"]').onclick = () => fim(true);
+    document.addEventListener('keydown', tecla, true);
+    document.body.appendChild(fundo);
+    fundo.querySelector('[data-conf="1"]').focus();
+  });
+}

@@ -122,7 +122,7 @@ const Lead = {
     $('#pl-registrar').onclick = () => this.modalRegistrar();
     $('#pl-agendar').onclick = () => this.modalAtividade({ lead_id: l.id, leads: { empresa: l.empresa } }, () => this.recarregar());
     $('#pl-excluir').onclick = async () => {
-      if (!confirm(`Excluir definitivamente o lead "${l.empresa}" com todo o histórico e agenda? Esta ação não pode ser desfeita.`)) return;
+      if (!await confirmar(`Excluir definitivamente o lead "${l.empresa}" com todo o histórico e agenda? Esta ação não pode ser desfeita.`)) return;
       try { await Dados.excluirLead(l.id); toast('Lead excluído'); this.mudou = true; this.fechar(); } catch (e) { erro(e); }
     };
     $$('.passo', p).forEach(el => el.onclick = () => this.mudarEtapa(el.dataset.etapa));
@@ -183,7 +183,7 @@ const Lead = {
           toast('Observação registrada'); this.recarregar();
         } catch (e) { erro(e); }
       };
-      $$('[data-del-hist]', box).forEach(a => a.onclick = async () => { if (confirm('Excluir esta observação?')) { await Dados.excluirHistorico(a.dataset.delHist).catch(erro); this.recarregar(); } });
+      $$('[data-del-hist]', box).forEach(a => a.onclick = async () => { if (await confirmar('Excluir esta observação?')) { await Dados.excluirHistorico(a.dataset.delHist).catch(erro); this.recarregar(); } });
     } else if (this.aba === 'atividades') {
       box.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn btn-primario btn-sm" id="at-nova">+ Agendar atividade</button></div>
         ${atividades.length ? atividades.map(a => itemAtividade(a, { mostrarLead: false })).join('') : '<div class="vazio">Nenhuma atividade para este lead.</div>'}`;
@@ -208,7 +208,7 @@ const Lead = {
         </tbody></table>` : '<div class="vazio">Nenhum contato. Descubra quem decide em Compras, TI ou Administrativo.</div>'}`;
       $('#ct-novo').onclick = () => this.modalContato({ lead_id: l.id });
       $$('[data-ct-ed]', box).forEach(b => b.onclick = () => this.modalContato(contatos.find(c => c.id == b.dataset.ctEd)));
-      $$('[data-ct-del]', box).forEach(b => b.onclick = async () => { if (confirm('Excluir contato?')) { await Dados.excluirContato(b.dataset.ctDel).catch(erro); this.recarregar(); } });
+      $$('[data-ct-del]', box).forEach(b => b.onclick = async () => { if (await confirmar('Excluir contato?')) { await Dados.excluirContato(b.dataset.ctDel).catch(erro); this.recarregar(); } });
     }
   },
 
@@ -376,7 +376,7 @@ const Lead = {
         if (aoSalvar) aoSalvar();
       }
     });
-    if (a.id) $('#av-excluir', m).onclick = async () => { if (confirm('Excluir esta atividade?')) { await Dados.excluirAtividade(a.id).catch(erro); fecharModal(); aoSalvar && aoSalvar(); } };
+    if (a.id) $('#av-excluir', m).onclick = async () => { if (await confirmar('Excluir esta atividade?')) { await Dados.excluirAtividade(a.id).catch(erro); fecharModal(); aoSalvar && aoSalvar(); } };
     const busca = $('#av-lead-busca', m), ac = $('#av-ac', m);
     busca.oninput = debounce(async () => {
       $('#av-lead', m).value = '';
@@ -431,7 +431,7 @@ const Lead = {
         r.etapa = $('#nv-etapa').value; r.prioridade = $('#nv-prio').value; r.base_origem = 'Cadastro manual';
         r.responsavel_id = Estado.usuario.id;
         const { count } = await sb.from('leads').select('id', { count: 'exact', head: true }).ilike('empresa', r.empresa);
-        if (count && !confirm(`Já existe ${count} lead com o nome "${r.empresa}". Cadastrar mesmo assim?`)) return false;
+        if (count && !await confirmar(`Já existe ${count} lead com o nome "${r.empresa}". Cadastrar mesmo assim?`, { titulo: 'Lead com o mesmo nome', botao: 'Cadastrar mesmo assim' })) return false;
         const l = await Dados.criarLead(r);
         toast('Lead cadastrado'); fecharModal(); App.recarregar && App.recarregar(); this.abrir(l.id);
         return false;

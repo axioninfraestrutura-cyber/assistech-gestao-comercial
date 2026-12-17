@@ -110,7 +110,7 @@ const Portal = {
       acao(() => Dados.salvarPerfil(b.dataset.aprov, { aprovado: true, modulos: mods.length ? mods : ['comercial'] }), mods.length ? 'Acesso liberado' : 'Acesso liberado ao Comercial');
     });
     $$('[data-bloq]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.bloq, { aprovado: false }), 'Acesso bloqueado'));
-    $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover esta pessoa? O login dela é apagado e o e-mail fica livre para um novo cadastro. Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
+    $$('[data-rem]').forEach(b => b.onclick = async () => { if (await confirmar('Remover esta pessoa? O login dela é apagado e o e-mail fica livre para um novo cadastro. Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
     $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
     $$('[data-editar]').forEach(b => b.onclick = () => this.modalEditarPessoa(Estado.equipe.find(p => p.id === b.dataset.editar)));
     $$('[data-mod]').forEach(c => c.onchange = () => {
