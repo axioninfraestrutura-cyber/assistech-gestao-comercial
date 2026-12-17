@@ -2,7 +2,7 @@
 // Equipe (admin/técnico): clientes, equipamentos, leituras, consumo, faturamento, chamados, agente coletor e acessos.
 // Cliente: as impressoras dele, páginas impressas, nível de toner e chamados.
 const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
-const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
+const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
 const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
 const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
 const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Suporte', 'Outro'];
@@ -441,13 +441,20 @@ const Equipe = {
         <label class="campo">Telefone<input id="mc-tel" value="${esc(c.telefone || '')}"></label>
         <label class="campo full">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
-        <label class="campo">Valor mensal do contrato (R$)<input id="mc-valor" inputmode="decimal" placeholder="ex.: 890,00" value="${valorInput(c.valor_mensal)}"></label>
+        <div class="campo full">Tipo de cobrança
+          <div class="ap-seg" id="mc-modo">
+            <button type="button" data-modo="franquia" class="${c.modalidade !== 'pagina' ? 'ativo' : ''}"><b>Com franquia</b><small>paga a franquia + o que passar dela</small></button>
+            <button type="button" data-modo="pagina" class="${c.modalidade === 'pagina' ? 'ativo' : ''}"><b>Sem franquia</b><small>cobrado por página impressa</small></button>
+          </div></div>
+        <label class="campo" data-so="franquia">Franquia P&B (quantidade de páginas)<input id="mc-fpb" inputmode="numeric" placeholder="ex.: 5000" value="${c.franquia_pb || ''}"></label>
+        <label class="campo" data-so="franquia">Franquia colorida (quantidade de páginas)<input id="mc-fcor" inputmode="numeric" placeholder="ex.: 500" value="${c.franquia_cor || ''}"></label>
+        <label class="campo" data-so="franquia">Preço por página da franquia P&B (R$)<input id="mc-vfpb" inputmode="decimal" placeholder="ex.: 0,012" value="${valorInput(c.valor_franquia_pb)}"></label>
+        <label class="campo" data-so="franquia">Preço por página da franquia colorida (R$)<input id="mc-vfcor" inputmode="decimal" placeholder="ex.: 0,40" value="${valorInput(c.valor_franquia_cor)}"></label>
+        <label class="campo"><span data-so="franquia">Preço por página excedente P&B (R$)</span><span data-so="pagina">Preço por página P&B (R$)</span><input id="mc-epb" inputmode="decimal" placeholder="ex.: 0,015" value="${valorInput(c.valor_excedente_pb)}"></label>
+        <label class="campo"><span data-so="franquia">Preço por página excedente colorida (R$)</span><span data-so="pagina">Preço por página colorida (R$)</span><input id="mc-ecor" inputmode="decimal" placeholder="ex.: 0,50" value="${valorInput(c.valor_excedente_cor)}"></label>
+        <div class="full ap-resumo-contrato" id="mc-resumo"></div>
         <label class="campo">Dia do fechamento<input id="mc-dia" type="number" min="1" max="28" value="${c.dia_fechamento ?? 1}"></label>
-        <label class="campo">Franquia P&B (quantidade de páginas)<input id="mc-fpb" inputmode="numeric" placeholder="ex.: 5000" value="${c.franquia_pb || ''}"></label>
-        <label class="campo">Franquia colorida (quantidade de páginas)<input id="mc-fcor" inputmode="numeric" placeholder="ex.: 500" value="${c.franquia_cor || ''}"></label>
-        <label class="campo">Preço por página excedente P&B (R$)<input id="mc-epb" inputmode="decimal" placeholder="ex.: 0,015" value="${valorInput(c.valor_excedente_pb)}"></label>
-        <label class="campo">Preço por página excedente colorida (R$)<input id="mc-ecor" inputmode="decimal" placeholder="ex.: 0,50" value="${valorInput(c.valor_excedente_cor)}"></label>
-        <p class="full small muted" style="margin:-4px 0 0">Franquia = páginas incluídas no valor mensal. O que passar dela é cobrado pelo preço por página excedente. Impressoras com valor próprio (em ✎ Editar impressora) são somadas a este contrato.</p>
+        <p class="small muted" style="margin:22px 0 0">Impressoras com valor próprio (em ✎ Editar impressora) são somadas a este contrato.</p>
         <label class="campo full">Observações<textarea id="mc-obs" rows="2">${esc(c.observacoes || '')}</textarea></label>
         ${c.id ? `<label class="opcao-radio full"><input type="checkbox" id="mc-ativo" ${c.ativo ? 'checked' : ''}> Cliente ativo (inativo: o agente para de enviar e o portal fica bloqueado)</label>` : ''}
       </div>`, {
@@ -455,15 +462,14 @@ const Equipe = {
       onSalvar: async () => {
         const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
           email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, endereco: $('#mc-end').value.trim() || null,
-          valor_mensal: lerValor('#mc-valor', 'Valor mensal do contrato') ?? 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)),
-          franquia_pb: lerPaginas('#mc-fpb', 'Franquia P&B'), franquia_cor: lerPaginas('#mc-fcor', 'Franquia colorida'),
-          valor_excedente_pb: lerValor('#mc-epb', 'Preço por página excedente P&B') ?? 0, valor_excedente_cor: lerValor('#mc-ecor', 'Preço por página excedente colorida') ?? 0,
+          valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
           observacoes: $('#mc-obs').value.trim() || null };
         if (!campos.nome) throw new Error('Informe o nome da empresa');
         if (c.id) { campos.ativo = $('#mc-ativo').checked; chk(await sb.from('clientes').update(campos).eq('id', c.id)); toast('Cliente salvo'); App.navegar(true); }
         else { const n = chk(await sb.from('clientes').insert(campos).select('id').single()); toast('Cliente cadastrado. Agora instale o agente coletor.'); location.hash = `#/cliente?id=${n.id}&aba=agente`; }
       }
     });
+    ligarContrato();
     if (c.id) $('#mc-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;
       try { chk(await sb.from('clientes').delete().eq('id', c.id)); fecharModal(); toast('Cliente excluído'); location.hash = '#/clientes'; } catch (e) { erro(e); }
@@ -703,10 +709,10 @@ const Equipe = {
         <div class="card kpi amarelo"><small>Páginas cobradas</small><strong>${fmtMoeda(tot.pag + tot.exc)}</strong><span>${fmtMoeda(tot.exc)} de excedente</span></div>
         <div class="card kpi verde"><small>Total a faturar</small><strong>${fmtMoeda(tot.valor)}</strong><span>${linhas.length} contratos ativos</span></div>
       </div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Período</th><th>P&B</th><th>Franquia P&B</th><th>Cor</th><th>Franquia cor</th><th>Valor fixo</th><th>Por página</th><th>Excedente</th><th>Total</th></tr></thead><tbody>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Período</th><th>P&B</th><th>Franquia P&B</th><th>Cor</th><th>Franquia cor</th><th>Valor fixo</th><th>Por página</th><th>Excedente / páginas</th><th>Total</th></tr></thead><tbody>
         ${linhas.map(({ c, p, cons, fat }) => `<tr class="clicavel" data-ir="#/cliente?id=${c.id}&aba=consumo"><td><strong>${esc(c.nome)}</strong></td><td class="small">${fmtData(p.de)} a ${fmtData(p.ate)}</td>
-          <td>${fmtNum(cons.pb)}</td><td>${fmtNum(c.franquia_pb)}${fat.excPb ? `<div class="sub texto-perigo">+${fmtNum(fat.excPb)}</div>` : ''}</td>
-          <td>${fmtNum(cons.cor)}</td><td>${fmtNum(c.franquia_cor)}${fat.excCor ? `<div class="sub texto-perigo">+${fmtNum(fat.excCor)}</div>` : ''}</td>
+          <td>${fmtNum(cons.pb)}</td><td>${c.modalidade === 'pagina' ? '<span class="muted small">por página</span>' : fmtNum(c.franquia_pb)}${fat.excPb && c.modalidade !== 'pagina' ? `<div class="sub texto-perigo">+${fmtNum(fat.excPb)}</div>` : ''}</td>
+          <td>${fmtNum(cons.cor)}</td><td>${c.modalidade === 'pagina' ? '<span class="muted small">por página</span>' : fmtNum(c.franquia_cor)}${fat.excCor && c.modalidade !== 'pagina' ? `<div class="sub texto-perigo">+${fmtNum(fat.excCor)}</div>` : ''}</td>
           <td>${fmtMoeda(fat.fixo)}${fat.fixoImp ? `<div class="sub">${fmtMoeda(fat.fixoImp)} das impressoras</div>` : ''}</td><td>${fmtMoeda(fat.porPagina)}</td><td>${fmtMoeda(fat.excedente)}</td><td><strong>${fmtMoeda(fat.total)}</strong></td></tr>`).join('') || '<tr><td colspan="10" class="vazio">Nenhum cliente ativo.</td></tr>'}
         ${linhas.length ? `<tr class="ap-total"><td colspan="2">Total</td><td>${fmtNum(tot.pb)}</td><td></td><td>${fmtNum(tot.cor)}</td><td></td><td>${fmtMoeda(tot.fixo)}</td><td>${fmtMoeda(tot.pag)}</td><td>${fmtMoeda(tot.exc)}</td><td>${fmtMoeda(tot.valor)}</td></tr>` : ''}
       </tbody></table></div></div>
@@ -716,7 +722,7 @@ const Equipe = {
     $('#ft-csv').onclick = () => baixarCSV(`faturamento-${ano}-${String(mes + 1).padStart(2, '0')}.csv`, linhas.map(({ c, p, cons, fat }) => ({
       Cliente: c.nome, CNPJ: c.cnpj, 'Início': fmtData(p.de), 'Fim': fmtData(p.ate), 'Páginas P&B': cons.pb, 'Páginas cor': cons.cor,
       'Franquia P&B': c.franquia_pb, 'Excedente P&B': fat.excPb, 'Franquia cor': c.franquia_cor, 'Excedente cor': fat.excCor,
-      'Valor do contrato': Number(c.valor_mensal || 0).toFixed(2), 'Valor das impressoras': fat.fixoImp.toFixed(2), 'Páginas por preço próprio': fat.porPagina.toFixed(2),
+      'Tipo de cobrança': c.modalidade === 'pagina' ? 'Sem franquia (por página)' : 'Com franquia', 'Valor da franquia': (fat.franquia + Number(c.valor_mensal || 0)).toFixed(2), 'Valor das impressoras': fat.fixoImp.toFixed(2), 'Páginas por preço próprio': fat.porPagina.toFixed(2),
       'Valor excedente': fat.excedente.toFixed(2), 'Total': fat.total.toFixed(2) })));
   },
 
@@ -797,6 +803,35 @@ function lerPaginas(sel, rotulo) {
   if (Number.isNaN(n) || n < 0 || !Number.isInteger(n)) throw new Error(`${rotulo} é a quantidade de páginas (número inteiro, ex.: 5000). O preço por página vai no campo "Preço por página".`);
   return n;
 }
+// Formulário do contrato: botão com/sem franquia, campos que aparecem em cada modo e resumo do valor
+const modoContrato = () => $('#mc-modo .ativo')?.dataset.modo || 'franquia';
+function ligarContrato() {
+  const atualizar = () => {
+    const modo = modoContrato();
+    $$('[data-so]', $('#mc-modo').closest('.grid-form')).forEach(el => { el.style.display = el.dataset.so === modo ? '' : 'none'; });
+    const v = s => { const n = numeroBR($(s).value); return Number.isFinite(n) ? n : 0; };
+    const p = s => { const t = $(s).value.trim(); const n = numeroBR(/^[1-9]\d{0,2}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t); return Number.isFinite(n) ? n : 0; };
+    if (modo === 'pagina') {
+      $('#mc-resumo').innerHTML = `Sem valor fixo: cada página impressa é cobrada por <b>${fmtPreco(v('#mc-epb'))}</b> (P&B)${v('#mc-ecor') ? ` e <b>${fmtPreco(v('#mc-ecor'))}</b> (colorida)` : ''}.`;
+    } else {
+      const fpb = p('#mc-fpb') * v('#mc-vfpb'), fcor = p('#mc-fcor') * v('#mc-vfcor');
+      $('#mc-resumo').innerHTML = `Valor da franquia: <b>${fmtMoeda(fpb + fcor)}/mês</b>
+        <span class="muted">(${fmtNum(p('#mc-fpb'))} × ${fmtPreco(v('#mc-vfpb'))}${fcor ? ` + ${fmtNum(p('#mc-fcor'))} × ${fmtPreco(v('#mc-vfcor'))}` : ''}). Cobrado mesmo que imprima menos; o que passar da franquia sai pelo preço excedente.</span>`;
+    }
+  };
+  $$('#mc-modo button').forEach(b => b.onclick = () => { $$('#mc-modo button').forEach(x => x.classList.toggle('ativo', x === b)); atualizar(); });
+  ['#mc-fpb', '#mc-fcor', '#mc-vfpb', '#mc-vfcor', '#mc-epb', '#mc-ecor'].forEach(s => $(s).addEventListener('input', atualizar));
+  atualizar();
+}
+function lerContrato() {
+  if (modoContrato() === 'pagina') return { modalidade: 'pagina', franquia_pb: 0, franquia_cor: 0, valor_franquia_pb: 0, valor_franquia_cor: 0,
+    valor_excedente_pb: lerValor('#mc-epb', 'Preço por página P&B') ?? 0, valor_excedente_cor: lerValor('#mc-ecor', 'Preço por página colorida') ?? 0 };
+  return { modalidade: 'franquia', franquia_pb: lerPaginas('#mc-fpb', 'Franquia P&B'), franquia_cor: lerPaginas('#mc-fcor', 'Franquia colorida'),
+    valor_franquia_pb: lerValor('#mc-vfpb', 'Preço por página da franquia P&B') ?? 0, valor_franquia_cor: lerValor('#mc-vfcor', 'Preço por página da franquia colorida') ?? 0,
+    valor_excedente_pb: lerValor('#mc-epb', 'Preço por página excedente P&B') ?? 0, valor_excedente_cor: lerValor('#mc-ecor', 'Preço por página excedente colorida') ?? 0 };
+}
+const valorFranquia = c => c.modalidade === 'pagina' ? 0 : (c.franquia_pb || 0) * Number(c.valor_franquia_pb || 0) + (c.franquia_cor || 0) * Number(c.valor_franquia_cor || 0);
+
 const valorInput = (v, vazioSeNulo = false) => v === null || v === undefined || (!vazioSeNulo && !Number(v)) ? '' : String(Number(v)).replace('.', ',');
 const fmtPreco = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 
@@ -818,20 +853,26 @@ function calcularFatura(c, cons, eqs = []) {
   if (!eqs.length) { poolPb = cons.pb; poolCor = cons.cor; }
   const excPb = Math.max(0, poolPb - (c.franquia_pb || 0)), excCor = Math.max(0, poolCor - (c.franquia_cor || 0));
   const excedente = excPb * Number(c.valor_excedente_pb || 0) + excCor * Number(c.valor_excedente_cor || 0);
-  const fixo = Number(c.valor_mensal || 0) + fixoImp;
-  return { excPb, excCor, excedente, fixoImp, porPagina, poolPb, poolCor, itens, fixo, total: fixo + porPagina + excedente };
+  const franquia = valorFranquia(c);
+  const fixo = Number(c.valor_mensal || 0) + franquia + fixoImp;
+  return { excPb, excCor, excedente, franquia, fixoImp, porPagina, poolPb, poolCor, itens, fixo, total: fixo + porPagina + excedente };
 }
 function tabelaFatura(c, cons, f, eqs = []) {
   const comValor = eqs.filter(e => e.ativo !== false && Number(e.valor_mensal));
+  const porPag = c.modalidade === 'pagina', temCor = f.poolCor || c.franquia_cor || Number(c.valor_excedente_cor);
+  const linha = (rot, pag, preco) => `<tr><td>${rot}</td><td>${fmtNum(pag)} × ${fmtPreco(preco)} = <b>${fmtMoeda(pag * Number(preco || 0))}</b></td></tr>`;
   return `<table class="tabela-compacta ap-fatura"><tbody>
-    <tr><td>Valor do contrato</td><td>${fmtMoeda(c.valor_mensal)}</td></tr>
+    <tr><td>Tipo de cobrança</td><td>${porPag ? 'Sem franquia (por página)' : 'Com franquia'}</td></tr>
+    ${Number(c.valor_mensal) ? `<tr><td>Valor fixo do contrato</td><td>${fmtMoeda(c.valor_mensal)}</td></tr>` : ''}
     ${comValor.map(e => `<tr><td>Impressora ${esc(nomeEquip(e))}${e.setor ? ' · ' + esc(e.setor) : ''}</td><td>${fmtMoeda(e.valor_mensal)}</td></tr>`).join('')}
     ${f.itens.map(i => `<tr><td>Páginas ${i.tipo} · ${esc(nomeEquip(i.e))}</td><td>${fmtNum(i.pag)} × ${fmtPreco(i.preco)} = <b>${fmtMoeda(i.valor)}</b></td></tr>`).join('')}
-    <tr><td>Páginas P&B na franquia</td><td>${fmtNum(f.poolPb)} <span class="muted">de ${fmtNum(c.franquia_pb)} incluídas</span></td></tr>
-    <tr><td>Excedente P&B</td><td>${fmtNum(f.excPb)} × ${fmtPreco(c.valor_excedente_pb)} = <b>${fmtMoeda(f.excPb * c.valor_excedente_pb)}</b></td></tr>
-    ${f.poolCor || c.franquia_cor || Number(c.valor_excedente_cor) ? `
-    <tr><td>Páginas coloridas na franquia</td><td>${fmtNum(f.poolCor)} <span class="muted">de ${fmtNum(c.franquia_cor)} incluídas</span></td></tr>
-    <tr><td>Excedente colorido</td><td>${fmtNum(f.excCor)} × ${fmtPreco(c.valor_excedente_cor)} = <b>${fmtMoeda(f.excCor * c.valor_excedente_cor)}</b></td></tr>` : ''}
+    ${porPag ? `${linha('Páginas P&B', f.excPb, c.valor_excedente_pb)}${temCor ? linha('Páginas coloridas', f.excCor, c.valor_excedente_cor) : ''}` : `
+    ${linha('Franquia P&B', c.franquia_pb || 0, c.valor_franquia_pb)}
+    <tr><td>Páginas P&B impressas</td><td>${fmtNum(f.poolPb)} <span class="muted">de ${fmtNum(c.franquia_pb)} da franquia</span></td></tr>
+    ${linha('Excedente P&B', f.excPb, c.valor_excedente_pb)}
+    ${temCor ? `${linha('Franquia colorida', c.franquia_cor || 0, c.valor_franquia_cor)}
+    <tr><td>Páginas coloridas impressas</td><td>${fmtNum(f.poolCor)} <span class="muted">de ${fmtNum(c.franquia_cor)} da franquia</span></td></tr>
+    ${linha('Excedente colorido', f.excCor, c.valor_excedente_cor)}` : ''}`}
     <tr class="ap-total"><td>Total do período</td><td>${fmtMoeda(f.total)}</td></tr></tbody></table>`;
 }
 
