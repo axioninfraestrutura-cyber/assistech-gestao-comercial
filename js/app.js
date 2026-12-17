@@ -83,7 +83,7 @@ const App = {
     const p = Estado.perfil || {};
     const m = abrirModal('Sair do sistema', `
       <div class="saida">
-        <div class="avatar saida-avatar">${esc(iniciais(p.nome || '?'))}</div>
+        <div class="avatar saida-avatar">${avatarConteudo(p)}</div>
         <div>
           <strong>${esc(p.nome || '')}</strong>
           <p class="muted">Você vai sair do <b>Sistema Assistech</b> neste navegador. Para voltar, é só entrar de novo com seu e-mail e senha.</p>
@@ -148,17 +148,28 @@ const App = {
     $('#user-nome').textContent = p.nome;
     $('#user-papel').textContent = p.papel === 'admin' ? 'Administrador' : 'Usuário';
     if (!$('#portal').classList.contains('hidden')) Portal.mostrar();
-    $('#user-avatar').textContent = iniciais(p.nome);
+    $('#user-avatar').innerHTML = avatarConteudo(p);
   },
 
   // Meu perfil: alterar nome, e-mail e senha
   meuPerfil() {
     const p = Estado.perfil;
     const emailAtual = Estado.usuario.email;
-    abrirModal('Meu perfil', `
+    let fotoNova = null, tirarFoto = false;
+    const m = abrirModal('Meu perfil', `
+      <div class="mp-foto">
+        <div class="avatar mp-foto-previa" id="mp-previa">${avatarConteudo(p)}</div>
+        <div>
+          <strong>Foto de perfil</strong>
+          <p class="small muted" style="margin:2px 0 8px">JPG, PNG ou WEBP. A imagem é reduzida automaticamente.</p>
+          <label class="btn btn-sm">📷 Escolher foto<input type="file" id="mp-foto" accept="image/jpeg,image/png,image/webp" hidden></label>
+          <button type="button" class="btn btn-sm btn-perigo ${p.foto_url ? '' : 'hidden'}" id="mp-foto-x">Remover foto</button>
+        </div>
+      </div>
       <div class="grid-form">
         <label class="campo full">Nome<input id="mp-nome" value="${esc(p.nome)}" autocomplete="name"></label>
-        <label class="campo full">E-mail<input type="email" id="mp-email" value="${esc(emailAtual)}" autocomplete="email"></label>
+        <label class="campo">E-mail<input type="email" id="mp-email" value="${esc(emailAtual)}" autocomplete="email"></label>
+        <label class="campo">Telefone / WhatsApp<input type="tel" id="mp-tel" value="${esc(p.telefone || '')}" autocomplete="tel" placeholder="(92) 99999-9999"></label>
         ${Estado.usuario.new_email ? `<p class="small muted full" style="margin:0">Troca pendente para <strong>${esc(Estado.usuario.new_email)}</strong>: confirme pelo link enviado.</p>` : ''}
         <label class="campo">Nova senha<input type="password" id="mp-senha" minlength="6" autocomplete="new-password" placeholder="Deixe em branco para manter"></label>
         <label class="campo">Repita a nova senha<input type="password" id="mp-senha2" autocomplete="new-password"></label>
@@ -171,8 +182,26 @@ const App = {
         if (!nome) { toast('Informe o nome', 'erro'); return false; }
         if (s1 && s1.length < 6) { toast('A senha precisa ter pelo menos 6 caracteres', 'erro'); return false; }
         if (s1 !== s2) { toast('As senhas não conferem', 'erro'); return false; }
+        const tel = $('#mp-tel').value.trim();
+        if (tel && soDigitos(tel).length < 10) { toast('Telefone incompleto: informe o DDD e o número', 'erro'); return false; }
         const msgs = [];
-        if (nome !== p.nome) { Estado.perfil = await Dados.salvarPerfil(p.id, { nome }); msgs.push('Nome atualizado'); }
+        const campos = {};
+        if (nome !== p.nome) { campos.nome = nome; msgs.push('Nome atualizado'); }
+        if (tel !== (p.telefone || '')) { campos.telefone = tel || null; msgs.push('Telefone atualizado'); }
+        const fotoAntiga = p.foto_url;
+        if (fotoNova) {
+          const caminho = `${p.id}/${Date.now()}.jpg`;
+          const { error } = await sb.storage.from('avatares').upload(caminho, fotoNova, { contentType: 'image/jpeg' });
+          if (error) throw error;
+          campos.foto_url = sb.storage.from('avatares').getPublicUrl(caminho).data.publicUrl;
+          msgs.push('Foto atualizada');
+        } else if (tirarFoto && fotoAntiga) { campos.foto_url = null; msgs.push('Foto removida'); }
+        if (Object.keys(campos).length) Estado.perfil = await Dados.salvarPerfil(p.id, campos);
+        // Apaga o arquivo da foto anterior para não acumular
+        if ('foto_url' in campos && fotoAntiga) {
+          const antigo = fotoAntiga.split('/avatares/')[1];
+          if (antigo) await sb.storage.from('avatares').remove([decodeURIComponent(antigo)]);
+        }
         const mud = {};
         if (email && email !== (emailAtual || '').toLowerCase()) mud.email = email;
         if (s1) mud.password = s1;
@@ -188,6 +217,21 @@ const App = {
         toast(msgs.length ? msgs.join(' · ') : 'Nada foi alterado');
       }
     });
+    // Escolher foto: recorta em quadrado e reduz para 400 px antes de enviar
+    $('#mp-foto', m).onchange = async ev => {
+      const arq = ev.target.files[0]; if (!arq) return;
+      if (!/^image\/(jpeg|png|webp)$/.test(arq.type)) { toast('Use uma imagem JPG, PNG ou WEBP', 'erro'); return; }
+      try {
+        const img = await createImageBitmap(arq);
+        const lado = Math.min(img.width, img.height), t = Math.min(400, lado);
+        const cv = document.createElement('canvas'); cv.width = cv.height = t;
+        cv.getContext('2d').drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, t, t);
+        fotoNova = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85)); tirarFoto = false;
+        $('#mp-previa', m).innerHTML = `<img src="${cv.toDataURL('image/jpeg', 0.85)}" alt="">`;
+        $('#mp-foto-x', m).classList.remove('hidden');
+      } catch { toast('Não consegui abrir essa imagem', 'erro'); }
+    };
+    $('#mp-foto-x', m).onclick = () => { fotoNova = null; tirarFoto = true; $('#mp-previa', m).innerHTML = esc(iniciais(p.nome)); $('#mp-foto-x', m).classList.add('hidden'); };
   },
 
   ligarApp() {

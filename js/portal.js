@@ -30,7 +30,7 @@ const Portal = {
     const p = Estado.perfil;
     $('#portal-nome').textContent = p.nome;
     $('#portal-papel').textContent = this.ehAdmin() ? 'Administrador' : 'Usuário';
-    $('#portal-avatar').textContent = iniciais(p.nome);
+    $('#portal-avatar').innerHTML = avatarConteudo(p);
   },
 
   inicio() {
@@ -94,7 +94,7 @@ const Portal = {
           const adm = p.papel === 'admin';
           return `<tr>
           <td style="white-space:nowrap"><button class="btn btn-sm btn-editar-pessoa" data-editar="${p.id}" title="Editar nome, e-mail, senha e acesso">✎ Editar</button> <strong>${esc(p.nome)}</strong></td>
-          <td class="small">${esc(p.email)}</td>
+          <td class="small">${esc(p.email)}${p.telefone ? `<br><span class="muted">${esc(p.telefone)}</span>` : ""}</td>
           <td><select data-papel="${p.id}" ${p.id === eu ? 'disabled' : ''} style="width:auto">${opcoes([{ v: 'vendedor', t: 'Usuário' }, { v: 'admin', t: 'Administrador' }], p.papel)}</select></td>
           ${MODULOS.map(m => `<td class="col-mod"><input type="checkbox" data-mod="${m.id}" data-pessoa="${p.id}" ${adm || (p.modulos || []).includes(m.id) ? 'checked' : ''} ${adm ? 'disabled title="Administrador acessa todos os sistemas"' : ''}></td>`).join('')}
           <td>${p.aprovado ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Pendente</span>'}</td>

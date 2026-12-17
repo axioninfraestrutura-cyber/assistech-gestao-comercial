@@ -17,7 +17,7 @@ const Quadros = {
     const ids = new Set([this.q.criado_por, ...this.membros]);
     return Estado.equipe.filter(p => ids.has(p.id));
   },
-  avatar(id, extra = '') { const n = this.nome(id); return `<span class="qd-av ${extra}" title="${esc(n)}">${esc(iniciais(n))}</span>`; },
+  avatar(id, extra = '') { const p = Estado.equipe.find(x => x.id === id) || { nome: this.nome(id) }; return `<span class="qd-av ${extra}" title="${esc(p.nome)}">${avatarConteudo(p)}</span>`; },
   async registrar(texto, cartao_id = null) {
     try { await sb.from('quadro_atividades').insert({ quadro_id: this.q.id, cartao_id, texto }); } catch { /* histórico é opcional */ }
   },

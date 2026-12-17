@@ -89,6 +89,8 @@ function linkWhats(tel) {
   return `https://wa.me/${d}`;
 }
 function iniciais(nome) { return (nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join(''); }
+// Conteúdo do avatar: a foto de perfil, se houver, ou as iniciais do nome
+function avatarConteudo(p) { return p?.foto_url ? `<img src="${esc(p.foto_url)}" alt="">` : esc(iniciais(p?.nome)); }
 function debounce(fn, ms = 300) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 // Texto seguro para filtros .or()/.ilike do PostgREST
 function termoBusca(q) { return (q || '').replace(/[,()*%\\"]/g, ' ').trim(); }

@@ -660,3 +660,10 @@ td .sub { font-size: 12px; color: var(--muted); }
 [data-tema="escuro"] .qd-novo-txt, [data-tema="escuro"] .qd-lista-nova input { background: #22253A; color: #E7E6F5; }
 [data-tema="escuro"] .qd-lista-nova:has(input) { background: #16182A; }
 [data-tema="escuro"] .qd-marcador-cartao { background: rgba(255,255,255,.1); }
+
+/* Foto de perfil */
+.avatar, .qd-av { overflow: hidden; }
+.avatar img, .qd-av img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+.mp-foto { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--borda); }
+.mp-foto-previa { width: 76px; height: 76px; font-size: 24px; }
+.mp-foto .btn { cursor: pointer; }
