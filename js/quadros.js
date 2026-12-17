@@ -129,6 +129,7 @@ const Quadros = {
   },
 
   async carregar() {
+    this._recarregadoEm = Date.now(); // o aviso em tempo real desta mesma alteração é ignorado
     const id = this.q.id;
     const [listas, cartoes, etiquetas, membros, fav] = await Promise.all([
       sb.from('quadro_listas').select('*').eq('quadro_id', id).order('posicao').then(chk),
@@ -152,9 +153,10 @@ const Quadros = {
     const id = this.q.id;
     const recarregar = debounce(async () => {
       if (!this.q || this.q.id !== id || this.arrastando) return;
+      if (Date.now() - (this._recarregadoEm || 0) < 1500) return; // eco da alteração que eu mesmo acabei de fazer
       await this.carregar(); this.desenhar();
       if (this.cartaoAberto) this.desenharCartao(true);
-    }, 600);
+    }, 300);
     this.canal = sb.channel('quadro-' + id)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quadro_cartoes', filter: 'quadro_id=eq.' + id }, recarregar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quadro_listas', filter: 'quadro_id=eq.' + id }, recarregar)
@@ -523,6 +525,11 @@ const Quadros = {
     if (mudarHash && this.q) history.replaceState(null, '', '#/quadro?id=' + this.q.id);
   },
 
+  // Recarrega o quadro e o cartão aberto ao mesmo tempo (antes era um depois do outro)
+  async recarregarTudo() {
+    await Promise.all([this.carregar().then(() => this.desenhar()), this.cartaoAberto ? this.desenharCartao() : null]);
+  },
+
   async desenharCartao(silencioso = false) {
     const cid = this.cartaoAberto;
     const [c, checklists, comentarios, anexos, atividades] = await Promise.all([
@@ -631,7 +638,7 @@ const Quadros = {
     const atualizar = async (campos, log) => {
       chk(await sb.from('quadro_cartoes').update(campos).eq('id', c.id));
       if (log) this.registrar(log, c.id);
-      await this.carregar(); this.desenhar(); await this.desenharCartao();
+      await this.recarregarTudo();
     };
     const tentar = fn => async (...a) => { try { await fn(...a); } catch (e) { erro(e); } };
     $('#cm-fechar', fundo).onclick = () => this.fecharCartao();
@@ -650,19 +657,26 @@ const Quadros = {
     $('#cm-coment-ok', fundo).onclick = tentar(async () => {
       const t = $('#cm-coment', fundo).value.trim(); if (!t) return;
       chk(await sb.from('cartao_comentarios').insert({ cartao_id: c.id, texto: t, autor_id: Estado.usuario.id }));
-      await this.carregar(); this.desenhar(); await this.desenharCartao();
+      await this.recarregarTudo();
     });
     $$('[data-x-coment]', fundo).forEach(a => a.onclick = tentar(async ev => { ev.preventDefault(); if (!confirm('Excluir este comentário?')) return;
-      chk(await sb.from('cartao_comentarios').delete().eq('id', a.dataset.xComent)); await this.carregar(); this.desenhar(); await this.desenharCartao(); }));
+      chk(await sb.from('cartao_comentarios').delete().eq('id', a.dataset.xComent)); await this.recarregarTudo(); }));
     // Checklists
-    const recarregarCartao = async () => { await this.carregar(); this.desenhar(); await this.desenharCartao(); };
+    const recarregarCartao = async () => { await this.recarregarTudo(); };
     $$('[data-chk-titulo]', fundo).forEach(i => i.onchange = tentar(async () => { chk(await sb.from('cartao_checklists').update({ titulo: i.value.trim() || 'Checklist' }).eq('id', i.dataset.chkTitulo)); }));
     $$('[data-chk-x]', fundo).forEach(b => b.onclick = tentar(async () => { if (!confirm('Excluir este checklist?')) return; chk(await sb.from('cartao_checklists').delete().eq('id', b.dataset.chkX)); await recarregarCartao(); }));
     $$('[data-chk-ocultar]', fundo).forEach(b => b.onclick = () => { this._ocultos = { ...(this._ocultos || {}), [b.dataset.chkOcultar]: !this._ocultos?.[b.dataset.chkOcultar] }; this.desenharCartao(); });
     $$('[data-item]', fundo).forEach(i => i.onchange = tentar(async () => {
-      chk(await sb.from('checklist_itens').update({ feito: i.checked }).eq('id', i.dataset.item));
-      if (i.checked) this.registrar(`concluiu “${i.closest('.qd-item').querySelector('.qd-item-txt').value}” em ${c.titulo}`, c.id);
-      await recarregarCartao();
+      // Mostra na hora (riscado e porcentagem) e grava em seguida, sem redesenhar o cartão inteiro
+      const caixa = i.closest('.qd-checklist'), linha = i.closest('.qd-item');
+      linha.classList.toggle('feito', i.checked);
+      const todos = $$('[data-item]', caixa), pct = todos.length ? Math.round(todos.filter(x => x.checked).length / todos.length * 100) : 0;
+      $('.qd-progresso span', caixa).textContent = pct + '%';
+      const barra = $('.qd-progresso i', caixa); barra.style.width = pct + '%'; barra.classList.toggle('ok', pct === 100);
+      try { chk(await sb.from('checklist_itens').update({ feito: i.checked }).eq('id', i.dataset.item)); }
+      catch (e) { i.checked = !i.checked; linha.classList.toggle('feito', i.checked); throw e; }
+      if (i.checked) this.registrar(`concluiu “${linha.querySelector('.qd-item-txt').value}” em ${c.titulo}`, c.id);
+      this.carregar().then(() => this.desenhar()); // atualiza o contador ☑ no quadro
     }));
     $$('[data-item-txt]', fundo).forEach(i => {
       i.onkeydown = ev => { if (ev.key === 'Enter') i.blur(); };
@@ -712,7 +726,7 @@ const Quadros = {
       const lado = botao.closest('.qd-cm-lado'), r = botao.getBoundingClientRect(), rl = lado.getBoundingClientRect();
       pop.style.top = (r.bottom - rl.top + 4) + 'px';
       $('[data-pop-x]', pop).onclick = fechar;
-      const f = $('input:not([type=checkbox]),select', pop); if (f) setTimeout(() => f.focus(), 30);
+      const f = $('input:not([type=checkbox]),select', pop); if (f) { f.focus(); f.select?.(); }
     };
     const acoes = {
       membros: () => {
