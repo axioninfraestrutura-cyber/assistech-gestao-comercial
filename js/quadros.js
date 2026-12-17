@@ -750,7 +750,7 @@ const Quadros = {
       checklist: () => {
         abrir('Adicionar checklist', `<label class="campo">Título<input id="pp-chk" value="Checklist"></label><button class="btn btn-primario btn-sm" id="pp-ok" style="margin-top:8px">Adicionar</button>`);
         const ok = tentar(async () => { chk(await sb.from('cartao_checklists').insert({ cartao_id: c.id, titulo: $('#pp-chk').value.trim() || 'Checklist', posicao: Date.now() })); fechar(); await recarregarCartao(); });
-        $('#pp-ok').onclick = ok; $('#pp-chk').onkeydown = ev => ev.key === 'Enter' && ok();
+        $('#pp-ok').onclick = ok; $('#pp-chk').onkeydown = ev => { if (ev.key === 'Enter') ok(); };
       },
       datas: () => {
         abrir('Datas', `<label class="campo">Data de início<input type="date" id="pp-ini" value="${c.data_inicio || ''}"></label>
