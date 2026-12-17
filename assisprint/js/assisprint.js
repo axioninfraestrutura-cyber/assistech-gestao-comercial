@@ -1,0 +1,809 @@
+// AssisPrint — gestão de impressoras em outsourcing (equipe Assistech) e portal do cliente.
+// Equipe (admin/técnico): clientes, equipamentos, leituras, consumo, faturamento, chamados, agente coletor e acessos.
+// Cliente: as impressoras dele, páginas impressas, nível de toner e chamados.
+const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
+const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
+const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
+const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
+const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Suporte', 'Outro'];
+const STATUS_CHAMADO = ['Aberto', 'Em atendimento', 'Concluído'];
+
+function chk(r) { if (r.error) throw r.error; return r.data; }
+async function erroFn(error, data) {
+  if (error) { let m = error.message; try { m = (await error.context.json()).erro || m; } catch { /* mensagem padrão */ } throw new Error(m); }
+  if (data?.erro) throw new Error(data.erro);
+}
+const Est = { usuario: null, eu: null, canal: null };
+const ehEquipe = () => ['admin', 'tecnico'].includes(Est.eu?.papel);
+const ehAdmin = () => Est.eu?.papel === 'admin';
+const vista = () => $('#vista');
+
+// ---------- utilidades ----------
+function statusReal(e) {
+  if (!e.ultima_leitura_em) return 'desconhecido';
+  if (Date.now() - new Date(e.ultima_leitura_em) > AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3) return 'semcom';
+  return e.status || 'desconhecido';
+}
+function seloStatus(e) { const s = statusReal(e); return `<span class="ap-status st-${s}" title="${esc(e.status_texto || '')}">${STATUS_TXT[s]}</span>`; }
+function nomeEquip(e) { return e.apelido || e.modelo || 'Impressora'; }
+function barraToner(s, compacta = false) {
+  const p = s.percentual, cor = COR_SUP[s.cor] || '#8a88a8';
+  const txt = p === null || p === undefined ? (s.nivel === -3 ? 'OK' : '—') : p + '%';
+  return `<div class="ap-toner ${compacta ? 'compacta' : ''} ${p !== null && p < 10 ? 'baixo' : ''}" title="${esc(s.nome)}: ${txt}">
+    ${compacta ? '' : `<span class="ap-toner-nome">${esc(s.nome)}</span>`}
+    <div class="ap-toner-trilho"><i style="width:${p ?? (s.nivel === -3 ? 100 : 0)}%;background:${cor}"></i></div>
+    <span class="ap-toner-pct">${txt}</span></div>`;
+}
+function tonersCompactos(sups) {
+  const t = (sups || []).filter(s => s.cor).sort((a, b) => ['preto', 'ciano', 'magenta', 'amarelo'].indexOf(a.cor) - ['preto', 'ciano', 'magenta', 'amarelo'].indexOf(b.cor));
+  return t.length ? `<div class="ap-toners-mini">${t.map(s => barraToner(s, true)).join('')}</div>` : '<span class="muted small">—</span>';
+}
+// Período de faturamento: do dia de fechamento do mês até a véspera no mês seguinte
+function periodoMes(ano, mes, dia = 1) {
+  const de = new Date(ano, mes, dia, 0, 0, 0), ate = new Date(ano, mes + 1, dia, 0, 0, 0); ate.setSeconds(-1);
+  return { de, ate };
+}
+const nomeMes = (a, m) => new Date(a, m, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase());
+// P&B e cor: impressoras que não separam os contadores contam tudo como P&B
+function separar(c) { const pb = Number(c.pb) || 0, cor = Number(c.cor) || 0, tot = Number(c.total) || 0; return pb || cor ? { pb, cor, total: Math.max(tot, pb + cor) } : { pb: tot, cor: 0, total: tot }; }
+async function consumo(cliente, de, ate) {
+  const r = chk(await sb.rpc('consumo', { c: cliente, de: de.toISOString(), ate: ate.toISOString() }));
+  const porEq = {}; let pb = 0, cor = 0, total = 0;
+  for (const x of r) { const s = separar(x); porEq[x.equipamento_id] = { ...s, ini: x.leitura_inicial, fim: x.leitura_final }; pb += s.pb; cor += s.cor; total += s.total; }
+  return { porEq, pb, cor, total };
+}
+function grafico(meses) {
+  const max = Math.max(1, ...meses.map(m => m.total));
+  return `<div class="ap-grafico">${meses.map(m => `
+    <div class="ap-col" title="${esc(m.rotulo)}: ${fmtNum(m.total)} páginas${m.cor ? ` (${fmtNum(m.cor)} coloridas)` : ''}">
+      <span class="ap-col-valor">${m.total ? fmtNum(m.total) : ''}</span>
+      <div class="ap-col-barra"><i style="height:${m.total * 100 / max}%"></i>${m.cor ? `<b style="height:${m.cor * 100 / max}%"></b>` : ''}</div>
+      <span class="ap-col-mes">${esc(m.curto)}</span></div>`).join('')}</div>`;
+}
+async function graficoCliente(c, meses = 12) {
+  const r = chk(await sb.rpc('consumo_mensal', { c, meses }));
+  return r.map(x => { const d = new Date(x.mes + 'T12:00:00'); const s = separar(x);
+    return { ...s, rotulo: nomeMes(d.getFullYear(), d.getMonth()), curto: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + String(d.getFullYear()).slice(2) }; });
+}
+function seletorMes(id, valor) {
+  const hoje = new Date(); const ops = [];
+  for (let i = 0; i < 18; i++) { const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1); ops.push({ v: `${d.getFullYear()}-${d.getMonth()}`, t: nomeMes(d.getFullYear(), d.getMonth()) }); }
+  return `<select id="${id}">${opcoes(ops, valor)}</select>`;
+}
+const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()}`; };
+const lerMes = v => v.split('-').map(Number);
+
+// ============================== Login ==============================
+const Login = {
+  modo: 'entrar',
+  async mostrar(msg) {
+    $('#app').classList.add('hidden'); $('#tela-login').classList.remove('hidden');
+    if (msg) this.aviso(msg, 'erro');
+    try { const temAdmin = chk(await sb.rpc('tem_admin')); $('#alterna-primeiro').classList.toggle('hidden', !!temAdmin); } catch { /* sem conexão */ }
+  },
+  aviso(t, tipo = 'ok') { const m = $('#login-msg'); m.className = 'msg ' + tipo; m.textContent = t; },
+  ligar() {
+    $('#form-login').onsubmit = async ev => {
+      ev.preventDefault();
+      const email = $('#login-email').value.trim(), senha = $('#login-senha').value, b = $('#login-btn');
+      b.disabled = true;
+      try {
+        if (this.modo === 'primeiro') {
+          const nome = $('#login-nome').value.trim();
+          if (!nome) throw new Error('Informe o seu nome');
+          const { data, error } = await sb.auth.signUp({ email, password: senha, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } });
+          if (error) throw error;
+          if (!data.session) { this.aviso('Conta criada. Confirme pelo link enviado ao seu e-mail e depois entre aqui.'); this.trocar('entrar'); }
+        } else {
+          const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+          if (error) throw new Error(/invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : /confirm/i.test(error.message) ? 'Confirme o seu e-mail pelo link enviado antes de entrar.' : error.message);
+        }
+      } catch (e) { this.aviso(e.message, 'erro'); }
+      finally { b.disabled = false; }
+    };
+    $('#link-esqueci').onclick = async ev => {
+      ev.preventDefault();
+      const email = $('#login-email').value.trim();
+      if (!email) { this.aviso('Digite o seu e-mail no campo acima e clique de novo em "Esqueci minha senha".', 'erro'); return; }
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      this.aviso(error ? error.message : 'Se o e-mail tiver acesso, enviamos um link para criar uma nova senha.', error ? 'erro' : 'ok');
+    };
+    $('#link-primeiro').onclick = ev => { ev.preventDefault(); this.trocar(this.modo === 'primeiro' ? 'entrar' : 'primeiro'); };
+  },
+  trocar(modo) {
+    this.modo = modo; const p = modo === 'primeiro';
+    $('#campo-nome').classList.toggle('hidden', !p);
+    $('#login-titulo').textContent = p ? 'Primeiro administrador' : 'Entrar';
+    $('#login-sub').textContent = p ? 'Crie o acesso de quem vai administrar o AssisPrint. Os demais acessos são criados por você depois.' : 'Acesse com o e-mail e a senha que a Assistech enviou para você.';
+    $('#login-btn').textContent = p ? 'Criar acesso' : 'Entrar';
+    $('#link-primeiro').textContent = p ? 'Voltar para entrar' : 'Criar o primeiro acesso de administrador';
+    $('#login-senha').autocomplete = p ? 'new-password' : 'current-password';
+  },
+};
+
+function modalNovaSenha() {
+  abrirModal('Criar nova senha', `<div class="grid-form">
+      <label class="campo">Nova senha<input type="password" id="ns-1" autocomplete="new-password" minlength="8"></label>
+      <label class="campo">Repita a senha<input type="password" id="ns-2" autocomplete="new-password"></label></div>
+    <p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres.</p>`, {
+    salvar: 'Salvar senha',
+    onSalvar: async () => {
+      const a = $('#ns-1').value, b = $('#ns-2').value;
+      if (a.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres');
+      if (a !== b) throw new Error('As senhas não conferem');
+      const { error } = await sb.auth.updateUser({ password: a }); if (error) throw error;
+      toast('Senha salva');
+    }
+  });
+}
+
+// ============================== Aplicativo ==============================
+const App = {
+  async entrar(sessao) {
+    Est.usuario = sessao.user;
+    const eu = chk(await sb.from('usuarios').select('*').eq('user_id', sessao.user.id).maybeSingle());
+    if (!eu || !eu.ativo) { await sb.auth.signOut(); Login.mostrar('Este login não tem acesso ao AssisPrint. Fale com a Assistech.'); return; }
+    Est.eu = eu;
+    $('#tela-login').classList.add('hidden'); $('#app').classList.remove('hidden');
+    $('#ap-nome').textContent = eu.nome;
+    $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
+    const menu = ehEquipe()
+      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      : [['inicio', 'Minhas impressoras'], ['chamados', 'Chamados']];
+    $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
+    this.tempoReal();
+    this.navegar();
+  },
+  tempoReal() {
+    if (Est.canal) sb.removeChannel(Est.canal);
+    const atualizar = debounce(() => { if ($('#modal-fundo').classList.contains('hidden')) this.navegar(true); }, 1500);
+    Est.canal = sb.channel('assisprint')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'equipamentos' }, atualizar)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chamados' }, atualizar)
+      .subscribe();
+  },
+  async navegar(silencioso = false) {
+    if (!Est.eu) return;
+    const h = location.hash.replace(/^#\/?/, '');
+    const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
+    const rotas = ehEquipe()
+      ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
+          equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel() }
+      : { inicio: () => Cliente.inicio(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
+    const rota = rotas[nome] ? nome : (ehEquipe() ? 'painel' : 'inicio');
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+    if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
+    const rolagem = window.scrollY;
+    try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); }
+    catch (e) { erro(e); if (!silencioso) vista().innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(e.message)}</div>`; }
+  },
+};
+
+// ============================== Telas comuns (equipe e cliente) ==============================
+const Telas = {
+  async equipamento(id) {
+    const [e, sups, leit, alertas] = await Promise.all([
+      sb.from('equipamentos').select('*').eq('id', id).maybeSingle().then(chk),
+      sb.from('suprimentos').select('*').eq('equipamento_id', id).order('nome').then(chk),
+      sb.from('leituras').select('*').eq('equipamento_id', id).order('lida_em', { ascending: false }).limit(400).then(chk),
+      sb.from('alertas').select('*').eq('equipamento_id', id).order('criado_em', { ascending: false }).limit(30).then(chk),
+    ]);
+    if (!e) { vista().innerHTML = '<div class="vazio">Equipamento não encontrado.</div>'; return; }
+    const cli = ehEquipe() ? chk(await sb.from('clientes').select('id,nome').eq('id', e.cliente_id).maybeSingle()) : null;
+    // Páginas por mês a partir das leituras (maior contador do mês − maior do mês anterior)
+    const porMes = {};
+    [...leit].reverse().forEach(l => { const d = new Date(l.lida_em); porMes[`${d.getFullYear()}-${d.getMonth()}`] = l; });
+    const meses = []; const hoje = new Date();
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1), k = `${d.getFullYear()}-${d.getMonth()}`;
+      const ant = Object.keys(porMes).filter(x => { const [a, m] = x.split('-').map(Number); return a * 12 + m < d.getFullYear() * 12 + d.getMonth(); }).sort((x, y) => { const [a1, m1] = x.split('-').map(Number), [a2, m2] = y.split('-').map(Number); return a1 * 12 + m1 - (a2 * 12 + m2); }).pop();
+      const fim = porMes[k], ini = ant ? porMes[ant] : leit.length ? leit[leit.length - 1] : null;
+      const s = fim && ini ? separar({ total: Math.max(0, (fim.total || 0) - (ini.total || 0)), pb: Math.max(0, (fim.pb || 0) - (ini.pb || 0)), cor: Math.max(0, (fim.cor || 0) - (ini.cor || 0)) }) : { total: 0, pb: 0, cor: 0 };
+      meses.push({ ...s, rotulo: nomeMes(d.getFullYear(), d.getMonth()), curto: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') });
+    }
+    const st = statusReal(e);
+    vista().innerHTML = `
+      <a class="voltar" href="${ehEquipe() ? `#/cliente?id=${e.cliente_id}` : '#/inicio'}">← ${ehEquipe() ? esc(cli?.nome || 'Cliente') : 'Minhas impressoras'}</a>
+      <div class="ap-titulo"><div><h1>${esc(nomeEquip(e))} ${seloStatus(e)}</h1>
+        <p class="muted">${esc([e.fabricante, e.modelo].filter(Boolean).join(' · '))}${e.setor ? ' · ' + esc(e.setor) : ''}</p></div>
+        <div class="ap-acoes">${ehEquipe() ? `<button class="btn" id="eq-leitura">+ Leitura manual</button><button class="btn" id="eq-editar">✎ Editar</button>` : ''}
+          <button class="btn btn-primario" id="eq-chamado">Abrir chamado</button></div></div>
+      ${st !== 'ok' && e.status_texto ? `<div class="msg ${st === 'erro' ? 'erro' : 'aviso'}" style="margin-bottom:14px">${esc(e.status_texto)}</div>` : ''}
+      ${st === 'semcom' ? `<div class="msg aviso" style="margin-bottom:14px">Sem comunicação desde ${fmtDataHora(e.ultima_leitura_em)}. A impressora pode estar desligada, fora da rede, ou o computador do agente desligado.</div>` : ''}
+      <div class="kpis ap-kpis">
+        <div class="card kpi"><small>Contador total</small><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong><span>${e.ultima_leitura_em ? 'lido ' + relativo(e.ultima_leitura_em) : 'sem leitura'}</span></div>
+        <div class="card kpi ciano"><small>Páginas este mês</small><strong>${fmtNum(meses[11].total)}</strong><span>${e.colorida ? fmtNum(meses[11].cor) + ' coloridas' : 'P&B'}</span></div>
+        <div class="card kpi"><small>Mês passado</small><strong>${fmtNum(meses[10].total)}</strong><span>${e.colorida ? fmtNum(meses[10].cor) + ' coloridas' : 'P&B'}</span></div>
+        <div class="card kpi"><small>Média mensal</small><strong>${fmtNum(Math.round(meses.filter(m => m.total).reduce((s, m) => s + m.total, 0) / Math.max(1, meses.filter(m => m.total).length)))}</strong><span>meses com uso</span></div>
+      </div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Suprimentos</h3>
+          ${sups.length ? sups.map(s => barraToner(s)).join('') : '<div class="vazio">O agente ainda não informou o nível dos suprimentos.</div>'}
+          ${sups.length ? `<p class="small muted" style="margin:10px 0 0">Atualizado ${relativo(sups[0].atualizado_em)}. "OK" = a impressora informa que ainda tem, sem dizer quanto.</p>` : ''}</div>
+        <div class="card card-pad"><h3>Dados do equipamento</h3>
+          <dl class="ap-dados">
+            <dt>Número de série</dt><dd>${esc(e.serie || '—')}</dd>
+            <dt>IP</dt><dd>${esc(e.ip || '—')}</dd>
+            <dt>MAC</dt><dd>${esc(e.mac || '—')}</dd>
+            <dt>Tipo</dt><dd>${e.colorida ? 'Colorida' : 'Monocromática (P&B)'}</dd>
+            <dt>Setor / local</dt><dd>${esc(e.setor || '—')}</dd>
+            <dt>Instalada em</dt><dd>${e.instalada_em ? fmtData(e.instalada_em) : '—'}</dd>
+            ${e.observacoes ? `<dt>Observações</dt><dd>${esc(e.observacoes)}</dd>` : ''}
+          </dl></div>
+      </div>
+      <div class="card card-pad"><h3>Páginas impressas por mês</h3>${grafico(meses)}</div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Histórico de leituras</h3>
+          <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th><th>Origem</th>${ehEquipe() ? '<th></th>' : ''}</tr></thead><tbody>
+            ${leit.slice(0, 120).map(l => `<tr><td>${fmtDataHora(l.lida_em)}</td><td><strong>${fmtNum(l.total)}</strong></td><td>${l.pb != null ? fmtNum(l.pb) : '—'}</td><td>${l.cor != null ? fmtNum(l.cor) : '—'}</td>
+              <td>${l.origem === 'manual' ? 'Manual' : 'Agente'}</td>${ehEquipe() ? `<td><button class="btn-icone" data-x-leit="${l.id}" title="Excluir leitura">🗑</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma leitura ainda.</td></tr>'}
+          </tbody></table></div></div>
+        <div class="card card-pad"><h3>Alertas</h3>
+          ${alertas.length ? alertas.map(a => `<div class="ap-alerta ${a.resolvido_em ? 'resolvido' : ''}"><span>${a.tipo === 'erro' ? '⚠' : '🖨'}</span>
+            <div><strong>${esc(a.mensagem)}</strong><div class="small muted">${fmtDataHora(a.criado_em)}${a.resolvido_em ? ' · resolvido ' + relativo(a.resolvido_em) : ' · aberto'}</div></div></div>`).join('') : '<div class="vazio">Nenhum alerta.</div>'}
+        </div>
+      </div>`;
+    $('#eq-chamado').onclick = () => Telas.modalChamado({ cliente_id: e.cliente_id, equipamento_id: e.id }, [e]);
+    if (ehEquipe()) {
+      $('#eq-editar').onclick = () => Equipe.modalEquipamento(e);
+      $('#eq-leitura').onclick = () => Equipe.modalLeitura(e);
+      $$('[data-x-leit]').forEach(b => b.onclick = async () => {
+        if (!await confirmar('Excluir esta leitura? O consumo do mês é recalculado sem ela.')) return;
+        try { chk(await sb.from('leituras').delete().eq('id', b.dataset.xLeit)); toast('Leitura excluída'); App.navegar(true); } catch (er) { erro(er); }
+      });
+    }
+  },
+
+  async chamados() {
+    const filtro = sessionStorage.getItem('ap_ch_filtro') || 'abertos';
+    let q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(300);
+    if (filtro === 'abertos') q = q.neq('status', 'Concluído');
+    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor').then(chk),
+      ehEquipe() ? sb.from('clientes').select('id,nome').then(chk) : Promise.resolve([])]);
+    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x]));
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${ehEquipe() ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
+        <div class="ap-acoes"><select id="ch-filtro" style="width:auto">${opcoes([{ v: 'abertos', t: 'Em aberto' }, { v: 'todos', t: 'Todos' }], filtro)}</select>
+        <button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
+      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>#</th><th>Aberto</th>${ehEquipe() ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
+        ${chs.map(c => { const e = eqMap[c.equipamento_id]; return `<tr>
+          <td>${c.id}</td><td>${fmtDataHora(c.created_at)}<div class="sub">${esc(c.solicitante || '')}</div></td>
+          ${ehEquipe() ? `<td><a class="link" href="#/cliente?id=${c.cliente_id}&aba=chamados">${esc(cliMap[c.cliente_id]?.nome || '')}</a></td>` : ''}
+          <td>${esc(c.tipo)}</td><td>${e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a>${e.setor ? `<div class="sub">${esc(e.setor)}</div>` : ''}` : '—'}</td>
+          <td class="ap-desc">${esc(c.descricao)}${c.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(c.resposta)}</div>` : ''}</td>
+          <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${esc(c.status)}</span></td>
+          <td>${ehEquipe() ? `<button class="btn btn-sm" data-atender="${c.id}">Atender</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="vazio">Nenhum chamado ' + (filtro === 'abertos' ? 'em aberto.' : 'ainda.') + '</div>'}</div>`;
+    $('#ch-filtro').onchange = ev => { sessionStorage.setItem('ap_ch_filtro', ev.target.value); App.navegar(); };
+    $('#ch-novo').onclick = async () => {
+      if (ehEquipe()) Equipe.modalChamadoEquipe(clis); else Telas.modalChamado({ cliente_id: Est.eu.cliente_id }, eqs);
+    };
+    $$('[data-atender]').forEach(b => b.onclick = () => Equipe.modalAtender(chs.find(c => c.id === +b.dataset.atender)));
+  },
+
+  modalChamado(base, equips) {
+    abrirModal('Abrir chamado', `<div class="grid-form">
+        <label class="campo">Tipo<select id="ch-tipo">${opcoes(TIPOS_CHAMADO, base.tipo || 'Toner')}</select></label>
+        <label class="campo">Impressora<select id="ch-eq">${opcoes([{ v: '', t: 'Geral / não sei' }, ...equips.map(e => ({ v: e.id, t: nomeEquip(e) + (e.setor ? ' — ' + e.setor : '') }))], base.equipamento_id || '')}</select></label>
+        <label class="campo full">O que está acontecendo? *<textarea id="ch-desc" rows="4" placeholder="Ex.: toner preto acabando, papel atolando na bandeja 2…"></textarea></label>
+        <label class="campo full">Seu nome e telefone<input id="ch-sol" value="${esc(Est.eu.nome + (Est.eu.telefone ? ' · ' + Est.eu.telefone : ''))}"></label></div>`, {
+      salvar: 'Abrir chamado',
+      onSalvar: async () => {
+        const descricao = $('#ch-desc').value.trim(); if (!descricao) throw new Error('Descreva o problema');
+        chk(await sb.from('chamados').insert({ cliente_id: base.cliente_id, equipamento_id: +$('#ch-eq').value || null, tipo: $('#ch-tipo').value,
+          descricao, solicitante: $('#ch-sol').value.trim() || null, aberto_por: Est.usuario.id, status: 'Aberto' }));
+        toast('Chamado aberto. A Assistech já foi avisada.'); App.navegar(true);
+      }
+    });
+  },
+};
+
+// ============================== Portal do cliente ==============================
+const Cliente = {
+  async inicio() {
+    const c = Est.eu.cliente_id;
+    const hoje = new Date();
+    const [cli, eqs, sups, chs, mes, ant, meses] = await Promise.all([
+      sb.from('clientes').select('id,nome,franquia_pb,franquia_cor,dia_fechamento').eq('id', c).maybeSingle().then(chk),
+      sb.from('equipamentos').select('*').eq('cliente_id', c).eq('ativo', true).order('apelido').then(chk),
+      sb.from('suprimentos').select('*').then(chk),
+      sb.from('chamados').select('*').eq('cliente_id', c).order('created_at', { ascending: false }).limit(5).then(chk),
+      null, null, graficoCliente(c, 12),
+    ]);
+    const p = periodoMes(hoje.getFullYear(), hoje.getMonth() - (hoje.getDate() < (cli?.dia_fechamento || 1) ? 1 : 0), cli?.dia_fechamento || 1);
+    const pa = periodoMes(p.de.getFullYear(), p.de.getMonth() - 1, cli?.dia_fechamento || 1);
+    const [cAtual, cAnt] = await Promise.all([consumo(c, p.de, p.ate), consumo(c, pa.de, pa.ate)]);
+    const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
+    const problemas = eqs.filter(e => statusReal(e) !== 'ok').length;
+    const baixos = sups.filter(s => s.percentual !== null && s.percentual < 10).length;
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Minhas impressoras')}</h1>
+        <p class="muted">Período atual: ${fmtData(p.de)} a ${fmtData(p.ate)}</p></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="cl-chamado">+ Pedir toner ou suporte</button></div></div>
+      <div class="kpis ap-kpis">
+        <div class="card kpi ciano"><small>Páginas no período</small><strong>${fmtNum(cAtual.total)}</strong><span>${cAtual.cor ? fmtNum(cAtual.cor) + ' coloridas · ' : ''}${cli?.franquia_pb ? 'franquia ' + fmtNum(cli.franquia_pb) + ' P&B' : 'P&B + cor'}</span></div>
+        <div class="card kpi"><small>Período anterior</small><strong>${fmtNum(cAnt.total)}</strong><span>${cAnt.cor ? fmtNum(cAnt.cor) + ' coloridas' : 'páginas'}</span></div>
+        <div class="card kpi ${problemas ? 'vermelho' : 'verde'}"><small>Impressoras</small><strong>${eqs.length}</strong><span>${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div>
+        <div class="card kpi ${baixos ? 'amarelo' : ''}"><small>Toner baixo</small><strong>${baixos}</strong><span>${baixos ? 'a Assistech já foi avisada' : 'nenhum suprimento acabando'}</span></div>
+      </div>
+      <div class="ap-impressoras">${eqs.map(e => `
+        <a class="card ap-imp" href="#/equip?id=${e.id}">
+          <div class="ap-imp-topo"><span class="ap-imp-ico">🖨</span><div><strong>${esc(nomeEquip(e))}</strong><div class="small muted">${esc(e.setor || e.modelo || '')}</div></div>${seloStatus(e)}</div>
+          ${statusReal(e) !== 'ok' && e.status_texto ? `<div class="small ap-imp-aviso">${esc(e.status_texto)}</div>` : ''}
+          <div class="ap-imp-num"><div><small>Contador</small><b>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</b></div><div><small>No período</small><b>${fmtNum(cAtual.porEq[e.id]?.total)}</b></div></div>
+          ${tonersCompactos(supPor[e.id])}
+        </a>`).join('') || '<div class="card vazio">Nenhuma impressora cadastrada ainda.</div>'}</div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
+        <div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>
+          ${chs.length ? chs.map(ch => `<div class="ap-alerta"><span>${ch.tipo === 'Toner' ? '🖨' : '🛠'}</span><div><strong>${esc(ch.tipo)} · <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></strong>
+            <div class="small">${esc(ch.descricao.slice(0, 120))}</div>${ch.resposta ? `<div class="small ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}<div class="small muted">${relativo(ch.created_at)}</div></div></div>`).join('') : '<div class="vazio">Nenhum chamado.</div>'}
+        </div>
+      </div>`;
+    $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
+  },
+};
+
+// ============================== Equipe Assistech ==============================
+const Equipe = {
+  async painel() {
+    const [clis, eqs, alertas, chs] = await Promise.all([
+      sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
+      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo').eq('ativo', true).then(chk),
+      sb.from('alertas').select('*').is('resolvido_em', null).order('criado_em', { ascending: false }).limit(100).then(chk),
+      sb.from('chamados').select('*').neq('status', 'Concluído').order('created_at', { ascending: false }).limit(50).then(chk),
+    ]);
+    const hoje = new Date(); const { de, ate } = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
+    const consumos = await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r])));
+    const paginasMes = consumos.reduce((s, [, r]) => s + r.total, 0);
+    const cliMap = Object.fromEntries(clis.map(c => [c.id, c])), eqMap = Object.fromEntries(eqs.map(e => [e.id, e]));
+    const semCom = eqs.filter(e => statusReal(e) === 'semcom'), comErro = eqs.filter(e => ['erro', 'aviso'].includes(statusReal(e)));
+    const agentesParados = clis.filter(c => !c.agente_visto_em || Date.now() - new Date(c.agente_visto_em) > AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3);
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Painel</h1><p class="muted">Visão geral do parque de impressoras dos clientes.</p></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="pn-novo">+ Novo cliente</button></div></div>
+      <div class="kpis ap-kpis">
+        <div class="card kpi" data-ir="#/clientes"><small>Clientes ativos</small><strong>${clis.length}</strong><span>${agentesParados.length} com agente parado</span></div>
+        <div class="card kpi ciano" data-ir="#/equipamentos"><small>Impressoras</small><strong>${eqs.length}</strong><span>${semCom.length} sem comunicação</span></div>
+        <div class="card kpi verde" data-ir="#/faturamento"><small>Páginas este mês</small><strong>${fmtNum(paginasMes)}</strong><span>todos os clientes</span></div>
+        <div class="card kpi amarelo"><small>Alertas abertos</small><strong>${alertas.length}</strong><span>${alertas.filter(a => a.tipo === 'toner_baixo').length} de toner baixo</span></div>
+        <div class="card kpi vermelho" data-ir="#/chamados"><small>Chamados em aberto</small><strong>${chs.length}</strong><span>${chs.filter(c => c.status === 'Aberto').length} ainda não atendidos</span></div>
+      </div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Alertas (toner e erros)</h3>
+          ${alertas.length ? alertas.slice(0, 15).map(a => { const e = eqMap[a.equipamento_id]; return `<a class="ap-alerta link-bloco" href="#/equip?id=${a.equipamento_id}"><span>${a.tipo === 'erro' ? '⚠' : '🖨'}</span>
+            <div><strong>${esc(a.mensagem)}</strong><div class="small muted">${esc(cliMap[e?.cliente_id]?.nome || '')} · ${esc(e ? nomeEquip(e) : '')}${e?.setor ? ' · ' + esc(e.setor) : ''} · ${relativo(a.criado_em)}</div></div></a>`; }).join('') : '<div class="vazio">Nenhum alerta aberto. 👍</div>'}
+        </div>
+        <div class="card card-pad"><h3>Chamados em aberto <a class="link small" href="#/chamados">Ver todos →</a></h3>
+          ${chs.length ? chs.slice(0, 10).map(c => `<a class="ap-alerta link-bloco" href="#/chamados"><span>${c.tipo === 'Toner' ? '🖨' : '🛠'}</span>
+            <div><strong>${esc(c.tipo)} · ${esc(cliMap[c.cliente_id]?.nome || '')}</strong><div class="small">${esc(c.descricao.slice(0, 90))}</div>
+            <div class="small muted"><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${esc(c.status)}</span> · ${relativo(c.created_at)}</div></div></a>`).join('') : '<div class="vazio">Nenhum chamado em aberto.</div>'}
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Impressoras com problema</h3>
+          ${[...comErro, ...semCom].length ? [...comErro, ...semCom].slice(0, 15).map(e => `<a class="ap-alerta link-bloco" href="#/equip?id=${e.id}"><span>🖨</span>
+            <div><strong>${esc(nomeEquip(e))} ${seloStatus(e)}</strong><div class="small muted">${esc(cliMap[e.cliente_id]?.nome || '')}${e.setor ? ' · ' + esc(e.setor) : ''} · ${statusReal(e) === 'semcom' ? 'última leitura ' + relativo(e.ultima_leitura_em) : esc(e.status_texto || '')}</div></div></a>`).join('') : '<div class="vazio">Todas as impressoras estão funcionando.</div>'}
+        </div>
+        <div class="card card-pad"><h3>Agentes coletores</h3>
+          ${clis.length ? `<table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Último contato</th><th>Computador</th></tr></thead><tbody>
+            ${clis.map(c => `<tr class="clicavel" data-ir="#/cliente?id=${c.id}&aba=agente"><td><strong>${esc(c.nome)}</strong></td>
+              <td>${c.agente_visto_em ? `<span class="${agentesParados.includes(c) ? 'texto-perigo' : ''}">${relativo(c.agente_visto_em)}</span>` : '<span class="muted">não instalado</span>'}</td><td class="small">${esc(c.agente_maquina || '—')}</td></tr>`).join('')}
+          </tbody></table>` : '<div class="vazio">Cadastre o primeiro cliente para começar.</div>'}
+        </div>
+      </div>`;
+    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+    $('#pn-novo').onclick = () => this.modalCliente();
+  },
+
+  async clientes() {
+    const [clis, eqs] = await Promise.all([sb.from('clientes').select(CLI_COLS).order('nome').then(chk), sb.from('equipamentos').select('id,cliente_id,status,ultima_leitura_em,ativo').then(chk)]);
+    const hoje = new Date(); const { de, ate } = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
+    const consumos = Object.fromEntries(await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r]))));
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Clientes</h1><p class="muted">Empresas com contrato de outsourcing de impressão.</p></div>
+        <div class="ap-acoes"><input type="search" id="cl-busca" placeholder="Buscar cliente…" style="width:220px"><button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Impressoras</th><th>Páginas este mês</th><th>Franquia P&B</th><th>Agente</th><th>Situação</th></tr></thead><tbody id="cl-corpo">
+        ${clis.map(c => { const meus = eqs.filter(e => e.cliente_id === c.id && e.ativo); const prob = meus.filter(e => statusReal(e) !== 'ok').length; const cons = consumos[c.id];
+          return `<tr class="clicavel" data-ir="#/cliente?id=${c.id}" data-busca="${esc((c.nome + ' ' + (c.cnpj || '')).toLowerCase())}">
+            <td><strong>${esc(c.nome)}</strong><div class="sub">${esc(c.cnpj || '')}</div></td>
+            <td>${meus.length}${prob ? ` <span class="ap-status st-erro">${prob} com problema</span>` : ''}</td>
+            <td><strong>${fmtNum(cons.total)}</strong>${cons.cor ? `<div class="sub">${fmtNum(cons.cor)} coloridas</div>` : ''}</td>
+            <td>${c.franquia_pb ? fmtNum(c.franquia_pb) + `<div class="sub">${Math.round(cons.pb * 100 / c.franquia_pb)}% usada</div>` : '—'}</td>
+            <td>${c.agente_visto_em ? relativo(c.agente_visto_em) : '<span class="muted">não instalado</span>'}</td>
+            <td>${c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo">Inativo</span>'}</td></tr>`; }).join('') || '<tr><td colspan="6" class="vazio">Nenhum cliente cadastrado.</td></tr>'}
+      </tbody></table></div></div>`;
+    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+    $('#cl-novo').onclick = () => this.modalCliente();
+    $('#cl-busca').oninput = ev => { const t = ev.target.value.toLowerCase().trim(); $$('#cl-corpo tr[data-busca]').forEach(tr => tr.classList.toggle('hidden', t && !tr.dataset.busca.includes(t))); };
+  },
+
+  modalCliente(c = {}) {
+    abrirModal(c.id ? 'Editar cliente' : 'Novo cliente', `<div class="grid-form">
+        <label class="campo full">Nome da empresa *<input id="mc-nome" value="${esc(c.nome || '')}"></label>
+        <label class="campo">CNPJ<input id="mc-cnpj" value="${esc(c.cnpj || '')}"></label>
+        <label class="campo">Contato<input id="mc-contato" value="${esc(c.contato || '')}"></label>
+        <label class="campo">E-mail<input id="mc-email" type="email" value="${esc(c.email || '')}"></label>
+        <label class="campo">Telefone<input id="mc-tel" value="${esc(c.telefone || '')}"></label>
+        <label class="campo full">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
+        <h4 class="full ap-sub">Contrato</h4>
+        <label class="campo">Valor mensal (R$)<input id="mc-valor" type="number" step="0.01" min="0" value="${c.valor_mensal ?? 0}"></label>
+        <label class="campo">Dia do fechamento<input id="mc-dia" type="number" min="1" max="28" value="${c.dia_fechamento ?? 1}"></label>
+        <label class="campo">Franquia P&B (páginas/mês)<input id="mc-fpb" type="number" min="0" value="${c.franquia_pb ?? 0}"></label>
+        <label class="campo">Franquia colorida (páginas/mês)<input id="mc-fcor" type="number" min="0" value="${c.franquia_cor ?? 0}"></label>
+        <label class="campo">Excedente P&B (R$ por página)<input id="mc-epb" type="number" step="0.0001" min="0" value="${c.valor_excedente_pb ?? 0}"></label>
+        <label class="campo">Excedente colorido (R$ por página)<input id="mc-ecor" type="number" step="0.0001" min="0" value="${c.valor_excedente_cor ?? 0}"></label>
+        <label class="campo full">Observações<textarea id="mc-obs" rows="2">${esc(c.observacoes || '')}</textarea></label>
+        ${c.id ? `<label class="opcao-radio full"><input type="checkbox" id="mc-ativo" ${c.ativo ? 'checked' : ''}> Cliente ativo (inativo: o agente para de enviar e o portal fica bloqueado)</label>` : ''}
+      </div>`, {
+      extraRodape: c.id ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
+      onSalvar: async () => {
+        const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
+          email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, endereco: $('#mc-end').value.trim() || null,
+          valor_mensal: +$('#mc-valor').value || 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)),
+          franquia_pb: +$('#mc-fpb').value || 0, franquia_cor: +$('#mc-fcor').value || 0,
+          valor_excedente_pb: +$('#mc-epb').value || 0, valor_excedente_cor: +$('#mc-ecor').value || 0, observacoes: $('#mc-obs').value.trim() || null };
+        if (!campos.nome) throw new Error('Informe o nome da empresa');
+        if (c.id) { campos.ativo = $('#mc-ativo').checked; chk(await sb.from('clientes').update(campos).eq('id', c.id)); toast('Cliente salvo'); App.navegar(true); }
+        else { const n = chk(await sb.from('clientes').insert(campos).select('id').single()); toast('Cliente cadastrado. Agora instale o agente coletor.'); location.hash = `#/cliente?id=${n.id}&aba=agente`; }
+      }
+    });
+    if (c.id) $('#mc-excluir').onclick = async () => {
+      if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;
+      try { chk(await sb.from('clientes').delete().eq('id', c.id)); fecharModal(); toast('Cliente excluído'); location.hash = '#/clientes'; } catch (e) { erro(e); }
+    };
+  },
+
+  async cliente(id, aba) {
+    const [c, eqs, sups, chs, acessos] = await Promise.all([
+      sb.from('clientes').select(CLI_COLS).eq('id', id).maybeSingle().then(chk),
+      sb.from('equipamentos').select('*').eq('cliente_id', id).order('apelido').then(chk),
+      sb.from('suprimentos').select('*').then(chk),
+      sb.from('chamados').select('*').eq('cliente_id', id).order('created_at', { ascending: false }).limit(100).then(chk),
+      sb.from('usuarios').select('*').eq('cliente_id', id).order('nome').then(chk),
+    ]);
+    if (!c) { vista().innerHTML = '<div class="vazio">Cliente não encontrado.</div>'; return; }
+    const hoje = new Date();
+    const mesSel = sessionStorage.getItem('ap_cli_mes') || mesAtual(); const [ano, mes] = lerMes(mesSel);
+    const per = periodoMes(ano, mes, c.dia_fechamento);
+    const [cons, meses] = await Promise.all([consumo(id, per.de, per.ate), graficoCliente(id, 12)]);
+    const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
+    const fat = calcularFatura(c, cons);
+    const abas = [['equipamentos', `Impressoras (${eqs.length})`], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    vista().innerHTML = `
+      <a class="voltar" href="#/clientes">← Clientes</a>
+      <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
+        <p class="muted">${esc([c.cnpj, c.contato, c.telefone, c.email].filter(Boolean).join(' · ') || 'Sem dados de contato')}</p></div>
+        <div class="ap-acoes"><button class="btn" id="cd-editar">✎ Editar cliente</button><button class="btn btn-primario" id="cd-equip">+ Impressora</button></div></div>
+      <div class="kpis ap-kpis">
+        <div class="card kpi ciano"><small>Páginas (${esc(nomeMes(ano, mes))})</small><strong>${fmtNum(cons.total)}</strong><span>${fmtNum(cons.pb)} P&B · ${fmtNum(cons.cor)} cor</span></div>
+        <div class="card kpi"><small>Franquia P&B</small><strong>${c.franquia_pb ? Math.round(cons.pb * 100 / c.franquia_pb) + '%' : '—'}</strong><span>${fmtNum(cons.pb)} de ${fmtNum(c.franquia_pb)}</span></div>
+        <div class="card kpi verde"><small>Valor do período</small><strong>${fmtMoeda(fat.total)}</strong><span>${fat.excedente ? fmtMoeda(fat.excedente) + ' de excedente' : 'sem excedente'}</span></div>
+        <div class="card kpi ${c.agente_visto_em && Date.now() - new Date(c.agente_visto_em) < AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3 ? 'verde' : 'vermelho'}"><small>Agente coletor</small><strong>${c.agente_visto_em ? relativo(c.agente_visto_em) : 'Não instalado'}</strong><span>${esc(c.agente_maquina || 'instale na aba Agente coletor')}</span></div>
+      </div>
+      <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
+      <div id="cd-aba"></div>`;
+    const corpo = $('#cd-aba');
+    if (aba === 'equipamentos') {
+      corpo.innerHTML = `<div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
+        ${eqs.map(e => `<tr class="clicavel ${e.ativo ? '' : 'inativo'}" data-ir="#/equip?id=${e.id}"><td><strong>${esc(nomeEquip(e))}</strong><div class="sub">${esc(e.modelo || '')}</div></td><td>${esc(e.setor || '—')}</td>
+          <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td>
+          <td>${tonersCompactos(supPor[e.id])}</td><td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong></td><td>${fmtNum(cons.porEq[e.id]?.total)}</td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="vazio">Nenhuma impressora ainda. Instale o agente coletor (aba <a class="link" href="#/cliente?id=${id}&aba=agente">Agente coletor</a>): ele encontra as impressoras da rede sozinho. Ou cadastre manualmente em "+ Impressora".</div>`}</div>`;
+    } else if (aba === 'consumo') {
+      corpo.innerHTML = `
+        <div class="barra-filtros">Período de faturamento: ${seletorMes('cd-mes', mesSel)} <span class="muted small">${fmtData(per.de)} a ${fmtData(per.ate)} (fecha todo dia ${c.dia_fechamento})</span><span class="espaco"></span><button class="btn btn-sm" id="cd-csv">⇩ Exportar CSV</button></div>
+        <div class="grid-2">
+          <div class="card card-pad"><h3>Fatura do período</h3>${tabelaFatura(c, cons, fat)}</div>
+          <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
+        </div>
+        <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>Setor</th><th>Série</th><th>Leitura inicial</th><th>Leitura final</th><th>P&B</th><th>Cor</th><th>Total</th></tr></thead><tbody>
+          ${eqs.map(e => { const x = cons.porEq[e.id] || {}; return `<tr><td>${esc(nomeEquip(e))}</td><td>${esc(e.setor || '')}</td><td class="small">${esc(e.serie || '')}</td>
+            <td class="small">${x.ini ? fmtDataHora(x.ini) : '—'}</td><td class="small">${x.fim ? fmtDataHora(x.fim) : '—'}</td><td>${fmtNum(x.pb)}</td><td>${fmtNum(x.cor)}</td><td><strong>${fmtNum(x.total)}</strong></td></tr>`; }).join('')}
+          <tr class="ap-total"><td colspan="5">Total</td><td>${fmtNum(cons.pb)}</td><td>${fmtNum(cons.cor)}</td><td>${fmtNum(cons.total)}</td></tr>
+        </tbody></table></div></div>`;
+      $('#cd-mes').onchange = ev => { sessionStorage.setItem('ap_cli_mes', ev.target.value); App.navegar(true); };
+      $('#cd-csv').onclick = () => baixarCSV(`consumo-${c.nome.replace(/\W+/g, '-')}-${ano}-${String(mes + 1).padStart(2, '0')}.csv`, eqs.map(e => { const x = cons.porEq[e.id] || {};
+        return { Impressora: nomeEquip(e), Modelo: e.modelo, Setor: e.setor, Série: e.serie, IP: e.ip, 'Páginas P&B': x.pb || 0, 'Páginas cor': x.cor || 0, 'Total de páginas': x.total || 0 }; }));
+    } else if (aba === 'chamados') {
+      corpo.innerHTML = `<div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>#</th><th>Aberto</th><th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
+        ${chs.map(ch => { const e = eqs.find(x => x.id === ch.equipamento_id); return `<tr><td>${ch.id}</td><td>${fmtDataHora(ch.created_at)}<div class="sub">${esc(ch.solicitante || '')}</div></td><td>${esc(ch.tipo)}</td>
+          <td>${e ? esc(nomeEquip(e)) : '—'}</td><td class="ap-desc">${esc(ch.descricao)}${ch.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}</td>
+          <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></td><td><button class="btn btn-sm" data-atender="${ch.id}">Atender</button></td></tr>`; }).join('')}
+        </tbody></table></div>` : '<div class="vazio">Nenhum chamado deste cliente.</div>'}</div>`;
+      $$('[data-atender]').forEach(b => b.onclick = () => this.modalAtender(chs.find(x => x.id === +b.dataset.atender)));
+    } else if (aba === 'agente') {
+      corpo.innerHTML = `<div class="grid-2">
+        <div class="card card-pad"><h3>Instalar o agente coletor</h3>
+          <ol class="ap-passos">
+            <li>Clique em <b>Baixar instalador</b>. O arquivo já vem com a chave deste cliente.</li>
+            <li>Copie para um computador do cliente que <b>fique ligado</b> e esteja na mesma rede das impressoras (Windows 8, 10, 11 ou Server).</li>
+            <li>Clique com o botão direito no arquivo e escolha <b>Executar com o PowerShell</b>. Aceite o pedido de administrador.</li>
+            <li>Ele procura as impressoras da rede, mostra as encontradas e passa a enviar as leituras <b>a cada 15 minutos</b>.</li>
+          </ol>
+          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador</button><button class="btn" id="ag-token">Gerar nova chave</button></div>
+          <p class="small muted" style="margin:12px 0 0">Se o Windows bloquear: abra o PowerShell como administrador na pasta do arquivo e rode<br><code>powershell -ExecutionPolicy Bypass -File .\\${esc(nomeInstalador(c))}</code></p>
+          <p class="small muted" style="margin:6px 0 0">Impressoras em outra rede/VLAN: rode o instalador com <code>-Faixas "10.0.5.1-254"</code> (várias separadas por vírgula).</p>
+        </div>
+        <div class="card card-pad"><h3>Situação do agente</h3>
+          <dl class="ap-dados">
+            <dt>Último envio</dt><dd>${c.agente_visto_em ? fmtDataHora(c.agente_visto_em) + ' (' + relativo(c.agente_visto_em) + ')' : 'Ainda não enviou'}</dd>
+            <dt>Computador</dt><dd>${esc(c.agente_maquina || '—')}</dd>
+            <dt>Versão</dt><dd>${esc(c.agente_versao || '—')}</dd>
+            <dt>Impressoras encontradas</dt><dd>${eqs.length}</dd>
+          </dl>
+          <h4 class="ap-sub">Se uma impressora não aparece</h4>
+          <ul class="small ap-lista">
+            <li>Ative o <b>SNMP</b> no painel/página web da impressora (versão 1/2c, comunidade <b>public</b>).</li>
+            <li>O computador do agente precisa alcançar o IP da impressora (mesma rede ou rota liberada, porta UDP 161).</li>
+            <li>No computador do agente, veja o registro em <code>C:\\ProgramData\\AssisPrint\\agente.log</code>.</li>
+            <li>Teste manual: <code>powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\AssisPrint\\agente.ps1 -Testar</code></li>
+          </ul></div></div>`;
+      $('#ag-baixar').onclick = () => baixarInstalador(c).catch(erro);
+      $('#ag-token').onclick = async () => {
+        if (!await confirmar('Gerar nova chave do agente? O agente já instalado para de enviar até ser reinstalado com o novo instalador.', { titulo: 'Gerar nova chave', botao: 'Gerar nova chave' })) return;
+        try { chk(await sb.rpc('novo_token_agente', { c: id })); toast('Nova chave gerada. Baixe e rode o instalador de novo no cliente.'); } catch (e) { erro(e); }
+      };
+    } else if (aba === 'portal') {
+      corpo.innerHTML = `<div class="card card-pad"><h3>Acesso do cliente ao AssisPrint ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="pt-novo">+ Criar acesso</button>' : ''}</h3>
+        <p class="muted small" style="margin-top:-6px">Quem entra com estes logins vê só as impressoras de ${esc(c.nome)}: status, toner, páginas impressas e chamados. Endereço: <a class="link" href="${esc(location.origin + location.pathname)}" target="_blank">${esc(location.origin + location.pathname)}</a></p>
+        ${acessos.length ? `<table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th></th></tr></thead><tbody>
+          ${acessos.map(u => `<tr><td><strong>${esc(u.nome)}</strong></td><td>${esc(u.email)}</td><td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
+            <td>${ehAdmin() ? `<button class="btn btn-sm" data-ed-acesso="${u.user_id}">✎ Editar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="vazio">Nenhum acesso criado para este cliente.</div>'}
+        ${ehAdmin() ? '' : '<p class="small muted">Somente administradores criam acessos.</p>'}</div>`;
+      if (ehAdmin()) {
+        $('#pt-novo').onclick = () => this.modalAcesso({ papel: 'cliente', cliente_id: id }, [c]);
+        $$('[data-ed-acesso]').forEach(b => b.onclick = () => this.modalAcesso(acessos.find(u => u.user_id === b.dataset.edAcesso), [c]));
+      }
+    }
+    $$('[data-ir]', corpo).forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+    $('#cd-editar').onclick = () => this.modalCliente(c);
+    $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
+  },
+
+  modalEquipamento(e) {
+    abrirModal(e.id ? 'Editar impressora' : 'Nova impressora', `<div class="grid-form">
+        <label class="campo">Nome / apelido<input id="me-apelido" value="${esc(e.apelido || '')}" placeholder="Ex.: Impressora do Financeiro"></label>
+        <label class="campo">Setor / local<input id="me-setor" value="${esc(e.setor || '')}"></label>
+        <label class="campo">Fabricante<input id="me-fab" value="${esc(e.fabricante || '')}"></label>
+        <label class="campo">Modelo<input id="me-modelo" value="${esc(e.modelo || '')}"></label>
+        <label class="campo">Número de série<input id="me-serie" value="${esc(e.serie || '')}"></label>
+        <label class="campo">IP<input id="me-ip" value="${esc(e.ip || '')}"></label>
+        <label class="campo">Instalada em<input id="me-inst" type="date" value="${esc(e.instalada_em || '')}"></label>
+        <label class="campo">Tipo<select id="me-cor">${opcoes([{ v: '0', t: 'Monocromática (P&B)' }, { v: '1', t: 'Colorida' }], e.colorida ? '1' : '0')}</select></label>
+        <label class="campo full">Observações<textarea id="me-obs" rows="2">${esc(e.observacoes || '')}</textarea></label>
+        ${e.id ? `<label class="opcao-radio full"><input type="checkbox" id="me-ativo" ${e.ativo ? 'checked' : ''}> Ativa no contrato (desmarque quando a impressora for retirada do cliente)</label>` : ''}
+      </div>
+      <p class="small muted" style="margin:10px 0 0">O agente coletor preenche modelo, série, IP e contadores sozinho. O nome e o setor que você digitar aqui são mantidos.</p>`, {
+      extraRodape: e.id ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
+      onSalvar: async () => {
+        const campos = { apelido: $('#me-apelido').value.trim() || null, setor: $('#me-setor').value.trim() || null, fabricante: $('#me-fab').value.trim() || null,
+          modelo: $('#me-modelo').value.trim() || null, serie: $('#me-serie').value.trim() || null, ip: $('#me-ip').value.trim() || null,
+          instalada_em: $('#me-inst').value || null, colorida: $('#me-cor').value === '1', observacoes: $('#me-obs').value.trim() || null };
+        if (!campos.apelido && !campos.modelo) throw new Error('Informe um nome ou o modelo');
+        if (e.id) { campos.ativo = $('#me-ativo').checked; chk(await sb.from('equipamentos').update(campos).eq('id', e.id)); toast('Impressora salva'); }
+        else { const n = chk(await sb.from('equipamentos').insert({ ...campos, cliente_id: e.cliente_id }).select('id').single()); toast('Impressora cadastrada'); location.hash = `#/equip?id=${n.id}`; return; }
+        App.navegar(true);
+      }
+    });
+    if (e.id) $('#me-excluir').onclick = async () => {
+      if (!await confirmar('Excluir esta impressora com todo o histórico de leituras? Para só tirar do contrato, desmarque "Ativa no contrato".')) return;
+      try { chk(await sb.from('equipamentos').delete().eq('id', e.id)); fecharModal(); toast('Impressora excluída'); location.hash = `#/cliente?id=${e.cliente_id}`; } catch (er) { erro(er); }
+    };
+  },
+
+  modalLeitura(e) {
+    abrirModal('Leitura manual de contador', `<div class="grid-form">
+        <label class="campo">Data e hora<input id="ml-data" type="datetime-local" value="${paraInputDT(new Date())}"></label>
+        <label class="campo">Contador total *<input id="ml-total" type="number" min="0" value="${e.contador_total ?? ''}"></label>
+        ${e.colorida ? `<label class="campo">Contador P&B<input id="ml-pb" type="number" min="0"></label><label class="campo">Contador colorido<input id="ml-cor" type="number" min="0"></label>` : ''}
+      </div><p class="small muted" style="margin:10px 0 0">Use quando a impressora não tem rede/SNMP ou para corrigir uma leitura. Copie o contador da página de configuração da impressora.</p>`, {
+      salvar: 'Registrar leitura',
+      onSalvar: async () => {
+        const total = +$('#ml-total').value; if (!$('#ml-total').value || total < 0) throw new Error('Informe o contador total');
+        const pb = e.colorida && $('#ml-pb').value ? +$('#ml-pb').value : (e.colorida ? null : total), cor = e.colorida && $('#ml-cor').value ? +$('#ml-cor').value : null;
+        const lida_em = deInputDT($('#ml-data').value) || new Date().toISOString();
+        chk(await sb.from('leituras').insert({ equipamento_id: e.id, total, pb, cor, origem: 'manual', autor_id: Est.usuario.id, lida_em }));
+        if (!e.ultima_leitura_em || new Date(lida_em) >= new Date(e.ultima_leitura_em)) chk(await sb.from('equipamentos').update({ contador_total: total, contador_pb: pb, contador_cor: cor, ultima_leitura_em: lida_em }).eq('id', e.id));
+        toast('Leitura registrada'); App.navegar(true);
+      }
+    });
+  },
+
+  modalChamadoEquipe(clis) {
+    abrirModal('Abrir chamado', `<label class="campo">Cliente<select id="ce-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), '', 'Escolha o cliente')}</select></label>`, {
+      salvar: 'Continuar',
+      onSalvar: async () => {
+        const id = +$('#ce-cli').value; if (!id) throw new Error('Escolha o cliente');
+        const eqs = chk(await sb.from('equipamentos').select('id,apelido,modelo,setor').eq('cliente_id', id));
+        setTimeout(() => Telas.modalChamado({ cliente_id: id }, eqs), 0);
+      }
+    });
+  },
+
+  modalAtender(ch) {
+    abrirModal(`Chamado #${ch.id} · ${ch.tipo}`, `<p style="margin:0 0 4px">${esc(ch.descricao)}</p>
+      <p class="small muted" style="margin:0 0 14px">${esc(ch.solicitante || '')} · aberto ${relativo(ch.created_at)}</p>
+      <div class="grid-form">
+        <label class="campo">Status<select id="at-status">${opcoes(STATUS_CHAMADO, ch.status)}</select></label>
+        <label class="campo">Tipo<select id="at-tipo">${opcoes(TIPOS_CHAMADO, ch.tipo)}</select></label>
+        <label class="campo full">Resposta para o cliente<textarea id="at-resp" rows="3" placeholder="Ex.: toner enviado hoje pelo técnico.">${esc(ch.resposta || '')}</textarea></label></div>`, {
+      extraRodape: '<button class="btn btn-perigo" id="at-excluir" style="margin-right:auto">Excluir</button>',
+      onSalvar: async () => {
+        const status = $('#at-status').value;
+        chk(await sb.from('chamados').update({ status, tipo: $('#at-tipo').value, resposta: $('#at-resp').value.trim() || null,
+          concluido_em: status === 'Concluído' ? (ch.concluido_em || new Date().toISOString()) : null }).eq('id', ch.id));
+        toast('Chamado atualizado'); App.navegar(true);
+      }
+    });
+    $('#at-excluir').onclick = async () => {
+      if (!await confirmar('Excluir este chamado?')) return;
+      try { chk(await sb.from('chamados').delete().eq('id', ch.id)); fecharModal(); toast('Chamado excluído'); App.navegar(true); } catch (e) { erro(e); }
+    };
+  },
+
+  async equipamentos() {
+    const [eqs, clis, sups] = await Promise.all([sb.from('equipamentos').select('*').order('cliente_id').then(chk), sb.from('clientes').select('id,nome').then(chk), sb.from('suprimentos').select('*').then(chk)]);
+    const cliMap = Object.fromEntries(clis.map(c => [c.id, c])); const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
+    const filtro = sessionStorage.getItem('ap_eq_filtro') || '';
+    const lista = eqs.filter(e => e.ativo && (!filtro || (filtro === 'problema' ? statusReal(e) !== 'ok' : filtro === 'toner' ? (supPor[e.id] || []).some(s => s.percentual !== null && s.percentual < 10) : true)));
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Equipamentos</h1><p class="muted">Todas as impressoras em contrato.</p></div>
+        <div class="ap-acoes"><input type="search" id="eq-busca" placeholder="Buscar modelo, série, IP, setor…" style="width:240px">
+          <select id="eq-filtro" style="width:auto">${opcoes([{ v: '', t: 'Todas' }, { v: 'problema', t: 'Com problema' }, { v: 'toner', t: 'Toner baixo' }], filtro)}</select></div></div>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th></tr></thead><tbody id="eq-corpo">
+        ${lista.map(e => `<tr class="clicavel" data-ir="#/equip?id=${e.id}" data-busca="${esc([cliMap[e.cliente_id]?.nome, e.apelido, e.modelo, e.serie, e.ip, e.setor].join(' ').toLowerCase())}">
+          <td>${esc(cliMap[e.cliente_id]?.nome || '')}</td><td><strong>${esc(nomeEquip(e))}</strong><div class="sub">${esc(e.modelo || '')}</div></td><td>${esc(e.setor || '—')}</td>
+          <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}</td><td>${tonersCompactos(supPor[e.id])}</td>
+          <td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong>${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Nenhuma impressora.</td></tr>'}
+      </tbody></table></div></div>`;
+    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+    $('#eq-filtro').onchange = ev => { sessionStorage.setItem('ap_eq_filtro', ev.target.value); App.navegar(); };
+    $('#eq-busca').oninput = ev => { const t = ev.target.value.toLowerCase().trim(); $$('#eq-corpo tr[data-busca]').forEach(tr => tr.classList.toggle('hidden', t && !tr.dataset.busca.includes(t))); };
+  },
+
+  async faturamento(mesSel) {
+    const [ano, mes] = lerMes(mesSel);
+    const clis = chk(await sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome'));
+    const linhas = await Promise.all(clis.map(async c => { const p = periodoMes(ano, mes, c.dia_fechamento); const cons = await consumo(c.id, p.de, p.ate); return { c, p, cons, fat: calcularFatura(c, cons) }; }));
+    const tot = linhas.reduce((s, l) => ({ pb: s.pb + l.cons.pb, cor: s.cor + l.cons.cor, valor: s.valor + l.fat.total, exc: s.exc + l.fat.excedente }), { pb: 0, cor: 0, valor: 0, exc: 0 });
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Faturamento</h1><p class="muted">Páginas impressas por cliente no período de cada contrato, franquia e excedente.</p></div>
+        <div class="ap-acoes">${seletorMes('ft-mes', mesSel)}<button class="btn" id="ft-csv">⇩ Exportar CSV</button></div></div>
+      <div class="kpis ap-kpis">
+        <div class="card kpi"><small>Páginas P&B</small><strong>${fmtNum(tot.pb)}</strong><span>${esc(nomeMes(ano, mes))}</span></div>
+        <div class="card kpi ciano"><small>Páginas coloridas</small><strong>${fmtNum(tot.cor)}</strong><span>${esc(nomeMes(ano, mes))}</span></div>
+        <div class="card kpi amarelo"><small>Excedente</small><strong>${fmtMoeda(tot.exc)}</strong><span>acima das franquias</span></div>
+        <div class="card kpi verde"><small>Total a faturar</small><strong>${fmtMoeda(tot.valor)}</strong><span>${linhas.length} contratos ativos</span></div>
+      </div>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Período</th><th>P&B</th><th>Franquia P&B</th><th>Cor</th><th>Franquia cor</th><th>Valor fixo</th><th>Excedente</th><th>Total</th></tr></thead><tbody>
+        ${linhas.map(({ c, p, cons, fat }) => `<tr class="clicavel" data-ir="#/cliente?id=${c.id}&aba=consumo"><td><strong>${esc(c.nome)}</strong></td><td class="small">${fmtData(p.de)} a ${fmtData(p.ate)}</td>
+          <td>${fmtNum(cons.pb)}</td><td>${fmtNum(c.franquia_pb)}${fat.excPb ? `<div class="sub texto-perigo">+${fmtNum(fat.excPb)}</div>` : ''}</td>
+          <td>${fmtNum(cons.cor)}</td><td>${fmtNum(c.franquia_cor)}${fat.excCor ? `<div class="sub texto-perigo">+${fmtNum(fat.excCor)}</div>` : ''}</td>
+          <td>${fmtMoeda(c.valor_mensal)}</td><td>${fmtMoeda(fat.excedente)}</td><td><strong>${fmtMoeda(fat.total)}</strong></td></tr>`).join('') || '<tr><td colspan="9" class="vazio">Nenhum cliente ativo.</td></tr>'}
+        ${linhas.length ? `<tr class="ap-total"><td colspan="2">Total</td><td>${fmtNum(tot.pb)}</td><td></td><td>${fmtNum(tot.cor)}</td><td></td><td></td><td>${fmtMoeda(tot.exc)}</td><td>${fmtMoeda(tot.valor)}</td></tr>` : ''}
+      </tbody></table></div></div>
+      <p class="small muted">O período de cada cliente começa no dia de fechamento do contrato. Páginas = último contador do período − último contador antes do período.</p>`;
+    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+    $('#ft-mes').onchange = ev => { location.hash = '#/faturamento?mes=' + ev.target.value; };
+    $('#ft-csv').onclick = () => baixarCSV(`faturamento-${ano}-${String(mes + 1).padStart(2, '0')}.csv`, linhas.map(({ c, p, cons, fat }) => ({
+      Cliente: c.nome, CNPJ: c.cnpj, 'Início': fmtData(p.de), 'Fim': fmtData(p.ate), 'Páginas P&B': cons.pb, 'Franquia P&B': c.franquia_pb, 'Excedente P&B': fat.excPb,
+      'Páginas cor': cons.cor, 'Franquia cor': c.franquia_cor, 'Excedente cor': fat.excCor, 'Valor fixo': c.valor_mensal, 'Valor excedente': fat.excedente.toFixed(2), 'Total': fat.total.toFixed(2) })));
+  },
+
+  async acessos() {
+    const [us, clis] = await Promise.all([sb.from('usuarios').select('*').order('papel').order('nome').then(chk), sb.from('clientes').select('id,nome').order('nome').then(chk)]);
+    const cliMap = Object.fromEntries(clis.map(c => [c.id, c]));
+    vista().innerHTML = `
+      <div class="ap-titulo"><div><h1>Acessos</h1><p class="muted">Quem entra no AssisPrint. Equipe (administrador e técnico) vê todos os clientes; cliente vê só as próprias impressoras.</p></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="ac-novo">+ Criar acesso</button></div></div>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th><th></th></tr></thead><tbody>
+        ${us.map(u => `<tr><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
+          <td>${{ admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[u.papel]}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
+          <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
+          <td><button class="btn btn-sm" data-ed="${u.user_id}">✎ Editar</button></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+    $('#ac-novo').onclick = () => this.modalAcesso({ papel: 'tecnico' }, clis);
+    $$('[data-ed]').forEach(b => b.onclick = () => this.modalAcesso(us.find(u => u.user_id === b.dataset.ed), clis));
+  },
+
+  modalAcesso(u, clis) {
+    const novo = !u.user_id, eu = u.user_id === Est.usuario.id;
+    abrirModal(novo ? 'Criar acesso' : 'Editar acesso', `<div class="grid-form">
+        <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
+        <label class="campo">E-mail de login *<input id="ma-email" type="email" value="${esc(u.email || '')}"></label>
+        <label class="campo">Papel<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes([{ v: 'cliente', t: 'Cliente (vê só as próprias impressoras)' }, { v: 'tecnico', t: 'Técnico da Assistech' }, { v: 'admin', t: 'Administrador da Assistech' }], u.papel)}</select></label>
+        <label class="campo" id="ma-cli-campo">Cliente<select id="ma-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), u.cliente_id || '', 'Escolha o cliente')}</select></label>
+        ${novo ? `<div class="campo full">Como a pessoa vai entrar
+            <label class="opcao-radio"><input type="radio" name="ma-modo" value="senha" checked> Eu defino uma senha provisória</label>
+            <label class="opcao-radio"><input type="radio" name="ma-modo" value="convite"> Enviar convite por e-mail (a pessoa cria a senha)</label></div>` : `
+          <label class="opcao-radio full"><input type="checkbox" id="ma-ativo" ${u.ativo ? 'checked' : ''} ${eu ? 'disabled' : ''}> Acesso liberado</label>`}
+        <label class="campo" id="ma-senha-campo">${novo ? 'Senha provisória *' : 'Nova senha (em branco = manter)'}<input id="ma-senha" type="password" autocomplete="new-password"></label>
+        <label class="campo" id="ma-senha2-campo">Repita a senha<input id="ma-senha2" type="password" autocomplete="new-password"></label>
+      </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>`, {
+      salvar: novo ? 'Criar acesso' : 'Salvar',
+      extraRodape: !novo && !eu ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
+      onSalvar: async () => {
+        const modo = novo ? $('input[name="ma-modo"]:checked').value : null;
+        const s1 = $('#ma-senha').value, s2 = $('#ma-senha2').value;
+        if (s1 !== s2) throw new Error('As senhas não conferem');
+        const corpo = { acao: novo ? 'criar' : 'editar', user_id: u.user_id, nome: $('#ma-nome').value.trim(), email: $('#ma-email').value.trim(),
+          papel: eu ? u.papel : $('#ma-papel').value, cliente_id: +$('#ma-cli').value || null, modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
+          ativo: novo ? true : $('#ma-ativo').checked, site: location.origin + location.pathname };
+        const { data, error } = await sb.functions.invoke('usuarios', { body: corpo }); await erroFn(error, data);
+        toast(novo ? (modo === 'convite' ? 'Convite enviado por e-mail' : 'Acesso criado') : 'Acesso salvo'); App.navegar(true);
+      }
+    });
+    const ajustar = () => {
+      const cli = $('#ma-papel').value === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
+      const conv = novo && $('input[name="ma-modo"]:checked')?.value === 'convite';
+      $('#ma-senha-campo').classList.toggle('hidden', conv); $('#ma-senha2-campo').classList.toggle('hidden', conv);
+    };
+    $('#ma-papel').onchange = ajustar; $$('input[name="ma-modo"]').forEach(r => r.onchange = ajustar); ajustar();
+    if ($('#ma-excluir')) $('#ma-excluir').onclick = async () => {
+      if (!await confirmar(`Remover o acesso de ${u.nome}? O login é apagado.`)) return;
+      try { const { data, error } = await sb.functions.invoke('usuarios', { body: { acao: 'excluir', user_id: u.user_id } }); await erroFn(error, data); fecharModal(); toast('Acesso removido'); App.navegar(true); } catch (e) { erro(e); }
+    };
+  },
+};
+
+// ---------- faturamento ----------
+function calcularFatura(c, cons) {
+  const excPb = Math.max(0, cons.pb - (c.franquia_pb || 0)), excCor = Math.max(0, cons.cor - (c.franquia_cor || 0));
+  const excedente = excPb * Number(c.valor_excedente_pb || 0) + excCor * Number(c.valor_excedente_cor || 0);
+  return { excPb, excCor, excedente, total: Number(c.valor_mensal || 0) + excedente };
+}
+function tabelaFatura(c, cons, f) {
+  return `<table class="tabela-compacta ap-fatura"><tbody>
+    <tr><td>Valor fixo do contrato</td><td>${fmtMoeda(c.valor_mensal)}</td></tr>
+    <tr><td>Páginas P&B</td><td>${fmtNum(cons.pb)} <span class="muted">de ${fmtNum(c.franquia_pb)} na franquia</span></td></tr>
+    <tr><td>Excedente P&B</td><td>${fmtNum(f.excPb)} × ${fmtMoeda(c.valor_excedente_pb)} = <b>${fmtMoeda(f.excPb * c.valor_excedente_pb)}</b></td></tr>
+    <tr><td>Páginas coloridas</td><td>${fmtNum(cons.cor)} <span class="muted">de ${fmtNum(c.franquia_cor)} na franquia</span></td></tr>
+    <tr><td>Excedente colorido</td><td>${fmtNum(f.excCor)} × ${fmtMoeda(c.valor_excedente_cor)} = <b>${fmtMoeda(f.excCor * c.valor_excedente_cor)}</b></td></tr>
+    <tr class="ap-total"><td>Total do período</td><td>${fmtMoeda(f.total)}</td></tr></tbody></table>`;
+}
+
+// ---------- instalador do agente ----------
+const nomeInstalador = c => `AssisPrint-Instalar-${(c.nome || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.ps1`;
+async function baixarInstalador(c) {
+  const token = chk(await sb.rpc('token_agente', { c: c.id }));
+  if (!token) throw new Error('Sem permissão para ver a chave do agente');
+  const v = Date.now();
+  const [agente, modelo] = await Promise.all([
+    fetch('agente/agente.ps1?v=' + v).then(r => { if (!r.ok) throw new Error('Não encontrei o agente no site'); return r.arrayBuffer(); }),
+    fetch('agente/instalar-modelo.ps1?v=' + v).then(r => { if (!r.ok) throw new Error('Não encontrei o modelo do instalador'); return r.text(); }),
+  ]);
+  let bytes = new Uint8Array(agente);
+  if (!(bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF)) bytes = new Uint8Array([0xEF, 0xBB, 0xBF, ...bytes]);   // UTF-8 com BOM para o PowerShell 5.1
+  let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  const nomeSeguro = c.nome.replace(/['`$"\r\n]/g, ' ');
+  const texto = modelo.replace(/^\uFEFF/, '')
+    .replaceAll('{{CLIENTE}}', nomeSeguro).replaceAll('{{URL}}', AP_CONFIG.SUPABASE_URL)
+    .replaceAll('{{TOKEN}}', token).replaceAll('{{AGENTE_BASE64}}', btoa(bin));
+  const blob = new Blob(['\uFEFF' + texto.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeInstalador(c);
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Instalador baixado. Execute no computador do cliente.');
+}
+
+// ============================== Início ==============================
+const Tema = {
+  aplicar(t) { document.documentElement.dataset.tema = t; localStorage.setItem('tema', t); $$('.btn-tema').forEach(b => { b.textContent = t === 'escuro' ? '☀' : '☾'; }); },
+  ligar() { this.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro'); $$('.btn-tema').forEach(b => b.onclick = () => this.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro')); },
+};
+(async function iniciar() {
+  Tema.ligar(); Login.ligar();
+  $('#ap-sair').onclick = async () => { await sb.auth.signOut(); };
+  window.addEventListener('hashchange', () => App.navegar());
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('#modal-fundo').classList.contains('hidden')) fecharModal(); });
+  let iniciou = false;
+  sb.auth.onAuthStateChange((evento, sessao) => {
+    if (evento === 'PASSWORD_RECOVERY') setTimeout(modalNovaSenha, 300);
+    if (evento === 'SIGNED_OUT') { Est.eu = null; if (Est.canal) sb.removeChannel(Est.canal); Login.mostrar(); return; }
+    if (sessao && (!iniciou || evento === 'SIGNED_IN') && !Est.eu) { iniciou = true; setTimeout(() => App.entrar(sessao).catch(erro), 0); }
+  });
+  const { data } = await sb.auth.getSession();
+  if (!data.session) Login.mostrar();
+  if (/type=invite/.test(location.hash)) setTimeout(modalNovaSenha, 1200);
+})();

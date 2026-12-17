@@ -2,6 +2,7 @@
 const MODULOS = [
   { id: 'comercial', nome: 'Comercial', ico: '◆', desc: 'Leads, funil de vendas, agenda, follow-ups e qualificação de clientes.', rota: '#/dashboard', pronto: true },
   { id: 'quadros', nome: 'Quadros', ico: '▦', desc: 'Quadros de tarefas e projetos com listas, cartões, checklists, prazos e anexos (estilo Trello).', rota: '#/quadros', pronto: true },
+  { id: 'assisprint', nome: 'Assistech Print', ico: '⎙', desc: 'Outsourcing de impressão: impressoras dos clientes, páginas impressas, toner, faturamento e chamados (abre o AssisPrint).', rota: 'assisprint/', externo: true, pronto: true },
   { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas, rotas, estoque e movimentação de equipamentos.' },
   { id: 'compras', nome: 'Compras', ico: '⛁', desc: 'Pedidos de compra, cotações e fornecedores.' },
   { id: 'financeiro', nome: 'Financeiro', ico: '$', desc: 'Contas a pagar e receber, faturamento e fluxo de caixa.' },
@@ -44,7 +45,7 @@ const Portal = {
       </div>
       <div class="portal-grade">
         ${meus.map(m => `
-          <a class="portal-card ${m.pronto ? '' : 'em-breve'}" href="${m.pronto ? m.rota : '#/modulo?m=' + m.id}">
+          <a class="portal-card ${m.pronto ? '' : 'em-breve'}" href="${m.pronto ? m.rota : '#/modulo?m=' + m.id}"${m.externo ? ' target="_blank" rel="noopener"' : ''}>
             <span class="portal-ico">${m.ico}</span>
             <strong>${esc(m.nome)}</strong>
             <span class="muted">${esc(m.desc)}</span>

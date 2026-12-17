@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AssisPrint · Assistech Outsourcing de Impressão</title>
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css?v=202612171930">
+  <link rel="stylesheet" href="css/assisprint.css?v=202612171930">
+  <script>document.documentElement.dataset.tema = localStorage.getItem("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "escuro" : "claro");</script>
+</head>
+<body>
+  <!-- Login -->
+  <section id="tela-login" class="login hidden">
+    <div class="login-arte ap-arte">
+      <div class="login-marca"><img src="../assets/logo-branco.png" alt="Assistech Outsourcing de TI" class="login-logo"></div>
+      <h1>AssisPrint</h1>
+      <p>Acompanhe as suas impressoras em tempo real: páginas impressas, nível de toner, alertas e chamados de suporte.</p>
+      <div class="login-rodape">CONFIANÇA • DESEMPENHO • CONTINUIDADE</div>
+    </div>
+    <div class="login-form-wrap">
+      <button type="button" class="btn-icone btn-tema btn-tema-login" title="Alternar modo claro / escuro">◐</button>
+      <form id="form-login" class="login-form">
+        <h2 id="login-titulo">Entrar</h2>
+        <p class="muted" id="login-sub">Acesse com o e-mail e a senha que a Assistech enviou para você.</p>
+        <label class="campo hidden" id="campo-nome">Seu nome<input type="text" id="login-nome" autocomplete="name"></label>
+        <label class="campo">E-mail<input type="email" id="login-email" autocomplete="email" required></label>
+        <label class="campo">Senha<input type="password" id="login-senha" autocomplete="current-password" required minlength="8"></label>
+        <div id="login-msg" class="msg hidden"></div>
+        <button class="btn btn-primario btn-bloco" type="submit" id="login-btn">Entrar</button>
+        <p class="login-alterna"><a href="#" id="link-esqueci">Esqueci minha senha</a></p>
+        <p class="login-alterna hidden" id="alterna-primeiro"><a href="#" id="link-primeiro">Criar o primeiro acesso de administrador</a></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Aplicativo -->
+  <div id="app" class="ap hidden">
+    <header class="ap-topo">
+      <a href="#/" class="ap-marca"><img src="../assets/simbolo-branco.png" alt=""><span>Assis<b>Print</b></span></a>
+      <nav class="ap-menu" id="ap-menu"></nav>
+      <div class="ap-usuario">
+        <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
+        <div class="ap-quem"><strong id="ap-nome"></strong><small id="ap-papel"></small></div>
+        <button class="btn btn-sm ap-sair" id="ap-sair">Sair</button>
+      </div>
+    </header>
+    <main id="vista" class="ap-vista"></main>
+  </div>
+
+  <div id="modal-fundo" class="modal-fundo hidden"><div class="modal" id="modal"></div></div>
+  <div id="toasts" class="toasts"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="js/config.js?v=202612171930"></script>
+  <script src="../js/util.js?v=202612171930"></script>
+  <script src="js/assisprint.js?v=202612171930"></script>
+</body>
+</html>
