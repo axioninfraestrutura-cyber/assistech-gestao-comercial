@@ -203,6 +203,19 @@ const Telas = {
       meses.push({ ...s, rotulo: nomeMes(d.getFullYear(), d.getMonth()), curto: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') });
     }
     const st = statusReal(e);
+    // Média mensal: a impressora só informa o contador acumulado (sem média nem data de início de uso).
+    // 1) meses inteiros já monitorados; 2) sem isso, estimativa pelo contador total ÷ meses desde "Instalada em".
+    const primeira = leit.length ? new Date(leit[leit.length - 1].lida_em) : null;
+    const media = (() => {
+      const inteiros = meses.slice(0, 11).filter((m, i) => primeira && primeira <= new Date(hoje.getFullYear(), hoje.getMonth() - 11 + i, 1));
+      if (inteiros.length) return { valor: Math.round(inteiros.reduce((s, m) => s + m.total, 0) / inteiros.length), texto: `${inteiros.length} ${inteiros.length > 1 ? 'meses' : 'mês'} monitorado${inteiros.length > 1 ? 's' : ''}` };
+      if (e.instalada_em && e.contador_total) {
+        const m = Math.max(1, (Date.now() - new Date(e.instalada_em + 'T12:00:00')) / (30.44 * 864e5));
+        return { valor: Math.round(e.contador_total / m), texto: 'estimada desde a instalação' };
+      }
+      return { valor: null, texto: ehEquipe() ? 'informe "Instalada em" ou aguarde 1 mês' : 'disponível após 1 mês de leituras' };
+    })();
+    media.semMesPassado = !primeira || primeira > new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
     vista().innerHTML = `
       <a class="voltar" href="${ehEquipe() ? `#/cliente?id=${e.cliente_id}` : '#/inicio'}">← ${ehEquipe() ? esc(cli?.nome || 'Cliente') : 'Minhas impressoras'}</a>
       <div class="ap-titulo"><div><h1>${esc(nomeEquip(e))} ${seloStatus(e)}</h1>
@@ -214,8 +227,8 @@ const Telas = {
       <div class="kpis ap-kpis">
         <div class="card kpi"><small>Contador total</small><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong><span>${e.ultima_leitura_em ? 'lido ' + relativo(e.ultima_leitura_em) : 'sem leitura'}</span></div>
         <div class="card kpi ciano"><small>Páginas este mês</small><strong>${fmtNum(meses[11].total)}</strong><span>${e.colorida ? fmtNum(meses[11].cor) + ' coloridas' : 'P&B'}</span></div>
-        <div class="card kpi"><small>Mês passado</small><strong>${fmtNum(meses[10].total)}</strong><span>${e.colorida ? fmtNum(meses[10].cor) + ' coloridas' : 'P&B'}</span></div>
-        <div class="card kpi"><small>Média mensal</small><strong>${fmtNum(Math.round(meses.filter(m => m.total).reduce((s, m) => s + m.total, 0) / Math.max(1, meses.filter(m => m.total).length)))}</strong><span>meses com uso</span></div>
+        <div class="card kpi"><small>Mês passado</small>${media.semMesPassado ? '<strong>—</strong><span>monitoramento começou depois</span>' : `<strong>${fmtNum(meses[10].total)}</strong><span>${e.colorida ? fmtNum(meses[10].cor) + ' coloridas' : 'P&B'}</span>`}</div>
+        <div class="card kpi"><small>Média mensal</small><strong>${media.valor != null ? fmtNum(media.valor) : '—'}</strong><span>${esc(media.texto)}</span></div>
       </div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Suprimentos</h3>
