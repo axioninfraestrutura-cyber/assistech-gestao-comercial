@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.0.0'
+$VERSAO = '1.1.0'
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
 $LOG = Join-Path $PASTA 'agente.log'
 
@@ -206,6 +206,29 @@ function Cor-Do-Suprimento([string]$n) {
 }
 $FABRICANTES = 'HP|Hewlett|Brother|Ricoh|Kyocera|Samsung|Lexmark|Xerox|Canon|Epson|OKI|Konica|Sharp|Toshiba|Pantum|Elgin'
 
+# Página de suprimentos das HP (LEDM): http://IP/DevMgmt/ConsumableConfigDyn.xml -> % restante de cada cartucho
+function Ler-Toner-HP([string]$ip) {
+  $res = @()
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 -Uri "http://$ip/DevMgmt/ConsumableConfigDyn.xml"
+    $txt = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
+    [xml]$x = $txt.Trim()
+    $ns = New-Object Xml.XmlNamespaceManager $x.NameTable
+    $ns.AddNamespace('dd', 'http://www.hp.com/schemas/imaging/con/dictionaries/1.0/')
+    foreach ($c in $x.SelectNodes("//*[local-name()='ConsumableInfo']")) {
+      $p = $c.SelectSingleNode('dd:ConsumablePercentageLevelRemaining', $ns); if (-not $p) { continue }
+      $rot = "$($c.SelectSingleNode('dd:ConsumableLabelCode', $ns).InnerText)".Trim().ToUpper()
+      $tipo = "$($c.SelectSingleNode('dd:ConsumableTypeEnum', $ns).InnerText)".Trim()
+      $prod = "$($c.SelectSingleNode('dd:ProductNumber', $ns).InnerText)".Trim()
+      $cor = $null; if ($tipo -match 'toner|ink') { $cor = @{ K = 'preto'; C = 'ciano'; M = 'magenta'; Y = 'amarelo' }[$rot] }
+      $nome = "$($c.SelectSingleNode('dd:ConsumableFamilyName', $ns).InnerText)".Trim(); if (-not $nome) { $nome = "Suprimento $rot" }
+      if ($prod) { $nome += " ($prod)" }
+      $res += @{ cor = $cor; pct = [int]$p.InnerText; nome = $nome }
+    }
+  } catch { Escrever-Log "  $ip página de suprimentos da HP indisponível: $($_.Exception.Message)" }
+  return $res
+}
+
 function Ler-Impressora([string]$ip) {
   $v = Snmp-Get $ip @($OID.sysDescr, $OID.modelo, $OID.serie, $OID.contador, $OID.devStatus, $OID.prtStatus, $OID.erros, $OID.painel)
   if (-not $v) { return $null }
@@ -234,6 +257,14 @@ function Ler-Impressora([string]$ip) {
   foreach ($k in $nomes.Keys) {
     $n = Texto $nomes[$k]; if (-not $n) { continue }
     $sups += @{ nome = $n; cor = (Cor-Do-Suprimento $n); nivel = $niveis[$k]; capacidade = $maxs[$k] }
+  }
+  # HP: quando o SNMP não informa o % (comum com cartucho compatível ou recondicionado), lê a página interna da impressora
+  if ($fab -eq 'HP' -and (-not $sups -or ($sups | Where-Object { $_.cor -and ($null -eq $_.nivel -or $_.nivel -lt 0) }))) {
+    foreach ($h in (Ler-Toner-HP $ip)) {
+      $alvo = $sups | Where-Object { $h.cor -and $_.cor -eq $h.cor } | Select-Object -First 1
+      if ($alvo) { if ($null -eq $alvo.nivel -or $alvo.nivel -lt 0) { $alvo.nivel = $h.pct; $alvo.capacidade = 100 } }
+      else { $sups += @{ nome = $h.nome; cor = $h.cor; nivel = $h.pct; capacidade = 100 } }
+    }
   }
 
   # MAC: primeira interface com endereço físico de 6 bytes
