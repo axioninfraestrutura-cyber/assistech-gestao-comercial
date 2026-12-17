@@ -25,6 +25,8 @@ function statusReal(e) {
   return e.status || 'desconhecido';
 }
 function seloStatus(e) { const s = statusReal(e); return `<span class="ap-status st-${s}" title="${esc(e.status_texto || '')}">${STATUS_TXT[s]}</span>`; }
+// No AssisPrint os valores são cobrança: sempre com centavos (R$ 130,00). Substitui o fmtMoeda arredondado do util.js só nesta página.
+function fmtMoeda(v) { return (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function nomeEquip(e) { return e.apelido || e.modelo || 'Impressora'; }
 function barraToner(s, compacta = false) {
   const p = s.percentual, cor = COR_SUP[s.cor] || '#8a88a8';
