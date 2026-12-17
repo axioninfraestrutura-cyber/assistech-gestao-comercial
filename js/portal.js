@@ -93,7 +93,7 @@ const Portal = {
         <tbody>${Estado.equipe.map(p => {
           const adm = p.papel === 'admin';
           return `<tr>
-          <td><input value="${esc(p.nome)}" data-nome="${p.id}" style="max-width:200px"></td>
+          <td style="white-space:nowrap"><button class="btn btn-sm btn-editar-pessoa" data-editar="${p.id}" title="Editar nome, e-mail, senha e acesso">✎ Editar</button> <strong>${esc(p.nome)}</strong></td>
           <td class="small">${esc(p.email)}</td>
           <td><select data-papel="${p.id}" ${p.id === eu ? 'disabled' : ''} style="width:auto">${opcoes([{ v: 'vendedor', t: 'Usuário' }, { v: 'admin', t: 'Administrador' }], p.papel)}</select></td>
           ${MODULOS.map(m => `<td class="col-mod"><input type="checkbox" data-mod="${m.id}" data-pessoa="${p.id}" ${adm || (p.modulos || []).includes(m.id) ? 'checked' : ''} ${adm ? 'disabled title="Administrador acessa todos os sistemas"' : ''}></td>`).join('')}
@@ -112,12 +112,62 @@ const Portal = {
     $$('[data-bloq]').forEach(b => b.onclick = () => acao(() => Dados.salvarPerfil(b.dataset.bloq, { aprovado: false }), 'Acesso bloqueado'));
     $$('[data-rem]').forEach(b => b.onclick = () => { if (confirm('Remover esta pessoa? O login dela é apagado e o e-mail fica livre para um novo cadastro. Os leads dela ficarão sem responsável.')) acao(() => Dados.excluirPerfil(b.dataset.rem), 'Usuário removido'); });
     $$('[data-papel]').forEach(s => s.onchange = () => acao(() => Dados.salvarPerfil(s.dataset.papel, { papel: s.value }), 'Papel atualizado'));
-    $$('[data-nome]').forEach(i => i.onchange = () => acao(() => Dados.salvarPerfil(i.dataset.nome, { nome: i.value.trim() }), 'Nome atualizado'));
+    $$('[data-editar]').forEach(b => b.onclick = () => this.modalEditarPessoa(Estado.equipe.find(p => p.id === b.dataset.editar)));
     $$('[data-mod]').forEach(c => c.onchange = () => {
       const m = MODULOS.find(x => x.id === c.dataset.mod).nome;
       acao(() => Dados.salvarPerfil(c.dataset.pessoa, { modulos: modsDe(c.dataset.pessoa) }), (c.checked ? 'Liberado: ' : 'Removido: ') + m);
     });
     $('#eq-novo').onclick = () => this.modalNovoMembro();
+  },
+
+  // Administrador edita qualquer pessoa: nome, e-mail, nova senha, papel, sistemas e acesso
+  modalEditarPessoa(p) {
+    if (!p) return;
+    const eu = p.id === Estado.usuario.id;
+    const adm = p.papel === 'admin';
+    abrirModal('Editar pessoa', `
+      <div class="grid-form">
+        <label class="campo full">Nome *<input id="ep-nome" value="${esc(p.nome)}"></label>
+        <label class="campo">E-mail de login *<input id="ep-email" type="email" value="${esc(p.email)}"></label>
+        <label class="campo">Papel<select id="ep-papel" ${eu ? 'disabled title="Você não pode mudar o seu próprio papel"' : ''}>${opcoes([{ v: 'vendedor', t: 'Usuário' }, { v: 'admin', t: 'Administrador (acessa tudo)' }], p.papel)}</select></label>
+        <div class="campo full ${adm ? 'hidden' : ''}" id="ep-mods">Sistemas liberados
+          <div class="mods-escolha">${MODULOS.map(m => `<label class="opcao-radio"><input type="checkbox" value="${m.id}" ${(p.modulos || []).includes(m.id) ? 'checked' : ''} ${eu ? 'disabled' : ''}> ${m.ico} ${esc(m.nome)}</label>`).join('')}</div>
+        </div>
+        <div class="campo full">Acesso
+          <label class="opcao-radio"><input type="radio" name="ep-acesso" value="1" ${p.aprovado ? 'checked' : ''} ${eu ? 'disabled' : ''}> Liberado</label>
+          <label class="opcao-radio"><input type="radio" name="ep-acesso" value="0" ${p.aprovado ? '' : 'checked'} ${eu ? 'disabled' : ''}> Bloqueado (não consegue entrar em nenhum sistema)</label>
+        </div>
+        <div class="campo full ep-senha-caixa">Nova senha
+          <div class="grid-form">
+            <input id="ep-senha" type="password" autocomplete="new-password" placeholder="Deixe em branco para manter a atual">
+            <input id="ep-senha2" type="password" autocomplete="new-password" placeholder="Repita a nova senha">
+          </div>
+          <span class="small muted" style="font-weight:500">Mínimo 8 caracteres. Passe a senha para a pessoa e peça para trocar no ⚙ depois de entrar.</span>
+        </div>
+      </div>
+      ${eu ? '<p class="small muted" style="margin:12px 0 0">Este é o seu usuário: papel, sistemas e acesso não podem ser alterados por você mesmo.</p>' : ''}`, {
+      salvar: 'Salvar alterações',
+      onSalvar: async () => {
+        const s1 = $('#ep-senha').value, s2 = $('#ep-senha2').value;
+        const corpo = { acao: 'editar', id: p.id, nome: $('#ep-nome').value.trim(), email: $('#ep-email').value.trim(), papel: $('#ep-papel').value,
+          modulos: $$('#ep-mods input:checked').map(c => c.value), aprovado: $('input[name="ep-acesso"]:checked').value === '1', senha: s1 || undefined };
+        if (!corpo.nome) throw new Error('Informe o nome');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(corpo.email)) throw new Error('E-mail inválido');
+        if (s1 && s1.length < 8) throw new Error('A nova senha precisa ter pelo menos 8 caracteres');
+        if (s1 !== s2) throw new Error('As senhas não conferem');
+        if (!eu && corpo.papel !== 'admin' && corpo.aprovado && !corpo.modulos.length) throw new Error('Marque pelo menos um sistema');
+        const { data, error } = await sb.functions.invoke('equipe', { body: corpo });
+        if (error) { let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch { /* usa a mensagem padrão */ } throw new Error(msg); }
+        if (data?.erro) throw new Error(data.erro);
+        const feito = ['Dados salvos'];
+        if (data?.senha) feito.push('senha alterada');
+        if (data?.email) feito.push('e-mail de login trocado');
+        toast(feito.join(' · '));
+        if (eu) { await Dados.carregarPerfil(); App.mostrarUsuario(); }
+        this.admin();
+      }
+    });
+    $('#ep-papel').onchange = () => $('#ep-mods').classList.toggle('hidden', $('#ep-papel').value === 'admin');
   },
 
   modalNovoMembro() {

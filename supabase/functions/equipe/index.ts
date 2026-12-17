@@ -2,6 +2,7 @@
 // Cadastrar: cria o acesso com senha provisória definida pelo administrador, ou envia convite por e-mail.
 //   Se o e-mail já tem login mas ficou sem perfil (pessoa removida antes), o login é reaproveitado.
 // Excluir (acao: "excluir"): apaga o login da pessoa; o perfil sai junto e o e-mail fica livre para novo cadastro.
+// Editar (acao: "editar"): nome, e-mail, nova senha, papel, sistemas e acesso liberado/bloqueado.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -29,7 +30,7 @@ Deno.serve(async (req) => {
   const { data: eu } = await usuario.from("perfis").select("papel,aprovado").eq("id", u.user.id).maybeSingle();
   if (!eu?.aprovado || eu.papel !== "admin") return json({ erro: "Apenas administradores podem gerenciar a equipe." }, 403);
 
-  let b: { acao?: string; id?: string; nome?: string; email?: string; papel?: string; modo?: string; senha?: string; site?: string; modulos?: string[] };
+  let b: { acao?: string; id?: string; nome?: string; email?: string; papel?: string; modo?: string; senha?: string; site?: string; modulos?: string[]; aprovado?: boolean };
   try { b = await req.json(); } catch { return json({ erro: "Requisição inválida" }, 400); }
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const site = typeof b.site === "string" && /^https:\/\//.test(b.site) ? b.site : undefined;
@@ -42,6 +43,36 @@ Deno.serve(async (req) => {
     if (error && !/not found/i.test(error.message)) return json({ erro: error.message }, 400);
     await admin.from("perfis").delete().eq("id", id); // caso o login já não existisse
     return json({ ok: true });
+  }
+
+  if (b.acao === "editar") {
+    const id = String(b.id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ erro: "Pessoa inválida." }, 400);
+    const proprio = id === u.user.id;
+    const nome = String(b.nome ?? "").trim();
+    const email = String(b.email ?? "").trim().toLowerCase();
+    const senha = String(b.senha ?? "");
+    if (!nome) return json({ erro: "Informe o nome." }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ erro: "E-mail inválido." }, 400);
+    if (senha && senha.length < 8) return json({ erro: "A nova senha precisa ter pelo menos 8 caracteres." }, 400);
+    const { data: atual, error: e0 } = await admin.auth.admin.getUserById(id);
+    if (e0 || !atual?.user) return json({ erro: "Login da pessoa não encontrado." }, 404);
+    const mudar: Record<string, unknown> = {};
+    if (senha) mudar.password = senha;
+    if (email !== (atual.user.email ?? "").toLowerCase()) { mudar.email = email; mudar.email_confirm = true; }
+    if (Object.keys(mudar).length) {
+      const { error } = await admin.auth.admin.updateUserById(id, mudar);
+      if (error) return json({ erro: /already|registered|exists/i.test(error.message) ? "Este e-mail já é usado por outra pessoa." : error.message }, 400);
+    }
+    const perfil: Record<string, unknown> = { nome, email };
+    if (!proprio) { // ninguém tira o próprio acesso de administrador
+      perfil.papel = b.papel === "admin" ? "admin" : "vendedor";
+      perfil.modulos = Array.isArray(b.modulos) ? [...new Set(b.modulos.filter((m) => MODULOS.includes(m)))] : [];
+      perfil.aprovado = b.aprovado !== false;
+    }
+    const { error: e1 } = await admin.from("perfis").update(perfil).eq("id", id);
+    if (e1) return json({ erro: e1.message }, 500);
+    return json({ ok: true, senha: !!senha, email: !!mudar.email });
   }
 
   const nome = String(b.nome ?? "").trim();
