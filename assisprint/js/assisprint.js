@@ -517,14 +517,14 @@ const Equipe = {
       corpo.innerHTML = `<div class="grid-2">
         <div class="card card-pad"><h3>Instalar o agente coletor</h3>
           <ol class="ap-passos">
-            <li>Clique em <b>Baixar instalador</b>. O arquivo já vem com a chave deste cliente.</li>
-            <li>Copie para um computador do cliente que <b>fique ligado</b> e esteja na mesma rede das impressoras (Windows 8, 10, 11 ou Server).</li>
-            <li>Clique com o botão direito no arquivo e escolha <b>Executar com o PowerShell</b>. Aceite o pedido de administrador.</li>
-            <li>Ele procura as impressoras da rede, mostra as encontradas e passa a enviar as leituras <b>a cada 15 minutos</b>.</li>
+            <li>Clique em <b>Baixar instalador (.exe)</b>. O arquivo já vem com a chave deste cliente.</li>
+            <li>Leve para um computador ou servidor do cliente que <b>fique ligado</b> e esteja na mesma rede das impressoras (Windows 8, 10, 11 ou Server).</li>
+            <li>Dê <b>dois cliques</b> no arquivo e clique em <b>Sim</b> no pedido de administrador.</li>
+            <li>Pronto: ele procura as impressoras, já envia a primeira leitura e passa a enviar <b>a cada 15 minutos</b>.</li>
           </ol>
-          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador</button><button class="btn" id="ag-token">Gerar nova chave</button></div>
-          <p class="small muted" style="margin:12px 0 0">Se o Windows bloquear: abra o PowerShell como administrador na pasta do arquivo e rode<br><code>powershell -ExecutionPolicy Bypass -File .\\${esc(nomeInstalador(c))}</code></p>
-          <p class="small muted" style="margin:6px 0 0">Impressoras em outra rede/VLAN: rode o instalador com <code>-Faixas "10.0.5.1-254"</code> (várias separadas por vírgula).</p>
+          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button><button class="btn" id="ag-ps1">Baixar como script (.ps1)</button><button class="btn" id="ag-token">Gerar nova chave</button></div>
+          <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: clique em <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar que o arquivo não é baixado com frequência, escolha <b>Manter</b>.</p>
+          <p class="small muted" style="margin:6px 0 0">Impressoras em outra rede/VLAN: no Prompt de Comando como administrador, rode <code>${esc(nomeInstalador(c, 'exe'))} /faixas 10.0.5.1-254</code> (várias separadas por vírgula). Para remover: <code>/remover</code>.</p>
         </div>
         <div class="card card-pad"><h3>Situação do agente</h3>
           <dl class="ap-dados">
@@ -540,7 +540,8 @@ const Equipe = {
             <li>No computador do agente, veja o registro em <code>C:\\ProgramData\\AssisPrint\\agente.log</code>.</li>
             <li>Teste manual: <code>powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\AssisPrint\\agente.ps1 -Testar</code></li>
           </ul></div></div>`;
-      $('#ag-baixar').onclick = () => baixarInstalador(c).catch(erro);
+      $('#ag-baixar').onclick = () => baixarInstaladorExe(c).catch(erro);
+      $('#ag-ps1').onclick = () => baixarInstalador(c).catch(erro);
       $('#ag-token').onclick = async () => {
         if (!await confirmar('Gerar nova chave do agente? O agente já instalado para de enviar até ser reinstalado com o novo instalador.', { titulo: 'Gerar nova chave', botao: 'Gerar nova chave' })) return;
         try { chk(await sb.rpc('novo_token_agente', { c: id })); toast('Nova chave gerada. Baixe e rode o instalador de novo no cliente.'); } catch (e) { erro(e); }
@@ -765,7 +766,21 @@ function tabelaFatura(c, cons, f) {
 }
 
 // ---------- instalador do agente ----------
-const nomeInstalador = c => `AssisPrint-Instalar-${(c.nome || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.ps1`;
+const nomeInstalador = (c, ext = 'ps1') => `AssisPrint-Agente-${(c.nome || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.${ext}`;
+function salvarArquivo(blob, nome) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+// .exe: o mesmo instalador para todos, com a configuração do cliente gravada no final do arquivo
+async function baixarInstaladorExe(c) {
+  const token = chk(await sb.rpc('token_agente', { c: c.id }));
+  if (!token) throw new Error('Sem permissão para ver a chave do agente');
+  const r = await fetch('agente/AssisPrint-Agente.exe?v=' + Date.now());
+  if (!r.ok) throw new Error('Não encontrei o instalador no site');
+  const config = new TextEncoder().encode('##ASSISPRINT-CONFIG##' + JSON.stringify({ url: AP_CONFIG.SUPABASE_URL, token, cliente: c.nome }));
+  salvarArquivo(new Blob([await r.arrayBuffer(), config], { type: 'application/octet-stream' }), nomeInstalador(c, 'exe'));
+  toast('Instalador baixado. Execute no computador do cliente.');
+}
 async function baixarInstalador(c) {
   const token = chk(await sb.rpc('token_agente', { c: c.id }));
   if (!token) throw new Error('Sem permissão para ver a chave do agente');
@@ -782,8 +797,7 @@ async function baixarInstalador(c) {
     .replaceAll('{{CLIENTE}}', nomeSeguro).replaceAll('{{URL}}', AP_CONFIG.SUPABASE_URL)
     .replaceAll('{{TOKEN}}', token).replaceAll('{{AGENTE_BASE64}}', btoa(bin));
   const blob = new Blob(['\uFEFF' + texto.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeInstalador(c);
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  salvarArquivo(blob, nomeInstalador(c));
   toast('Instalador baixado. Execute no computador do cliente.');
 }
 
