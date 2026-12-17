@@ -55,6 +55,8 @@ const Dados = {
     else if (f.prazo === 'hoje') q = q.gte('data_proxima_acao', inicioDoDia().toISOString()).lte('data_proxima_acao', fimDoDia().toISOString());
     else if (f.prazo === 'semana') { const fim = new Date(); fim.setDate(fim.getDate() + 7); q = q.gte('data_proxima_acao', inicioDoDia().toISOString()).lte('data_proxima_acao', fim.toISOString()); }
     else if (f.prazo === 'sem') q = q.is('data_proxima_acao', null).not('etapa', 'in', '("Prospecção","Fechado","Perdido")');
+    // Período: entrou na etapa (etapa_em), incluído (created_at) ou alterado (updated_at) entre pde e pate
+    if (['etapa_em', 'created_at', 'updated_at'].includes(f.pcampo)) { if (f.pde) q = q.gte(f.pcampo, f.pde); if (f.pate) q = q.lte(f.pcampo, f.pate); }
     return q;
   },
   async buscarLeads(f = {}, pagina = 0, porPagina = 50) {
@@ -152,25 +154,30 @@ const Dados = {
   async excluirAtividade(id) { chk(await sb.from('atividades').delete().eq('id', id)); },
 
   // ---------- Dashboard ----------
-  async resumo(resp) {
+  // per (opcional): { de, ate } em ISO. Etapas contam quem ENTROU na etapa no período; a qualificação conta os leads incluídos no período.
+  async resumo(resp, per) {
     const contar = async (f) => { const { count, error } = await this.consultaLeads({ ...f, responsavel: resp }, 'id', { count: 'exact', head: true }); if (error) throw error; return count; };
+    const noPer = campo => per ? { pcampo: campo, pde: per.de, pate: per.ate } : {};
     const porEtapa = {};
-    await Promise.all(ETAPAS.map(async e => { porEtapa[e] = await contar({ etapa: e }); }));
-    const [vencidos, hoje, semProx] = await Promise.all([contar({ prazo: 'vencidos' }), contar({ prazo: 'hoje' }), contar({ prazo: 'sem' })]);
-    let qv = this.consultaLeads({ etapa: 'abertos', responsavel: resp }, 'valor_estimado').not('valor_estimado', 'is', null);
+    await Promise.all(ETAPAS.map(async e => { porEtapa[e] = await contar({ etapa: e, ...noPer('etapa_em') }); }));
+    const [vencidos, hoje, semProx, incluidos, alterados] = await Promise.all([contar({ prazo: 'vencidos' }), contar({ prazo: 'hoje' }), contar({ prazo: 'sem' }),
+      per ? contar(noPer('created_at')) : null, per ? contar(noPer('updated_at')) : null]);
+    let qv = this.consultaLeads({ etapa: 'abertos', responsavel: resp, ...noPer('etapa_em') }, 'valor_estimado').not('valor_estimado', 'is', null);
     const valores = chk(await qv.limit(5000));
     const valorAberto = valores.reduce((s, r) => s + Number(r.valor_estimado || 0), 0);
     const porQualif = {};
-    await Promise.all(['A', 'B', 'C', 'D'].map(async x => { porQualif[x] = await contar({ qualificacao: x }); }));
-    return { porEtapa, vencidos, hoje, semProx, valorAberto, porQualif };
+    await Promise.all(['A', 'B', 'C', 'D'].map(async x => { porQualif[x] = await contar({ qualificacao: x, ...noPer('created_at') }); }));
+    return { porEtapa, vencidos, hoje, semProx, valorAberto, porQualif, incluidos, alterados };
   },
   async melhoresLeads(resp, n = 8) {
     return chk(await this.consultaLeads({ etapa: 'abertosEProsp', responsavel: resp }, 'id,empresa,segmento,categoria,etapa,score,qualificacao,score_motivos,telefone').order('score', { ascending: false, nullsFirst: false }).limit(n));
   },
   async porCategoria() { return chk(await sb.from('v_categorias').select('*')); },
   async porResponsavel() { return chk(await sb.from('v_responsaveis').select('*').order('total', { ascending: false })); },
-  async ultimasInteracoes(n = 12) {
-    return chk(await sb.from('historico').select('*, leads(id,empresa)').not('tipo', 'eq', 'Importação').order('created_at', { ascending: false }).limit(n));
+  async ultimasInteracoes(n = 12, per) {
+    let q = sb.from('historico').select('*, leads(id,empresa)').not('tipo', 'eq', 'Importação');
+    if (per) q = q.gte('created_at', per.de).lte('created_at', per.ate);
+    return chk(await q.order('created_at', { ascending: false }).limit(n));
   },
 
   // ---------- Portais / plataformas ----------

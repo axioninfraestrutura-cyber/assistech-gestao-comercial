@@ -12,18 +12,70 @@ function seletorResponsavel(id, atual, rotuloTodos = 'Todos os responsáveis') {
 }
 
 // ===================== DASHBOARD =====================
+// Período do Dashboard: tudo, dia, semana, mês ou datas escolhidas. ref = dia de referência (as setas ‹ › andam com ele).
+const dataISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const deISO = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
+function lerPeriodoDash() {
+  const p = { tipo: 'tudo', ref: dataISO(new Date()), de: '', ate: '', ...JSON.parse(sessionStorage.getItem('dash_per') || '{}') };
+  if (!p.de) p.de = dataISO(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  if (!p.ate) p.ate = dataISO(new Date());
+  return p;
+}
+function intervaloDash(p) {
+  const ref = deISO(p.ref);
+  let de, ate, rotulo;
+  if (p.tipo === 'dia') { de = inicioDoDia(ref); ate = fimDoDia(ref); rotulo = ref.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }); }
+  else if (p.tipo === 'semana') {
+    de = inicioDoDia(ref); de.setDate(de.getDate() - ((de.getDay() + 6) % 7)); // segunda-feira
+    ate = new Date(de); ate.setDate(ate.getDate() + 6); ate = fimDoDia(ate);
+    rotulo = `${de.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} a ${ate.toLocaleDateString('pt-BR')}`;
+  } else if (p.tipo === 'mes') {
+    de = new Date(ref.getFullYear(), ref.getMonth(), 1); ate = fimDoDia(new Date(ref.getFullYear(), ref.getMonth() + 1, 0));
+    rotulo = de.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  } else if (p.tipo === 'datas') {
+    de = inicioDoDia(deISO(p.de)); ate = fimDoDia(deISO(p.ate)); if (ate < de) [de, ate] = [inicioDoDia(deISO(p.ate)), fimDoDia(deISO(p.de))];
+    rotulo = `${de.toLocaleDateString('pt-BR')} a ${ate.toLocaleDateString('pt-BR')}`;
+  } else return null;
+  return { de: de.toISOString(), ate: ate.toISOString(), rotulo: rotulo.charAt(0).toUpperCase() + rotulo.slice(1) };
+}
+function andarPeriodoDash(p, passo) {
+  const ref = deISO(p.ref);
+  if (p.tipo === 'dia') ref.setDate(ref.getDate() + passo);
+  else if (p.tipo === 'semana') ref.setDate(ref.getDate() + 7 * passo);
+  else if (p.tipo === 'mes') { ref.setDate(1); ref.setMonth(ref.getMonth() + passo); }
+  p.ref = dataISO(ref);
+}
+
 Views.dashboard = async function () {
   const resp = sessionStorage.getItem('dash_resp') || '';
+  const p = lerPeriodoDash();
+  const per = intervaloDash(p);
+  const salvarPer = () => { sessionStorage.setItem('dash_per', JSON.stringify(p)); Views.dashboard(); };
+  // Leva o período para a lista de leads ao clicar num número
+  const linkPer = campo => per ? `&pcampo=${campo}&pde=${encodeURIComponent(per.de)}&pate=${encodeURIComponent(per.ate)}&prot=${encodeURIComponent(per.rotulo)}` : '';
   vista().innerHTML = `
-    <div class="barra-filtros">${seletorResponsavel('dash-resp', resp, 'Toda a equipe')}<span class="espaco"></span>
+    <div class="barra-filtros">${seletorResponsavel('dash-resp', resp, 'Toda a equipe')}
+      <div class="dash-periodo">
+        ${[['tudo', 'Tudo'], ['dia', 'Diário'], ['semana', 'Semanal'], ['mes', 'Mensal'], ['datas', 'Escolher datas']].map(([v, t]) =>
+          `<button type="button" class="${p.tipo === v ? 'ativo' : ''}" data-per="${v}">${t}</button>`).join('')}
+      </div>
+      ${['dia', 'semana', 'mes'].includes(p.tipo) ? `<span class="dash-nav"><button type="button" class="btn btn-sm" id="per-ant" title="Período anterior">‹</button>
+        <strong>${esc(per.rotulo)}</strong><button type="button" class="btn btn-sm" id="per-prox" title="Próximo período">›</button>
+        <button type="button" class="link small" id="per-hoje">${p.tipo === 'dia' ? 'Hoje' : p.tipo === 'semana' ? 'Esta semana' : 'Este mês'}</button></span>` : ''}
+      ${p.tipo === 'datas' ? `<span class="dash-nav"><input type="date" id="per-de" value="${p.de}"> até <input type="date" id="per-ate" value="${p.ate}"></span>` : ''}
+      <span class="espaco"></span>
       <span class="muted small">Atualizado ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>
+    ${per ? `<p class="small muted dash-per-aviso">Mostrando <strong>${esc(per.rotulo)}</strong>: funil, em andamento e fechados contam os leads que <strong>entraram</strong> na etapa no período; o total conta os leads <strong>incluídos</strong>. Follow-ups e “sem próxima ação” mostram a situação de agora.</p>` : ''}
     <div id="dash" class="carregando">Carregando indicadores…</div>`;
   $('#dash-resp').onchange = e => { sessionStorage.setItem('dash_resp', e.target.value); Views.dashboard(); };
+  $$('[data-per]').forEach(b => b.onclick = () => { p.tipo = b.dataset.per; p.ref = dataISO(new Date()); salvarPer(); });
+  if ($('#per-ant')) { $('#per-ant').onclick = () => { andarPeriodoDash(p, -1); salvarPer(); }; $('#per-prox').onclick = () => { andarPeriodoDash(p, 1); salvarPer(); }; $('#per-hoje').onclick = () => { p.ref = dataISO(new Date()); salvarPer(); }; }
+  if ($('#per-de')) { $('#per-de').onchange = e => { if (e.target.value) { p.de = e.target.value; salvarPer(); } }; $('#per-ate').onchange = e => { if (e.target.value) { p.ate = e.target.value; salvarPer(); } }; }
 
   const agora = new Date(); const fim7 = new Date(); fim7.setDate(fim7.getDate() + 7);
   const [r, cats, resps, proximas, vencidas, ultimas] = await Promise.all([
-    Dados.resumo(resp), Dados.porCategoria(), Dados.porResponsavel(),
-    Dados.atividadesPeriodo(inicioDoDia(), fim7, resp), Dados.atividadesVencidas(resp), Dados.ultimasInteracoes(10)
+    Dados.resumo(resp, per), Dados.porCategoria(), Dados.porResponsavel(),
+    Dados.atividadesPeriodo(inicioDoDia(), fim7, resp), Dados.atividadesVencidas(resp), Dados.ultimasInteracoes(10, per)
   ]);
   const e = r.porEtapa;
   const total = ETAPAS.reduce((s, x) => s + (e[x] || 0), 0);
@@ -43,25 +95,27 @@ Views.dashboard = async function () {
   $('#dash').className = '';
   $('#dash').innerHTML = `
     <div class="kpis">
-      <div class="card kpi" data-ir="#/leads?etapa="><small>Total na base</small><strong>${fmtNum(total)}</strong><span>${fmtNum(e['Prospecção'])} em prospecção</span></div>
-      <div class="card kpi ciano" data-ir="#/leads?etapa=abertos"><small>Em andamento</small><strong>${fmtNum(abertos)}</strong><span>${fmtNum(noFunil)} já no funil</span></div>
-      <div class="card kpi amarelo" data-ir="#/leads?etapa=Reunião"><small>Reuniões / Propostas</small><strong>${fmtNum((e['Reunião'] || 0) + (e['Proposta'] || 0))}</strong><span>${fmtNum(e['Negociação'])} em negociação</span></div>
-      <div class="card kpi verde" data-ir="#/leads?etapa=Fechado"><small>Fechados</small><strong>${fmtNum(e['Fechado'])}</strong><span>Conversão ${conv}% · ${fmtMoeda(r.valorAberto)} em aberto</span></div>
-      <div class="card kpi vermelho" data-ir="#/leads?prazo=vencidos"><small>Follow-ups vencidos</small><strong>${fmtNum(r.vencidos)}</strong><span>${fmtNum(r.hoje)} para hoje</span></div>
-      <div class="card kpi" data-ir="#/leads?prazo=sem"><small>Sem próxima ação</small><strong>${fmtNum(r.semProx)}</strong><span>leads abertos sem tarefa</span></div>
+      ${per
+        ? `<div class="card kpi" data-ir="#/leads?etapa=${linkPer('created_at')}"><small>Incluídos no período</small><strong>${fmtNum(r.incluidos)}</strong><span>${fmtNum(r.alterados)} alterados no período</span></div>`
+        : `<div class="card kpi" data-ir="#/leads?etapa="><small>Total na base</small><strong>${fmtNum(total)}</strong><span>${fmtNum(e['Prospecção'])} em prospecção</span></div>`}
+      <div class="card kpi ciano" data-ir="#/leads?etapa=abertos${linkPer('etapa_em')}"><small>Em andamento${per ? ' no período' : ''}</small><strong>${fmtNum(abertos)}</strong><span>${fmtNum(noFunil)} ${per ? 'movidos no funil' : 'já no funil'}</span></div>
+      <div class="card kpi amarelo" data-ir="#/leads?etapa=Reunião${linkPer('etapa_em')}"><small>Reuniões / Propostas</small><strong>${fmtNum((e['Reunião'] || 0) + (e['Proposta'] || 0))}</strong><span>${fmtNum(e['Negociação'])} em negociação</span></div>
+      <div class="card kpi verde" data-ir="#/leads?etapa=Fechado${linkPer('etapa_em')}"><small>Fechados${per ? ' no período' : ''}</small><strong>${fmtNum(e['Fechado'])}</strong><span>Conversão ${conv}% · ${fmtMoeda(r.valorAberto)} em aberto</span></div>
+      <div class="card kpi vermelho" data-ir="#/leads?prazo=vencidos"><small>Follow-ups vencidos</small><strong>${fmtNum(r.vencidos)}</strong><span>${fmtNum(r.hoje)} para hoje${per ? ' · agora' : ''}</span></div>
+      <div class="card kpi" data-ir="#/leads?prazo=sem"><small>Sem próxima ação</small><strong>${fmtNum(r.semProx)}</strong><span>leads abertos sem tarefa${per ? ' · agora' : ''}</span></div>
     </div>
     <div class="grid-2">
       <div class="card card-pad">
-        <h3>Funil de vendas <a class="link small" href="#/funil">Abrir quadro →</a></h3>
+        <h3>Funil de vendas${per ? ' <span class="muted small" style="font-weight:500">entraram na etapa no período</span>' : ''} <a class="link small" href="#/funil">Abrir quadro →</a></h3>
         <div class="funil-barras">
           ${ETAPAS.filter(x => x !== 'Prospecção').map(x => `
-            <div class="funil-linha" data-ir="#/leads?etapa=${encodeURIComponent(x)}" title="${esc(ETAPA_DESC[x])}">
+            <div class="funil-linha" data-ir="#/leads?etapa=${encodeURIComponent(x)}${linkPer('etapa_em')}" title="${esc(ETAPA_DESC[x])}">
               <span class="funil-nome">${x}</span>
               <div class="funil-trilho"><div class="funil-barra" style="width:${(e[x] || 0) * 100 / maxEtapa}%;background:${ETAPA_COR[x]}"></div></div>
               <span class="funil-valor">${fmtNum(e[x])}</span>
             </div>`).join('')}
         </div>
-        <p class="muted small" style="margin:14px 0 0">+ ${fmtNum(e['Prospecção'])} empresas na base de prospecção, ainda não trabalhadas.</p>
+        <p class="muted small" style="margin:14px 0 0">+ ${fmtNum(e['Prospecção'])} empresas na base de prospecção${per ? ' que entraram na prospecção no período' : ', ainda não trabalhadas'}.</p>
       </div>
       <div class="card card-pad">
         <h3>Agenda dos próximos 7 dias <a class="link small" href="#/agenda">Ver agenda →</a></h3>
@@ -71,10 +125,10 @@ Views.dashboard = async function () {
     </div>
     <div class="grid-2">
       <div class="card card-pad">
-        <h3>Qualificação da base <span class="muted small" style="font-weight:500">dados do CNPJ + perfil</span></h3>
+        <h3>Qualificação da base <span class="muted small" style="font-weight:500">${per ? 'leads incluídos no período' : 'dados do CNPJ + perfil'}</span></h3>
         <div class="funil-barras">
           ${['A', 'B', 'C', 'D'].map(x => `
-            <div class="funil-linha" data-ir="#/leads?qualificacao=${x}" title="${esc(QUALIF_DESC[x])}">
+            <div class="funil-linha" data-ir="#/leads?qualificacao=${x}${linkPer('created_at')}" title="${esc(QUALIF_DESC[x])}">
               <span class="funil-nome">${x} · ${QUALIF_DESC[x]}</span>
               <div class="funil-trilho"><div class="funil-barra qualif-barra-${x}" style="width:${(r.porQualif[x] || 0) * 100 / Math.max(1, ...Object.values(r.porQualif))}%"></div></div>
               <span class="funil-valor">${fmtNum(r.porQualif[x])}</span>
@@ -103,13 +157,13 @@ Views.dashboard = async function () {
         </tbody></table>
       </div>
       <div class="card card-pad">
-        <h3>Últimas interações</h3>
+        <h3>${per ? 'Interações no período' : 'Últimas interações'}</h3>
         <div class="timeline">
           ${ultimas.length ? ultimas.map(h => `
             <div class="tl-item"><div class="tl-ico">${TIPO_ICO[h.tipo] || '•'}</div>
               <div><div class="quando">${relativo(h.created_at)} · ${esc(Dados.nomeUsuario(h.autor_id) || 'Sistema')}</div>
               <a class="link" data-lead="${h.lead_id}">${esc(h.leads?.empresa || '')}</a>
-              <div class="texto small">${esc((h.descricao || '').slice(0, 140))}</div></div></div>`).join('') : '<div class="vazio">Sem interações ainda.</div>'}
+              <div class="texto small">${esc((h.descricao || '').slice(0, 140))}</div></div></div>`).join('') : '<div class="vazio">Sem interações' + (per ? ' no período.' : ' ainda.') + '</div>'}
         </div>
       </div>
     </div>`;
@@ -260,6 +314,7 @@ Views.leads = async function (params) {
   let veioDeLink = false;
   for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'score_min', 'score_max', 'unidade', 'filiais', 'responsavel', 'situacao', 'prazo', 'q']) if (params.has(k)) { veioDeLink = true; }
   if (veioDeLink) { for (const k of ['etapa', 'categoria', 'prioridade', 'qualificacao', 'score_min', 'score_max', 'unidade', 'filiais', 'responsavel', 'situacao', 'segmento', 'prazo', 'q']) f[k] = params.get(k) || ''; }
+  if (veioDeLink) { for (const k of ['pcampo', 'pde', 'pate', 'prot']) f[k] = params.get(k) || ''; } // período vindo do Dashboard
   let pagina = 0; const porPagina = 50; let selecionados = new Set();
 
   vista().innerHTML = `
@@ -282,7 +337,7 @@ Views.leads = async function (params) {
     </div>
     <div class="card">
       <div class="barra-filtros" style="padding:12px 14px 0;margin-bottom:8px">
-        <strong id="lf-total">…</strong><span class="espaco"></span>
+        <strong id="lf-total">…</strong>${f.pcampo && f.prot ? `<span class="chip-periodo" title="Período vindo do Dashboard">📅 ${{ etapa_em: 'Entrou na etapa', created_at: 'Incluído', updated_at: 'Alterado' }[f.pcampo] || ''}: ${esc(f.prot)} <button type="button" id="lf-sem-per" title="Tirar o filtro de período">✕</button></span>` : ''}<span class="espaco"></span>
         <span id="lf-acoes-lote" class="hidden" style="display:flex;gap:8px;align-items:center">
           <span class="small muted" id="lf-sel"></span>
           <select id="lf-lote-etapa">${opcoes(ETAPAS, '', 'Mover para etapa…')}</select>
@@ -316,6 +371,7 @@ Views.leads = async function (params) {
   $('#lf-score_min').oninput = debounce(ler, 600); $('#lf-score_max').oninput = debounce(ler, 600);
   $('#lf-q').oninput = debounce(ler, 400);
   $('#lf-limpar').onclick = () => { sessionStorage.removeItem('leads_f'); location.hash = '#/leads'; Views.leads(new URLSearchParams()); };
+  if ($('#lf-sem-per')) $('#lf-sem-per').onclick = () => { for (const k of ['pcampo', 'pde', 'pate', 'prot']) f[k] = ''; sessionStorage.setItem('leads_f', JSON.stringify(f)); $('.chip-periodo').remove(); pagina = 0; carregar(); };
   $$('th[data-ord]').forEach(th => th.onclick = () => { if (f.ordem === th.dataset.ord) f.asc = !f.asc; else { f.ordem = th.dataset.ord; f.asc = !['updated_at', 'score'].includes(th.dataset.ord); }
     sessionStorage.setItem('leads_f', JSON.stringify(f)); carregar(); });
   $('#lf-ant').onclick = () => { if (pagina > 0) { pagina--; carregar(); } };

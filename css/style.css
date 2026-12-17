@@ -667,3 +667,18 @@ td .sub { font-size: 12px; color: var(--muted); }
 .mp-foto { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--borda); }
 .mp-foto-previa { width: 76px; height: 76px; font-size: 24px; }
 .mp-foto .btn { cursor: pointer; }
+
+/* Dashboard: filtro de período */
+.dash-periodo { display: inline-flex; border: 1px solid var(--borda); border-radius: 10px; overflow: hidden; background: var(--superficie); }
+.dash-periodo button { border: 0; background: transparent; padding: 8px 12px; font: 600 13px var(--fonte); color: var(--texto); cursor: pointer; }
+.dash-periodo button + button { border-left: 1px solid var(--borda); }
+.dash-periodo button:hover { background: var(--hover); }
+.dash-periodo button.ativo { background: var(--roxo); color: #fff; }
+.dash-nav { display: inline-flex; align-items: center; gap: 8px; }
+.dash-nav strong { min-width: 120px; text-align: center; color: var(--titulo); }
+.dash-nav input[type=date] { width: auto; }
+.dash-nav .link { background: none; border: 0; cursor: pointer; font-family: var(--fonte); }
+.dash-per-aviso { margin: -4px 0 12px; }
+.chip-periodo { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--roxo-claro); color: var(--roxo); font-size: 12px; font-weight: 600; }
+.chip-periodo button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 999px; }
+.chip-periodo button:hover { background: var(--hover); }
