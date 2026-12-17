@@ -212,9 +212,8 @@ function confirmar(texto, { titulo, botao } = {}) {
       <div class="conf-caixa ${perigo ? 'perigo' : ''}" role="alertdialog" aria-modal="true">
         <div class="conf-ico">${perigo ? '🗑' : verbo && /arquivar/i.test(verbo) ? '🗄' : '?'}</div>
         <div class="conf-corpo">
-          <h3>${esc(titulo || (verbo ? verbo.charAt(0).toUpperCase() + verbo.slice(1).toLowerCase() : 'Confirmar'))}</h3>
-          <p>${esc(ehPergunta ? texto : pergunta)}</p>
-          ${!ehPergunta && aviso ? `<p class="conf-aviso">${esc(aviso)}</p>` : ''}
+          <h3>${esc(titulo || pergunta)}</h3>
+          ${titulo ? `<p>${esc(texto)}</p>` : ehPergunta && !perigo ? '' : `<p>${esc(ehPergunta ? 'Essa ação não pode ser desfeita.' : aviso)}</p>`}
         </div>
         <div class="conf-botoes">
           <button type="button" class="btn" data-conf="0">Cancelar</button>
