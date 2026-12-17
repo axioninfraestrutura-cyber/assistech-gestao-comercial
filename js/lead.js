@@ -57,7 +57,8 @@ const Lead = {
             <div class="qualif-medidor"><div class="qualif-barra-${esc(l.qualificacao || 'D')}" style="width:${Math.max(3, l.score || 0)}%"></div></div>
             <span class="small muted">${l.qualificacao ? esc(QUALIF_DESC[l.qualificacao]) + ' · ' + (l.score ?? 0) + ' de 100 pontos' : 'Sem pontuação'}</span>
           </div>
-          ${l.score_motivos ? `<div class="qualif-motivos">${l.score_motivos.split(' · ').map(m => `<span class="chip ${/baixo|baixa|MEI|recente|sem |individual|Situação na Receita/i.test(m) ? 'neg' : ''}">${esc(m)}</span>`).join('')}</div>` : ''}
+          ${l.score_motivos ? `<div class="qualif-motivos">${l.score_motivos.split(' · ').filter(m => !m.startsWith('Oferta:')).map(m => `<span class="chip ${/^⚠|baixo|baixa|MEI|recente|sem |individual|Situação na Receita/i.test(m) ? 'neg' : ''}">${esc(m.replace(/^⚠\s*/, ''))}</span>`).join('')}</div>` : ''}
+          ${(l.score_motivos || '').split(' · ').filter(m => m.startsWith('Oferta:')).map(m => `<p class="qualif-oferta"><strong>Sugestão de oferta:</strong> ${esc(m.replace(/^Oferta:\s*/, ''))}</p>`).join('')}
           ${l.rf_consultado_em ? `<dl class="dl" style="margin-top:12px">
             <dt>Situação na Receita</dt><dd>${esc(l.rf_situacao || '—')}</dd>
             <dt>Porte</dt><dd>${esc(l.rf_porte || '—')}${l.rf_mei ? ' · MEI' : ''}${l.rf_simples ? ' · Simples Nacional' : ''}</dd>
