@@ -106,13 +106,18 @@ Deno.serve(async (req) => {
       await db.from("suprimentos").upsert(sups.map((s) => ({ equipamento_id: eq!.id, ...s, atualizado_em: agora })), { onConflict: "equipamento_id,nome" });
       for (const s of sups) if (s.percentual !== null && s.percentual < LIMITE_TONER) queroAbertos.push({ tipo: "toner_baixo", mensagem: `${s.nome} abaixo de ${LIMITE_TONER}%` });
     }
+    // Impressora avisa "Toner baixo"/"Sem toner" sem informar % (comum em HP com cartucho compatível)
+    const avisoToner = /sem toner|toner baixo/i.exec(p.status_texto ?? "");
+    if (avisoToner && !queroAbertos.some((a) => a.tipo === "toner_baixo")) {
+      queroAbertos.push({ tipo: "toner_baixo", mensagem: /sem toner/i.test(avisoToner[0]) ? "Sem toner (aviso da impressora)" : "Toner baixo (aviso da impressora)" });
+    }
     // Erro (papel atolado, tampa aberta…)
     if (status === "erro") queroAbertos.push({ tipo: "erro", mensagem: txt(p.status_texto, 200) ?? "Impressora com erro" });
 
     for (const a of queroAbertos) {
       if (!abertos.some((x) => x.tipo === a.tipo && x.mensagem === a.mensagem)) await db.from("alertas").insert({ equipamento_id: eq.id, ...a });
     }
-    const resolver = abertos.filter((x) => (x.tipo === "erro" || (x.tipo === "toner_baixo" && sups.length))
+    const resolver = abertos.filter((x) => (x.tipo === "erro" || (x.tipo === "toner_baixo" && (sups.length || p.status_texto)))
       && !queroAbertos.some((a) => a.tipo === x.tipo && a.mensagem === x.mensagem)).map((x) => x.id);
     if (resolver.length) await db.from("alertas").update({ resolvido_em: agora }).in("id", resolver);
   }
