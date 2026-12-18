@@ -208,7 +208,7 @@ const App = {
     if (!Est.eu) return;
     const h = location.hash.replace(/^#\/?/, '');
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
-    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')) }
+    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
       : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),

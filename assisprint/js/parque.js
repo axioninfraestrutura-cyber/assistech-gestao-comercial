@@ -214,7 +214,7 @@ const Parque = (() => {
       ? [['resumo', 'Resumo'], ['hardware', 'Hardware'], ['seguranca', 'Sistema e segurança'], ['programas', `Programas (${(sp.programas || []).length})`], ['uso', 'Uso e histórico']]
       : [['resumo', 'Resumo'], ['uso', 'Histórico']];
     if (!abas.some(([k]) => k === aba)) aba = 'resumo';
-    const voltar = ehEquipe() ? (cli ? `#/cliente?id=${cli.id}&aba=parque` : '#/parque') : '#/parque';
+    const voltar = window.AP_APP ? '#/equipamentos' : ehEquipe() ? (cli ? `#/cliente?id=${cli.id}&aba=parque` : '#/parque') : '#/parque';
     vista().innerHTML = `
       <a class="voltar" href="${voltar}">← ${ehEquipe() ? esc(cli?.nome || 'Parque de TI') : 'Meus equipamentos'}</a>
       <div class="ap-titulo pq-cab"><div class="pq-cab-id">${ico(a.tipo, 'grande')}<div><h1>${esc(nomeAtivo(a))}</h1>
@@ -235,7 +235,7 @@ const Parque = (() => {
     else el.innerHTML = abaUso(a, usos, hist);
     if (aba === 'resumo') el.insertAdjacentHTML('beforeend', cartaoChamados(chs));
     if ($('#pq-editar')) $('#pq-editar').onclick = () => editar(a, a.cliente_id);
-    $('#pq-chamado').onclick = () => Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
+    $('#pq-chamado').onclick = () => window.AP_APP ? (location.hash = '#/novo?at=' + a.id) : Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
     $$('[data-prop]').forEach(b => b.onclick = async () => {
       try { chk(await sb.from('ativos').update({ vinculo: b.dataset.prop }).eq('id', a.id)); toast(b.dataset.prop === 'locacao' ? 'Marcado como da Assistech (locação)' : 'Marcado como do cliente'); App.navegar(true); } catch (er) { erro(er); }
     });
@@ -452,5 +452,5 @@ const Parque = (() => {
     };
   }
 
-  return { tela, detalhe, editar, TIPOS };
+  return { tela, detalhe, editar, TIPOS, carregar, agora, ico, config, ehPc };
 })();

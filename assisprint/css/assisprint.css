@@ -1186,3 +1186,50 @@ body.vf-aberto { overflow: hidden; }
 .nc-ats.nc-ats-todos { max-height: 300px; overflow: auto; padding-right: 4px; border-radius: 10px; }
 .nc-ats-dica { font-size: 13px; color: var(--muted); padding: 10px 12px; border: 1px dashed var(--borda); border-radius: 10px; }
 .nc-ats-dica b { color: var(--titulo); }
+
+/* ============================== App dos técnicos: abrir chamado mais largo e equipamentos de TI ============================== */
+.app-bloco h3 { display: flex; align-items: center; gap: 10px; }
+.app-n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--roxo); color: #fff; font-size: .85rem; flex: none; }
+.app-bloco > select { width: 100%; }
+.app-tipos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.app-tipos button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; padding: 10px 10px; text-align: left; border-radius: 12px; border: 1.5px solid var(--borda); background: var(--fundo); color: var(--texto); font: inherit; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.app-tipos button b { color: var(--titulo); font-size: .95rem; line-height: 1.15; }
+.app-tipos button small { color: var(--muted); font-size: .74rem; line-height: 1.2; }
+.app-tipos button.ativa { border-color: var(--roxo); background: var(--roxo-claro); box-shadow: inset 0 0 0 1px var(--roxo); }
+.app-tipos button.ativa b { color: var(--roxo); }
+[data-tema="escuro"] .app-tipos button.ativa b { color: #c9c1ff; }
+#nv-eq-busca { margin-bottom: 8px; }
+.app-eqs { display: grid; gap: 8px; }
+.app-eqi { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; padding: 10px 12px; border: 1.5px solid var(--borda); border-radius: 12px; background: var(--superficie); color: var(--texto); font: inherit; cursor: pointer; }
+.app-eqi:active { border-color: var(--roxo); background: var(--roxo-claro); }
+.app-eqi.escolhido { border-color: var(--roxo); background: var(--roxo-claro); cursor: default; }
+.app-eqi-num { flex: none; min-width: 62px; text-align: center; font: 700 .85rem var(--fonte); color: var(--titulo); background: var(--fundo); border-radius: 8px; padding: 5px 6px; font-variant-numeric: tabular-nums; }
+.app-eqi-num i { font-weight: 500; font-size: .75rem; color: var(--muted); }
+.app-eqi-txt { min-width: 0; display: flex; flex-direction: column; }
+.app-eqi-txt b { color: var(--titulo); font-size: .98rem; }
+.app-eqi-txt small { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-eq-escolhido { display: flex; align-items: center; gap: 8px; }
+.app-eq-escolhido .app-eqi { flex: 1; min-width: 0; }
+.app-eqs-dica { font-size: .88rem; color: var(--muted); padding: 12px; border: 1px dashed var(--borda); border-radius: 12px; }
+.app-eqs-dica b { color: var(--titulo); }
+.app-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 380px) { .app-2col { grid-template-columns: 1fr; } .app-tipos { grid-template-columns: repeat(2, 1fr); } }
+/* no celular, os blocos ocupam a largura toda da tela */
+@media (max-width: 720px) {
+  .app-novo .app-bloco { margin-left: -14px; margin-right: -14px; border-radius: 0; border-left: 0; border-right: 0; box-shadow: none; padding: 16px 14px; margin-bottom: 8px; }
+  .app-novo h1 { margin-bottom: 10px; }
+}
+
+/* aba Equipamentos: Impressoras | Computadores */
+.app-grupos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; margin-bottom: 10px; background: var(--superficie); border: 1px solid var(--borda); border-radius: 14px; }
+.app-grupos button { min-height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--texto); font: 700 .95rem var(--fonte); display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
+.app-grupos button span { font-size: .78rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--fundo); color: var(--muted); }
+.app-grupos button.ativa { background: var(--roxo); color: #fff; }
+.app-grupos button.ativa span { background: rgba(255,255,255,.22); color: #fff; }
+.app-at-nome { display: flex; align-items: center; gap: 8px; }
+.app-at-nome .pq-ico { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--roxo); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.app-prop-cli { color: #0e7490; } .app-prop-at { color: #9a6200; }
+[data-tema="escuro"] .app-prop-cli { color: #67d4ee; } [data-tema="escuro"] .app-prop-at { color: var(--amarelo); }
+.ap-app .pq-cab .ap-acoes { flex-wrap: wrap; }
+.app-bloco { grid-template-columns: minmax(0, 1fr); }
+.app-bloco > *, .app-eqs > * { min-width: 0; }

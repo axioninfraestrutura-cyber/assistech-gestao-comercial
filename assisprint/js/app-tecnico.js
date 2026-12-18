@@ -18,7 +18,7 @@ const AppTec = {
       sb.from('equipamentos').select('*').eq('ativo', true).then(chk),
       sb.from('clientes').select('id,nome').order('nome').then(chk),
       sb.from('suprimentos').select('equipamento_id,nome,cor,percentual,nivel').then(chk),
-      carregarAtivosCh(),
+      Parque.carregar(),   // computadores, notebooks e monitores (com situação do agente)
     ]).then(([chs, eqs, clis, sups, ats]) => (this.dados = { chs, eqs, clis, sups, ats, quando: Date.now() }))
       .finally(() => { this.carregando = null; document.body.classList.remove('app-sincronizando'); });
     return this.carregando;
@@ -122,25 +122,68 @@ const AppTec = {
   async equipamentos(forcar) {
     await this.comDados(() => this.telaEquipamentos(), forcar);
   },
+  // Duas listas: impressoras e computadores/notebooks/monitores (parque de TI)
   telaEquipamentos() {
-    const st = this.estado('app_eq', { busca: '', filtro: '' });
+    const st = this.estado('app_eq', { grupo: 'imp', busca: '', filtro: '', filtroTi: '' });
+    const FILTROS = { imp: [['', 'Todos'], ['problema', 'Com problema'], ['toner', 'Toner baixo']],
+      ti: [['', 'Todos'], ['uso', 'Em uso'], ['off', 'Desligados'], ['monitor', 'Monitores']] };
+    const desenhar = (primeira) => st.grupo === 'ti' ? this.cartoesAtivos(st, primeira) : this.cartoesEquip(st, primeira);
     vista().innerHTML = `
       <div class="app-cab"><h1>Equipamentos</h1></div>
-      <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" placeholder="Buscar ativo, modelo, série, IP, setor ou empresa" autocomplete="off" enterkeyhint="search">
-      <div class="app-abas">${[['', 'Todos'], ['problema', 'Com problema'], ['toner', 'Toner baixo']].map(([v, t]) => `<button data-filtro="${v}" class="${st.filtro === v ? 'ativa' : ''}">${t}</button>`).join('')}</div>
+      <div class="app-grupos" role="tablist">${[['imp', 'Impressoras'], ['ti', 'Computadores']].map(([v, t]) => `<button role="tab" data-grupo="${v}" class="${st.grupo === v ? 'ativa' : ''}">${t}<span>${v === 'imp' ? this.dados.eqs.length : (this.dados.ats || []).filter(a => a.situacao !== 'devolvido').length}</span></button>`).join('')}</div>
+      <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" autocomplete="off" enterkeyhint="search">
+      <div class="app-abas" id="app-filtros"></div>
       <div class="app-contagem" id="app-contagem"></div>
       <div class="app-cartoes" id="app-cartoes"></div>`;
     const salvar = () => this.guardar('app_eq', st);
-    $$('[data-filtro]').forEach(b => b.onclick = () => { st.filtro = b.dataset.filtro; salvar(); $$('[data-filtro]').forEach(x => x.classList.toggle('ativa', x === b)); this.cartoesEquip(st); });
+    const filtros = () => {
+      const k = st.grupo === 'ti' ? 'filtroTi' : 'filtro';
+      $('#app-busca').placeholder = st.grupo === 'ti' ? 'Buscar ativo, computador, usuário, série ou empresa' : 'Buscar ativo, modelo, série, IP, setor ou empresa';
+      $('#app-filtros').innerHTML = FILTROS[st.grupo].map(([v, t]) => `<button data-filtro="${v}" class="${st[k] === v ? 'ativa' : ''}">${t}</button>`).join('');
+      $$('#app-filtros [data-filtro]').forEach(b => b.onclick = () => { st[k] = b.dataset.filtro; salvar(); $$('#app-filtros [data-filtro]').forEach(x => x.classList.toggle('ativa', x === b)); desenhar(); });
+    };
+    $$('[data-grupo]').forEach(b => b.onclick = () => { st.grupo = b.dataset.grupo; salvar(); $$('[data-grupo]').forEach(x => x.classList.toggle('ativa', x === b)); filtros(); desenhar(true); window.scrollTo({ top: 0 }); });
+    filtros();
     const busca = $('#app-busca'); let quadro = 0;
-    busca.oninput = () => { cancelAnimationFrame(quadro); quadro = requestAnimationFrame(() => { st.busca = busca.value; salvar(); this.cartoesEquip(st); }); };
+    busca.oninput = () => { cancelAnimationFrame(quadro); quadro = requestAnimationFrame(() => { st.busca = busca.value; salvar(); desenhar(); }); };
     busca.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); busca.blur(); } };
     $('#app-cartoes').onclick = ev => {
       if (ev.target.closest('a, button')) return;
-      const card = ev.target.closest('.app-card'); if (card) location.hash = '#/equip?id=' + card.dataset.eq;
+      const card = ev.target.closest('.app-card'); if (!card) return;
+      location.hash = card.dataset.at ? '#/ativo?id=' + card.dataset.at : '#/equip?id=' + card.dataset.eq;
     };
-    this.redesenhar = () => { if (document.getElementById('app-cartoes')) this.cartoesEquip(st); };
-    this.cartoesEquip(st, true);
+    this.redesenhar = () => { if (document.getElementById('app-cartoes')) desenhar(); };
+    desenhar(true);
+  },
+  // computadores, notebooks e monitores de todas as empresas
+  cartoesAtivos(st, primeira = false) {
+    const { cliMap } = this.mapas(), termo = this.norm(st.busca.trim());
+    const abertos = new Set(this.dados.chs.filter(c => c.status !== 'Concluído' && c.ativo_id).map(c => c.ativo_id));
+    const curto = u => (u || '').split('\\').pop();
+    const passa = a => {
+      if (a.situacao === 'devolvido') return false;
+      const s = Parque.agora(a).k;
+      if (st.filtroTi === 'uso' && s !== 'uso') return false;
+      if (st.filtroTi === 'off' && s !== 'off') return false;
+      if (st.filtroTi === 'monitor' ? a.tipo !== 'monitor' : false) return false;
+      return !termo || this.norm([a.patrimonio, a.patrimonio && 'ativo ' + a.patrimonio, nomeAtivo(a), TIPOS_ATIVO[a.tipo], a.hostname, a.serie, a.usuario_logado, a.responsavel, a.setor, cliMap[a.cliente_id]?.nome].join(' ')).includes(termo);
+    };
+    const lista = (this.dados.ats || []).filter(passa)
+      .sort((a, b) => (cliMap[a.cliente_id]?.nome || '').localeCompare(cliMap[b.cliente_id]?.nome || '') || (a.tipo === 'monitor') - (b.tipo === 'monitor')
+        || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }));
+    $('#app-contagem').textContent = `${lista.length} equipamento${lista.length === 1 ? '' : 's'}`;
+    const alvo = $('#app-cartoes');
+    alvo.classList.toggle('entrando', primeira);
+    alvo.innerHTML = lista.slice(0, 200).map(a => { const s = Parque.agora(a), pai = a._pai;
+      return `<article class="app-card app-eq app-at" data-at="${a.id}">
+        <div class="app-card-topo"><span class="app-num">${a.patrimonio ? 'Ativo ' + esc(a.patrimonio) : 'Sem nº de ativo'}</span><span class="pq-st pq-st-${s.k}"><i></i>${esc(s.t)}</span></div>
+        <div class="app-empresa app-at-nome">${Parque.ico(a.tipo)}<span>${esc(nomeAtivo(a))}</span></div>
+        <div class="app-tipo">${esc(cliMap[a.cliente_id]?.nome || '')}</div>
+        <div class="app-info">${esc([TIPOS_ATIVO[a.tipo], a.tipo === 'monitor' && pai ? 'em ' + (pai.hostname || nomeAtivo(pai)) : a.hostname, curto(a.usuario_logado || a.responsavel), a.setor].filter(Boolean).join(' · '))}</div>
+        ${Parque.config(a) ? `<div class="app-info">${esc(Parque.config(a))}</div>` : ''}
+        <div class="app-info">${a.vinculo === 'locacao' ? 'Assistech (locação)' : a.vinculo === 'cliente' ? '<b class="app-prop-cli">Próprio do cliente</b>' : '<b class="app-prop-at">Propriedade a confirmar</b>'}${a.ultimo_contato ? ' · visto ' + relativo(a.ultimo_contato) : ''}${abertos.has(a.id) ? ' · <b>chamado em aberto</b>' : ''}</div>
+        <div class="app-botoes"><a class="btn" href="#/novo?cli=${a.cliente_id}&at=${a.id}">Abrir chamado</a></div>
+      </article>`; }).join('') || `<div class="app-vazio">${termo ? 'Nada encontrado.' : 'Nenhum computador cadastrado.'}</div>`;
   },
   cartoesEquip(st, primeira = false) {
     const { eqs } = this.dados, { cliMap, supPor } = this.mapas(), termo = this.norm(st.busca.trim());
@@ -170,29 +213,41 @@ const AppTec = {
     const st = { cli: +p.get('cli') || '', eq: +p.get('eq') || '', at: +p.get('at') || '', tipo: p.get('tipo') || (p.get('at') ? 'Manutenção' : 'Toner') };
     if (st.at && !st.cli) st.cli = (this.dados.ats || []).find(a => a.id === st.at)?.cliente_id || '';
     if (st.eq && !st.cli) st.cli = eqs.find(e => e.id === st.eq)?.cliente_id || '';
+    const DESC = { Toner: 'Pedir toner', Defeito: 'Impressora com problema', 'Papel atolado': 'Papel preso', 'Manutenção': 'Computador, notebook, monitor', Suporte: 'Configuração, rede', Outro: 'Outro assunto' };
     vista().innerHTML = `
       <div class="app-novo">
         <div class="app-voltar"><button class="btn-link" id="nv-voltar">‹ Voltar</button></div>
         <h1>Abrir chamado</h1>
         <section class="app-bloco">
-          <label class="campo">Empresa<select id="nv-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), st.cli, 'Escolha a empresa')}</select></label>
-          <label class="campo" id="nv-eq-campo">Impressora<select id="nv-eq"></select></label>
-          <div class="campo" id="nv-at-campo" style="display:none"><span>Computador, notebook ou monitor</span>
-            <input type="search" id="nv-at-busca" placeholder="Nº do ativo, nome do computador ou usuário" autocomplete="off">
-            <select id="nv-at"></select></div>
+          <h3><b class="app-n">1</b>Empresa</h3>
+          <select id="nv-cli" aria-label="Empresa">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), st.cli, 'Escolha a empresa')}</select>
         </section>
         <section class="app-bloco">
-          <div class="campo"><span>Tipo de chamado</span><div class="app-opcoes" id="nv-tipos">${TIPOS_CHAMADO.map(t => `<button type="button" data-tipo="${t}" class="${t === st.tipo ? 'ativa' : ''}">${t === 'Toner' ? 'Toner' : t}</button>`).join('')}</div></div>
+          <h3><b class="app-n">2</b>Tipo de chamado</h3>
+          <div class="app-tipos" id="nv-tipos">${TIPOS_CHAMADO.map(t => `<button type="button" data-tipo="${t}" class="${t === st.tipo ? 'ativa' : ''}"><b>${t}</b><small>${DESC[t] || ''}</small></button>`).join('')}</div>
+        </section>
+        <section class="app-bloco">
+          <h3><b class="app-n">3</b><span id="nv-eq-tit">Impressora</span></h3>
+          <div id="nv-eq-sel"></div>
+          <div id="nv-eq-escolher">
+            <input type="search" id="nv-eq-busca" autocomplete="off" enterkeyhint="search">
+            <div class="app-eqs" id="nv-eq-lista"></div>
+          </div>
+        </section>
+        <section class="app-bloco">
+          <h3><b class="app-n">4</b><span id="nv-desc-tit">Detalhes</span></h3>
           <div class="campo" id="nv-toner"><span>Quantidade de toner</span>
             <div class="app-qtds">${CORES_TONER.map(([k, n]) => `<div class="app-qtd ct-${k}" data-cor="${k}"><span>${n}</span>
               <div class="app-passo"><button type="button" data-menos="${k}" aria-label="Menos ${n}">−</button><output id="nv-q-${k}">${k === 'preto' ? 1 : 0}</output><button type="button" data-mais="${k}" aria-label="Mais ${n}">+</button></div></div>`).join('')}</div></div>
-          <label class="campo"><span id="nv-desc-rot">Observação (opcional)</span><textarea id="nv-desc" rows="3" placeholder="Ex.: toner acabando, papel atolando na bandeja 2, erro no visor…"></textarea></label>
+          <label class="campo"><span id="nv-desc-rot">Observação (opcional)</span><textarea id="nv-desc" rows="3"></textarea></label>
         </section>
         <section class="app-bloco">
-          <h3>Contato no cliente</h3>
+          <h3><b class="app-n">5</b>Contato no cliente</h3>
           <label class="campo">Nome<input id="nv-nome" autocomplete="off" placeholder="Quem pediu"></label>
-          <label class="campo">Telefone<input id="nv-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063"></label>
-          <label class="campo">WhatsApp<input id="nv-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
+          <div class="app-2col">
+            <label class="campo">Telefone<input id="nv-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063"></label>
+            <label class="campo">WhatsApp<input id="nv-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
+          </div>
           <label class="app-check"><input type="checkbox" id="nv-mesmo"> WhatsApp é o mesmo número do telefone</label>
         </section>
         <section class="app-bloco">
@@ -204,40 +259,70 @@ const AppTec = {
     ligarFormatos($('#vista'));
     const fotos = seletorFotos($('#nv-fotos'), { marca: 'Novo chamado' });
     const precisaImpressora = t => ['Toner', 'Defeito', 'Papel atolado'].includes(t);
-    const eqsDo = () => eqs.filter(e => e.cliente_id === +$('#nv-cli').value)
-      .sort((a, b) => String(a.numero_ativo || '').localeCompare(String(b.numero_ativo || ''), 'pt-BR', { numeric: true }));
+    const ti = () => ehChamadoTI(st.tipo), cliId = () => +$('#nv-cli').value;
+    const curto = u => (u || '').split('\\').pop();
+    // equipamentos da empresa para o tipo escolhido: impressoras ou computadores/notebooks/monitores
+    const itens = () => ti()
+      ? (this.dados.ats || []).filter(a => a.cliente_id === cliId() && a.situacao !== 'devolvido')
+        .sort((a, b) => (a.tipo === 'monitor') - (b.tipo === 'monitor') || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }))
+      : eqs.filter(e => e.cliente_id === cliId()).sort((a, b) => String(a.numero_ativo || '~').localeCompare(String(b.numero_ativo || '~'), 'pt-BR', { numeric: true }));
+    const textoBusca = x => ti() ? [x.patrimonio, x.patrimonio && 'ativo ' + x.patrimonio, nomeAtivo(x), TIPOS_ATIVO[x.tipo], x.hostname, x.serie, x.usuario_logado, x.responsavel, x.setor].join(' ')
+      : [x.numero_ativo, x.numero_ativo && 'ativo ' + x.numero_ativo, nomeEquip(x), x.apelido, x.modelo, x.serie, x.ip, x.setor].join(' ');
+    const itemHtml = (x, escolhido) => {
+      const num = ti() ? x.patrimonio : x.numero_ativo;
+      const nome = ti() ? nomeAtivo(x) : nomeEquip(x);
+      const sub = ti() ? [TIPOS_ATIVO[x.tipo], x.tipo === 'monitor' && x._pai ? 'em ' + (x._pai.hostname || nomeAtivo(x._pai)) : x.hostname, curto(x.usuario_logado || x.responsavel), x.setor]
+        : [x.setor, x.ip, x.serie && 'Série ' + x.serie];
+      return `<button type="button" class="app-eqi${escolhido ? ' escolhido' : ''}" data-id="${x.id}"><span class="app-eqi-num">${num ? esc(num) : '<i>sem nº</i>'}</span>
+        <span class="app-eqi-txt"><b>${esc(nome)}</b><small>${esc(sub.filter(Boolean).join(' · ') || '—')}</small></span></button>`;
+    };
+    let verTodos = false;
+    const selId = () => ti() ? st.at : st.eq;
+    const desenharEqs = () => {
+      const l = itens(), id = selId(), x = l.find(i => i.id === id);
+      $('#nv-eq-tit').textContent = ti() ? 'Computador, notebook ou monitor' : 'Impressora';
+      $('#nv-eq-busca').placeholder = ti() ? 'Nº do ativo, computador ou usuário' : 'Nº do ativo, modelo, setor ou IP';
+      $('#nv-eq-sel').innerHTML = x ? `<div class="app-eq-escolhido">${itemHtml(x, true)}<button type="button" class="btn btn-sm" id="nv-eq-trocar">Trocar</button></div>` : '';
+      $('#nv-eq-escolher').style.display = x ? 'none' : '';
+      if (x) { $('#nv-eq-trocar').onclick = () => { if (ti()) st.at = ''; else st.eq = ''; desenharEqs(); atualizar(); $('#nv-eq-busca').focus(); }; return; }
+      const lista = $('#nv-eq-lista');
+      if (!cliId()) { lista.innerHTML = '<div class="app-eqs-dica">Escolha a empresa primeiro.</div>'; return; }
+      if (!l.length) { lista.innerHTML = `<div class="app-eqs-dica">${ti() ? 'Esta empresa não tem computadores cadastrados. Diga qual é o equipamento nos detalhes.' : 'Esta empresa não tem impressoras cadastradas.'}</div>`; return; }
+      const t = this.norm($('#nv-eq-busca').value.trim());
+      if (!t && l.length > 5 && !verTodos) { lista.innerHTML = `<div class="app-eqs-dica">Digite para achar entre os <b>${l.length}</b> equipamentos. <button type="button" class="btn-link" data-ver-todos>Ver todos</button></div>`; return; }
+      const achados = l.filter(i => !t || this.norm(textoBusca(i)).includes(t)), mostrar = t ? achados.slice(0, 8) : achados;
+      lista.innerHTML = mostrar.map(i => itemHtml(i)).join('')
+        + (achados.length > mostrar.length ? `<div class="app-eqs-dica">E mais ${achados.length - mostrar.length}. Continue digitando.</div>` : '')
+        + (!achados.length ? '<div class="app-eqs-dica">Nada encontrado. Confira o nº do ativo na etiqueta.</div>' : '');
+    };
+    $('#nv-eq-lista').onclick = ev => {
+      if (ev.target.closest('[data-ver-todos]')) { verTodos = true; desenharEqs(); return; }
+      const b = ev.target.closest('[data-id]'); if (!b) return;
+      if (ti()) st.at = +b.dataset.id; else st.eq = +b.dataset.id;
+      $('#nv-eq-busca').value = ''; desenharEqs(); atualizar();
+    };
+    $('#nv-eq-busca').oninput = desenharEqs;
     const preencherEqs = () => {
-      const l = eqsDo();
-      $('#nv-eq').innerHTML = opcoes([{ v: '', t: l.length ? 'Escolha a impressora' : 'Empresa sem impressoras' }, ...l.map(e => ({ v: e.id, t: (e.numero_ativo ? 'Ativo ' + e.numero_ativo + ' · ' : '') + nomeEquip(e) + (e.setor ? ' · ' + e.setor : '') }))], st.eq || (l.length === 1 ? l[0].id : ''));
+      const l = itens(); if (!ti() && !l.some(e => e.id === st.eq)) st.eq = l.length === 1 ? l[0].id : '';
+      if (ti() && !l.some(a => a.id === st.at)) st.at = l.filter(a => a.tipo !== 'monitor').length === 1 && l.length === 1 ? l[0].id : '';
+      verTodos = false; $('#nv-eq-busca').value = '';
       // contato: sugere o último contato que essa empresa usou
-      const ult = chs.find(c => c.cliente_id === +$('#nv-cli').value && (c.contato_nome || c.contato_telefone || c.contato_whatsapp));
+      const ult = chs.find(c => c.cliente_id === cliId() && (c.contato_nome || c.contato_telefone || c.contato_whatsapp));
       if (ult && !$('#nv-nome').value && !$('#nv-tel').value && !$('#nv-whats').value) {
         $('#nv-nome').value = ult.contato_nome || ''; $('#nv-tel').value = ult.contato_telefone || ''; $('#nv-whats').value = ult.contato_whatsapp || '';
       }
-      atualizar();
-    };
-    // computador / notebook / monitor da empresa (chamado de manutenção), filtrado pela busca
-    const preencherAts = () => {
-      const n = s => this.norm(s), t = n($('#nv-at-busca').value.trim()), atual = +$('#nv-at').value || st.at || '';
-      const l = (this.dados.ats || []).filter(a => a.cliente_id === +$('#nv-cli').value && a.situacao !== 'devolvido')
-        .filter(a => !t || n([a.patrimonio, a.patrimonio && 'ativo ' + a.patrimonio, nomeAtivo(a), a.hostname, a.serie, a.usuario_logado, a.responsavel, a.setor].join(' ')).includes(t))
-        .sort((a, b) => (a.tipo === 'monitor') - (b.tipo === 'monitor') || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }));
-      $('#nv-at').innerHTML = opcoes([{ v: '', t: l.length ? `Escolha (${l.length})` : t ? 'Nada encontrado' : 'Empresa sem computadores cadastrados' },
-        ...l.map(a => ({ v: a.id, t: [rotuloAtivo(a), a.hostname, a.setor].filter(Boolean).join(' · ') }))], l.some(a => a.id === atual) ? atual : (l.length === 1 ? l[0].id : ''));
+      desenharEqs(); atualizar();
     };
     const atualizar = () => {
-      const eq = eqs.find(e => e.id === +$('#nv-eq').value), ti = ehChamadoTI(st.tipo);
-      $('#nv-eq-campo').style.display = ti ? 'none' : '';
-      $('#nv-at-campo').style.display = ti ? '' : 'none';
-      if (ti) preencherAts();
+      const eq = ti() ? null : eqs.find(e => e.id === st.eq);
       $('#nv-toner').style.display = st.tipo === 'Toner' ? '' : 'none';
-      $('#nv-desc-rot').textContent = st.tipo === 'Toner' ? 'Observação (opcional)' : 'O que está acontecendo?';
+      $('#nv-desc-tit').textContent = st.tipo === 'Toner' ? 'Quantidade' : 'O que está acontecendo';
+      $('#nv-desc-rot').textContent = st.tipo === 'Toner' ? 'Observação (opcional)' : 'Descreva o problema';
+      $('#nv-desc').placeholder = ti() ? 'Ex.: o notebook não liga / a tela do monitor está piscando.' : st.tipo === 'Toner' ? 'Ex.: deixar com a recepção.' : 'Ex.: papel atolando na bandeja 2, erro no visor…';
       $$('.app-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
     };
-    $('#nv-cli').onchange = () => { st.eq = ''; preencherEqs(); };
-    $('#nv-eq').onchange = atualizar;
-    $('#nv-at-busca').oninput = preencherAts;
-    $('#nv-tipos').onclick = ev => { const b = ev.target.closest('[data-tipo]'); if (!b) return; st.tipo = b.dataset.tipo; $$('#nv-tipos button').forEach(x => x.classList.toggle('ativa', x === b)); atualizar(); };
+    $('#nv-cli').onchange = () => { st.eq = ''; st.at = ''; preencherEqs(); };
+    $('#nv-tipos').onclick = ev => { const b = ev.target.closest('[data-tipo]'); if (!b) return; const antes = ti(); st.tipo = b.dataset.tipo; $$('#nv-tipos button').forEach(x => x.classList.toggle('ativa', x === b)); if (antes !== ti()) preencherEqs(); else atualizar(); };
     $('#nv-toner').onclick = ev => {
       const b = ev.target.closest('[data-mais], [data-menos]'); if (!b) return;
       const k = b.dataset.mais || b.dataset.menos, o = $('#nv-q-' + k);
@@ -251,10 +336,11 @@ const AppTec = {
     $('#nv-enviar').onclick = async ev => {
       const bt = ev.currentTarget;
       try {
-        const ti = ehChamadoTI(st.tipo), cli = +$('#nv-cli').value, eqId = ti ? null : +$('#nv-eq').value || null, atId = ti ? +$('#nv-at').value || null : null;
+        const ehTi = ti(), cli = cliId(), eqId = ehTi ? null : st.eq || null, atId = ehTi ? st.at || null : null;
+        const aoEquip = () => $('#nv-eq-busca').closest('.app-bloco').scrollIntoView({ behavior: 'smooth', block: 'center' });
         if (!cli) { $('#nv-cli').focus(); throw new Error('Escolha a empresa.'); }
-        if (!eqId && precisaImpressora(st.tipo)) { $('#nv-eq').focus(); throw new Error('Escolha a impressora.'); }
-        if (ti && !atId && $('#nv-at').options.length > 1) { $('#nv-at').focus(); throw new Error('Escolha o computador, notebook ou monitor.'); }
+        if (!eqId && precisaImpressora(st.tipo)) { aoEquip(); throw new Error('Escolha a impressora.'); }
+        if (ehTi && !atId && itens().length) { aoEquip(); throw new Error('Escolha o computador, notebook ou monitor.'); }
         let toner = null;
         if (st.tipo === 'Toner') {
           toner = {}; for (const [k] of CORES_TONER) { const n = +$('#nv-q-' + k).textContent || 0; if (n && $(`.app-qtd[data-cor="${k}"]`).style.display !== 'none') toner[k] = n; }
