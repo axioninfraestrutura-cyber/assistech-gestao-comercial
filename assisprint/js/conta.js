@@ -131,8 +131,8 @@ const Conta = {
     const chave = (id, titulo, desc, liga) => `<label class="cf-linha"><span><strong>${titulo}</strong><small>${desc}</small></span><input type="checkbox" class="cf-chave" data-pref="${id}"${liga ? ' checked' : ''}></label>`;
     const seg = (id, ops, atual) => `<div class="cf-seg" data-pref="${id}">${ops.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === atual ? 'ativo' : ''}">${t}</button>`).join('')}</div>`;
     const permissao = 'Notification' in window ? Notification.permission : 'indisponivel';
-    const iniciosCli = [['', 'Minhas impressoras'], ['chamados', 'Chamados'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios']];
-    const iniciosEq = [['', 'Painel'], ['chamados', 'Chamados'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos']];
+    const iniciosCli = [['', 'Meus equipamentos'], ['inicio', 'Minhas impressoras'], ['chamados', 'Chamados'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios']];
+    const iniciosEq = [['', 'Painel'], ['chamados', 'Chamados'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['parque', 'Parque de TI']];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Configurações</h1><p class="muted">As escolhas valem para o seu acesso, em qualquer computador ou celular.</p></div></div>
       <div class="cf-grade">

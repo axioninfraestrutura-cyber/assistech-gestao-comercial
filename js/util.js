@@ -50,7 +50,7 @@ function relativo(d) {
   if (diff < 60) return 'agora';
   if (diff < 3600) return `há ${Math.floor(diff / 60)} min`;
   if (diff < 86400) return `há ${Math.floor(diff / 3600)} h`;
-  if (diff < 86400 * 30) return `há ${Math.floor(diff / 86400)} dias`;
+  if (diff < 86400 * 30) { const n = Math.floor(diff / 86400); return `há ${n} ${n === 1 ? 'dia' : 'dias'}`; }
   return fmtData(d);
 }
 // Valor para <input type="datetime-local">

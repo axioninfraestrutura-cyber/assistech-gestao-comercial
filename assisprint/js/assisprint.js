@@ -172,8 +172,8 @@ const App = {
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
-      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
-      : [['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
+      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['parque', 'Parque de TI'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      : [['parque', 'Meus equipamentos'], ['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
     if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
@@ -197,10 +197,11 @@ const App = {
       : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), ...Conta.rotas() }
-      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
-    const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
+          parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
+      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
+    const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'parque');
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'ativo' && a.dataset.rota === 'parque') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
     const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;
@@ -699,7 +700,7 @@ const Equipe = {
     const [cons, mensal] = await Promise.all([consumo(id, per.de, per.ate), aba === 'consumo' ? mensalPorEq(id) : []]);
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
-    const abas = [['equipamentos', `Impressoras (${eqs.length})`], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    const abas = [['equipamentos', `Impressoras (${eqs.length})`], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
       <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
@@ -738,39 +739,66 @@ const Equipe = {
           <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></td><td><button class="btn btn-sm" data-atender="${ch.id}">Atender</button></td></tr>`; }).join('')}
         </tbody></table></div>` : '<div class="vazio">Nenhum chamado deste cliente.</div>'}</div>`;
       $$('[data-atender]').forEach(b => b.onclick = () => this.modalAtender(chs.find(x => x.id === +b.dataset.atender)));
+    } else if (aba === 'parque') {
+      await Parque.tela({ clienteId: id, alvo: corpo, titulo: false });
     } else if (aba === 'agente') {
+      const [eventos, pcs] = await Promise.all([
+        sb.from('agente_eventos').select('*').eq('cliente_id', id).order('em', { ascending: false }).limit(40).then(chk),
+        sb.from('ativos').select('id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
+      ]);
+      const ACAO = { instalado: ['ok', 'Instalado'], removido: ['', 'Desinstalado'], recusado: ['vencido', 'Chave errada'], chave_nova: ['', 'Chave trocada'] };
       corpo.innerHTML = `<div class="grid-2">
-        <div class="card card-pad"><h3>Instalar o agente coletor</h3>
+        <div class="card card-pad"><h3>Instalar o agente</h3>
           <ol class="ap-passos">
-            <li>Clique em <b>Baixar instalador (.exe)</b>. O arquivo já vem com a chave deste cliente.</li>
-            <li>Leve para um computador ou servidor do cliente que <b>fique ligado</b> e esteja na mesma rede das impressoras (Windows 8, 10, 11 ou Server).</li>
-            <li>Dê <b>dois cliques</b> no arquivo e clique em <b>Sim</b> no pedido de administrador.</li>
-            <li>Pronto: ele procura as impressoras, já envia a primeira leitura e passa a enviar <b>a cada 15 minutos</b>.</li>
+            <li>Baixe o <b>instalador (.exe)</b>. É o mesmo para todos os clientes.</li>
+            <li>Rode em cada computador e notebook do cliente (Windows 8, 10, 11 ou Server) e clique em <b>Sim</b> no pedido de administrador.</li>
+            <li>Digite a <b>chave de instalação</b> deste cliente. Sem a chave certa ele não instala e não desinstala.</li>
+            <li>Responda se aquele computador também deve <b>procurar as impressoras</b> da rede: basta <b>um</b> por cliente, que fique sempre ligado.</li>
           </ol>
-          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button><button class="btn" id="ag-ps1">Baixar como script (.ps1)</button><button class="btn" id="ag-token">Gerar nova chave</button></div>
-          <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: clique em <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar que o arquivo não é baixado com frequência, escolha <b>Manter</b>.</p>
-          <p class="small muted" style="margin:6px 0 0">Impressoras em outra rede/VLAN: no Prompt de Comando como administrador, rode <code>${esc(nomeInstalador(c, 'exe'))} /faixas 10.0.5.1-254</code> (várias separadas por vírgula). Para remover: <code>/remover</code>.</p>
+          ${ehAdmin() ? `<div class="ag-chave"><small>Chave de instalação de ${esc(c.nome)}</small>
+            <div class="ag-chave-linha"><code id="ag-chave-txt" class="oculta">AP-••••-••••-••••</code>
+              <button class="btn btn-sm" id="ag-ver">Mostrar</button><button class="btn btn-sm" id="ag-copiar">Copiar</button></div>
+            <span class="small muted">Só administradores veem. Ela é pedida para instalar e para desinstalar.</span></div>`
+          : '<div class="msg aviso" style="margin:12px 0">A chave de instalação fica com os administradores do AssisPrint. Peça a um deles.</div>'}
+          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button>${ehAdmin() ? '<button class="btn" id="ag-nova">Gerar nova chave</button>' : ''}</div>
+          <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar sobre o arquivo, escolha <b>Manter</b>.</p>
+          <details class="ag-mais"><summary>Instalação em vários computadores (sem perguntas)</summary>
+            <p class="small">No Prompt de Comando como administrador, ou por GPO/ferramenta de acesso remoto:</p>
+            <code class="ag-cmd">AssisPrint-Agente.exe /chave AP-XXXX-XXXX-XXXX /impressoras nao /silencioso</code>
+            <p class="small">Impressoras em outra rede/VLAN: <code>/faixas 10.0.5.1-254</code>. Para desinstalar: <b>Aplicativos instalados</b> do Windows, ou o instalador com <code>/remover</code> (pede a chave).</p></details>
         </div>
-        <div class="card card-pad"><h3>Situação do agente</h3>
+        <div class="card card-pad"><h3>Situação</h3>
           <dl class="ap-dados">
-            <dt>Último envio</dt><dd>${c.agente_visto_em ? fmtDataHora(c.agente_visto_em) + ' (' + relativo(c.agente_visto_em) + ')' : 'Ainda não enviou'}</dd>
-            <dt>Computador</dt><dd>${esc(c.agente_maquina || '—')}</dd>
-            <dt>Versão</dt><dd>${esc(c.agente_versao || '—')}</dd>
+            <dt>Impressoras: último envio</dt><dd>${c.agente_visto_em ? fmtDataHora(c.agente_visto_em) + ' (' + relativo(c.agente_visto_em) + ')' : 'Ainda não enviou'}</dd>
+            <dt>Computador das impressoras</dt><dd>${esc(c.agente_maquina || '—')}</dd>
             <dt>Impressoras encontradas</dt><dd>${eqs.length}</dd>
+            <dt>Computadores com o agente</dt><dd>${pcs.length} · ${pcs.filter(p => p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) < 35 * 6e4).length} ligados agora</dd>
           </dl>
+          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th></tr></thead><tbody>
+            ${pcs.map(p => `<tr class="clicavel" data-ir="#/ativo?id=${p.id}"><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' '))}</div></td><td>${esc(p.setor || '—')}</td>
+              <td class="${p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) > 3 * 864e5 ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td><td class="small">${esc(p.agente_versao || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          <h4 class="ap-sub">Instalações e desinstalações</h4>
+          ${eventos.length ? `<div class="ag-eventos">${eventos.map(ev => { const [cls, t] = ACAO[ev.acao] || ['', ev.acao];
+            return `<div class="ag-ev"><span class="selo ${cls}">${t}</span><div><b>${esc(ev.maquina || ev.detalhe || '—')}</b>${ev.maquina && ev.detalhe ? `<div class="small muted">${esc(ev.detalhe)}</div>` : ''}<div class="small muted">${fmtDataHora(ev.em)}${ev.ip ? ' · IP ' + esc(ev.ip) : ''}</div></div></div>`; }).join('')}</div>` : '<div class="muted small">Nada registrado ainda.</div>'}
           <h4 class="ap-sub">Se uma impressora não aparece</h4>
           <ul class="small ap-lista">
-            <li>Ative o <b>SNMP</b> no painel/página web da impressora (versão 1/2c, comunidade <b>public</b>).</li>
-            <li>O computador do agente precisa alcançar o IP da impressora (mesma rede ou rota liberada, porta UDP 161).</li>
-            <li>No computador do agente, veja o registro em <code>C:\\ProgramData\\AssisPrint\\agente.log</code>.</li>
-            <li>Teste manual: <code>powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\AssisPrint\\agente.ps1 -Testar</code></li>
+            <li>Ative o <b>SNMP</b> na impressora (versão 1/2c, comunidade <b>public</b>).</li>
+            <li>O computador que procura as impressoras precisa alcançar o IP delas (porta UDP 161).</li>
+            <li>Registro do agente: <code>C:\\ProgramData\\AssisPrint\\agente.log</code></li>
           </ul></div></div>`;
-      $('#ag-baixar').onclick = () => baixarInstaladorExe(c).catch(erro);
-      $('#ag-ps1').onclick = () => baixarInstalador(c).catch(erro);
-      $('#ag-token').onclick = async () => {
-        if (!await confirmar('Gerar nova chave do agente? O agente já instalado para de enviar até ser reinstalado com o novo instalador.', { titulo: 'Gerar nova chave', botao: 'Gerar nova chave' })) return;
-        try { chk(await sb.rpc('novo_token_agente', { c: id })); toast('Nova chave gerada. Baixe e rode o instalador de novo no cliente.'); } catch (e) { erro(e); }
-      };
+      $('#ag-baixar').onclick = () => baixarInstaladorExe().catch(erro);
+      if (ehAdmin()) {
+        let chave = null;
+        const pegar = async () => chave ||= chk(await sb.rpc('chave_agente', { c: id }));
+        $('#ag-ver').onclick = async () => { try { const el = $('#ag-chave-txt'); const ocultar = !el.classList.contains('oculta');
+          el.classList.toggle('oculta', ocultar); el.textContent = ocultar ? 'AP-••••-••••-••••' : await pegar(); $('#ag-ver').textContent = ocultar ? 'Mostrar' : 'Ocultar'; } catch (e) { erro(e); } };
+        $('#ag-copiar').onclick = async () => { try { await navigator.clipboard.writeText(await pegar()); toast('Chave copiada'); } catch (e) { erro(e); } };
+        $('#ag-nova').onclick = async () => {
+          if (!await confirmar('Gerar uma nova chave de instalação? A chave atual deixa de servir para instalar e para desinstalar. Os agentes já instalados continuam enviando normalmente.', { titulo: 'Gerar nova chave', botao: 'Gerar nova chave' })) return;
+          try { chave = chk(await sb.rpc('nova_chave_agente', { c: id })); const el = $('#ag-chave-txt'); el.classList.remove('oculta'); el.textContent = chave; $('#ag-ver').textContent = 'Ocultar'; toast('Nova chave gerada'); } catch (e) { erro(e); }
+        };
+      }
+      $$('#cd-aba [data-ir]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.ir; });
     } else if (aba === 'portal') {
       corpo.innerHTML = `<div class="card card-pad"><h3>Acesso do cliente ao AssisPrint ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="pt-novo">+ Criar acesso</button>' : ''}</h3>
         <p class="muted small" style="margin-top:-6px">Quem entra com estes logins vê só as impressoras de ${esc(c.nome)}: status, toner, páginas impressas e chamados. Endereço: <a class="link" href="${esc(location.origin + location.pathname)}" target="_blank">${esc(location.origin + location.pathname)}</a></p>
@@ -1066,39 +1094,16 @@ function tabelaFatura(c, cons, f, eqs = []) {
 }
 
 // ---------- instalador do agente ----------
-const nomeInstalador = (c, ext = 'ps1') => `AssisPrint-Agente-${(c.nome || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}.${ext}`;
 function salvarArquivo(blob, nome) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-// .exe: o mesmo instalador para todos, com a configuração do cliente gravada no final do arquivo
-async function baixarInstaladorExe(c) {
-  const token = chk(await sb.rpc('token_agente', { c: c.id }));
-  if (!token) throw new Error('Sem permissão para ver a chave do agente');
+// O instalador (.exe) é o mesmo para todos os clientes: na instalação ele pede a chave de instalação do cliente
+async function baixarInstaladorExe() {
   const r = await fetch('agente/AssisPrint-Agente.exe?v=' + Date.now());
   if (!r.ok) throw new Error('Não encontrei o instalador no site');
-  const config = new TextEncoder().encode('##ASSISPRINT-CONFIG##' + JSON.stringify({ url: AP_CONFIG.SUPABASE_URL, token, cliente: c.nome }));
-  salvarArquivo(new Blob([await r.arrayBuffer(), config], { type: 'application/octet-stream' }), nomeInstalador(c, 'exe'));
-  toast('Instalador baixado. Execute no computador do cliente.');
-}
-async function baixarInstalador(c) {
-  const token = chk(await sb.rpc('token_agente', { c: c.id }));
-  if (!token) throw new Error('Sem permissão para ver a chave do agente');
-  const v = Date.now();
-  const [agente, modelo] = await Promise.all([
-    fetch('agente/agente.ps1?v=' + v).then(r => { if (!r.ok) throw new Error('Não encontrei o agente no site'); return r.arrayBuffer(); }),
-    fetch('agente/instalar-modelo.ps1?v=' + v).then(r => { if (!r.ok) throw new Error('Não encontrei o modelo do instalador'); return r.text(); }),
-  ]);
-  let bytes = new Uint8Array(agente);
-  if (!(bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF)) bytes = new Uint8Array([0xEF, 0xBB, 0xBF, ...bytes]);   // UTF-8 com BOM para o PowerShell 5.1
-  let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  const nomeSeguro = c.nome.replace(/['`$"\r\n]/g, ' ');
-  const texto = modelo.replace(/^\uFEFF/, '')
-    .replaceAll('{{CLIENTE}}', nomeSeguro).replaceAll('{{URL}}', AP_CONFIG.SUPABASE_URL)
-    .replaceAll('{{TOKEN}}', token).replaceAll('{{AGENTE_BASE64}}', btoa(bin));
-  const blob = new Blob(['\uFEFF' + texto.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
-  salvarArquivo(blob, nomeInstalador(c));
-  toast('Instalador baixado. Execute no computador do cliente.');
+  salvarArquivo(new Blob([await r.arrayBuffer()], { type: 'application/octet-stream' }), 'AssisPrint-Agente.exe');
+  toast('Instalador baixado. Rode no computador do cliente e informe a chave de instalação.');
 }
 
 // ============================== Início ==============================

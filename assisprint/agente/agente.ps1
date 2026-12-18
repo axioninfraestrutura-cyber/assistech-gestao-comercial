@@ -1,4 +1,4 @@
-﻿# AssisPrint - Agente coletor de impressoras (Windows PowerShell 5.1 ou mais novo)
+﻿# AssisPrint - Agente coletor: impressoras da rede e inventário deste computador (Windows PowerShell 5.1 ou mais novo)
 # Procura impressoras na rede do cliente por SNMP (Printer-MIB, padrão de mercado), lê contador de páginas,
 # número de série, modelo, status e nível de toner, e envia para o AssisPrint.
 # Roda a cada 15 minutos pela tarefa agendada criada pelo instalador. Não precisa de nada instalado além do Windows.
@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.1.0'
+$VERSAO = '1.2.0'
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
 $LOG = Join-Path $PASTA 'agente.log'
 
@@ -289,39 +289,373 @@ function Ler-Impressora([string]$ip) {
   return $imp
 }
 
+# ============================== Inventário deste computador ==============================
+# Enviado a cada coleta: quem está usando, há quanto tempo sem mexer, rede, navegadores e uso agora (CPU, memória, disco).
+# A cada 6 horas (ou quando algo muda): hardware completo, sistema, segurança, programas e monitores ligados.
+$ARQ_ESTADO = Join-Path $PASTA 'inventario-estado.json'
+$HORAS_COMPLETO = 6
+
+function Cim([string]$classe, [string]$ns = 'root\cimv2', [string]$filtro) {
+  try {
+    if ($filtro) { return @(Get-CimInstance -Namespace $ns -ClassName $classe -Filter $filtro -OperationTimeoutSec 20 -ErrorAction Stop) }
+    return @(Get-CimInstance -Namespace $ns -ClassName $classe -OperationTimeoutSec 20 -ErrorAction Stop)
+  } catch { return @() }
+}
+function Limpo($s) {
+  if ($null -eq $s) { return $null }
+  $t = ("$s" -replace '\s+', ' ').Trim()
+  if (-not $t -or $t -match '^(To be filled by O\.?E\.?M\.?|Default string|System (Serial Number|Product Name|manufacturer)|None|0+|Not Applicable|N/?A|Invalid|Chassis Serial Number|123456789|16843009|0x0*1010101)$') { return $null }
+  return $t
+}
+function Iso($d) { if ($d) { try { return ([datetime]$d).ToUniversalTime().ToString('o') } catch { } }; return $null }
+function GB($b) { if ($b) { return [math]::Round([double]$b / 1GB, 1) }; return $null }
+function Texto-Edid($a) { if (-not $a) { return $null }; return Limpo (-join ($a | Where-Object { $_ -gt 0 } | ForEach-Object { [char][int]$_ })) }
+
+function Id-Maquina {
+  try { $g = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction Stop).MachineGuid; if ($g) { return "win:$g" } } catch { }
+  $u = (Cim Win32_ComputerSystemProduct | Select-Object -First 1).UUID
+  if ($u) { return "uuid:$u" }
+  return "nome:$env:COMPUTERNAME"
+}
+
+# Tipo pelo gabinete (SMBIOS): notebook, desktop, all-in-one, servidor, tablet
+function Tipo-Equipamento($cs, $os) {
+  if ($os.ProductType -in 2, 3) { return 'servidor' }
+  $ch = @((Cim Win32_SystemEnclosure | Select-Object -First 1).ChassisTypes)
+  foreach ($c in $ch) {
+    if ($c -in 8, 9, 10, 11, 12, 14, 18, 21, 31, 32) { return 'notebook' }
+    if ($c -eq 13) { return 'all_in_one' }
+    if ($c -eq 30) { return 'tablet' }
+    if ($c -in 17, 23, 25, 28, 29) { return 'servidor' }
+    if ($c -in 3, 4, 5, 6, 7, 15, 16, 24, 34, 35, 36) { return 'desktop' }
+  }
+  if ($cs.PCSystemType -eq 2) { return 'notebook' }
+  return 'desktop'
+}
+
+# Sessão do usuário: quem está logado, se está ativo ou bloqueado/desconectado e há quanto tempo sem mexer (quser)
+function Ler-Sessao {
+  $r = @{ usuario = $null; estado = $null; ocioso_seg = $null; logon = $null }
+  $r.usuario = Limpo (Cim Win32_ComputerSystem | Select-Object -First 1).UserName
+  $quser = Join-Path $env:WINDIR 'System32\quser.exe'
+  if (-not (Test-Path $quser)) { if ($r.usuario) { $r.estado = 'ativo' }; return $r }
+  try {
+    $linhas = @(& $quser 2>$null)
+    $melhor = $null
+    foreach ($l in ($linhas | Select-Object -Skip 1)) {
+      $p = @(($l.Substring(1).Trim()) -split '\s{2,}')
+      if ($p.Count -ge 6) { $s = @{ u = $p[0]; est = $p[3]; oc = $p[4]; lg = $p[5] } }
+      elseif ($p.Count -eq 5) { $s = @{ u = $p[0]; est = $p[2]; oc = $p[3]; lg = $p[4] } }
+      else { continue }
+      $s.ativo = $s.est -match '^(Ativo|Active|Activo)'
+      if (-not $melhor -or ($s.ativo -and -not $melhor.ativo)) { $melhor = $s }
+    }
+    if ($melhor) {
+      if (-not $r.usuario) { $r.usuario = $melhor.u }
+      $r.estado = if ($melhor.ativo) { 'ativo' } else { 'desconectado' }
+      # tempo ocioso: "." / "none" = nenhum; "5" min; "1:05" h:min; "2+03:04" dias+h:min
+      $oc = "$($melhor.oc)".Trim(); $seg = 0
+      if ($oc -match '^(\d+)\+(\d+):(\d+)$') { $seg = ([int]$Matches[1] * 1440 + [int]$Matches[2] * 60 + [int]$Matches[3]) * 60 }
+      elseif ($oc -match '^(\d+):(\d+)$') { $seg = ([int]$Matches[1] * 60 + [int]$Matches[2]) * 60 }
+      elseif ($oc -match '^\d+$') { $seg = [int]$oc * 60 }
+      $r.ocioso_seg = $seg
+      try { $r.logon = Iso ([datetime]::Parse($melhor.lg, [Globalization.CultureInfo]::CurrentCulture)) } catch { }
+    }
+  } catch { }
+  # tela bloqueada: o LogonUI roda na sessão do usuário enquanto o Windows está bloqueado
+  if ($r.estado -eq 'ativo' -and (Get-Process LogonUI -ErrorAction SilentlyContinue)) { $r.estado = 'bloqueado' }
+  return $r
+}
+
+# Pasta do perfil do usuário logado (DOMINIO\usuario ou usuario)
+function Pasta-Perfil([string]$usuario) {
+  if (-not $usuario) { return $null }
+  $nome = ($usuario -split '\\')[-1]
+  try {
+    $sid = (New-Object Security.Principal.NTAccount($usuario)).Translate([Security.Principal.SecurityIdentifier]).Value
+    $p = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
+    if ($p -and (Test-Path $p)) { return $p }
+  } catch { }
+  $p = Join-Path (Split-Path $env:PUBLIC -Parent) $nome
+  if (Test-Path $p) { return $p }
+  return $null
+}
+
+# Navegadores: versão instalada, se está aberto e quando foi usado pela última vez (horário do histórico do usuário)
+function Ler-Navegadores([string]$perfil) {
+  $pf = $env:ProgramFiles; $pf86 = ${env:ProgramFiles(x86)}
+  $lista = @(
+    @{ nome = 'Google Chrome'; proc = 'chrome'; exe = @("$pf\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$perfil\AppData\Local\Google\Chrome\Application\chrome.exe"); hist = "$perfil\AppData\Local\Google\Chrome\User Data\*\History" }
+    @{ nome = 'Microsoft Edge'; proc = 'msedge'; exe = @("$pf86\Microsoft\Edge\Application\msedge.exe", "$pf\Microsoft\Edge\Application\msedge.exe"); hist = "$perfil\AppData\Local\Microsoft\Edge\User Data\*\History" }
+    @{ nome = 'Mozilla Firefox'; proc = 'firefox'; exe = @("$pf\Mozilla Firefox\firefox.exe", "$pf86\Mozilla Firefox\firefox.exe"); hist = "$perfil\AppData\Roaming\Mozilla\Firefox\Profiles\*\places.sqlite" }
+    @{ nome = 'Brave'; proc = 'brave'; exe = @("$pf\BraveSoftware\Brave-Browser\Application\brave.exe", "$perfil\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe"); hist = "$perfil\AppData\Local\BraveSoftware\Brave-Browser\User Data\*\History" }
+    @{ nome = 'Opera'; proc = 'opera'; exe = @("$perfil\AppData\Local\Programs\Opera\opera.exe", "$pf\Opera\opera.exe"); hist = "$perfil\AppData\Roaming\Opera Software\Opera Stable\History" }
+  )
+  $saida = @(); $ultimo = $null; $ultimoNome = $null
+  foreach ($n in $lista) {
+    $exe = $n.exe | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    $uso = $null
+    if ($perfil) { $h = Get-ChildItem $n.hist -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if ($h) { $uso = $h.LastWriteTime } }
+    $aberto = [bool](Get-Process $n.proc -ErrorAction SilentlyContinue)
+    if (-not $exe -and -not $uso -and -not $aberto) { continue }
+    if ($aberto) { $uso = Get-Date }
+    $v = $null; if ($exe) { try { $v = (Get-Item $exe).VersionInfo.ProductVersion } catch { } }
+    $saida += [ordered]@{ nome = $n.nome; versao = $v; aberto = $aberto; ultimo_uso = (Iso $uso) }
+    if ($uso -and (-not $ultimo -or $uso -gt $ultimo)) { $ultimo = $uso; $ultimoNome = $n.nome }
+  }
+  return [ordered]@{ lista = $saida; ultimo_uso = (Iso $ultimo); ultimo_navegador = $ultimoNome }
+}
+
+# Programas abertos na sessão do usuário (só nomes dos aplicativos; nada do que está na tela)
+function Programas-Abertos {
+  $ignorar = 'svchost|RuntimeBroker|conhost|dllhost|sihost|ctfmon|explorer|SearchHost|StartMenuExperienceHost|ShellExperienceHost|TextInputHost|smartscreen|SecurityHealth|backgroundTaskHost|taskhostw|ApplicationFrameHost|SystemSettings|Widgets|WidgetService|LockApp|LogonUI|dwm|fontdrvhost|winlogon|csrss|powershell|PhoneExperienceHost|CrossDeviceResume|msedgewebview2|GameBar|OneDrive.Sync|crashpad|Update'
+  try {
+    $ps = Get-Process -IncludeUserName -ErrorAction Stop | Where-Object { $_.SessionId -gt 0 -and $_.UserName -and $_.UserName -notmatch '^(NT |AUTORIDADE|Window Manager|Font Driver)' -and $_.ProcessName -notmatch "^($ignorar)" }
+    return @($ps | Group-Object ProcessName | ForEach-Object {
+      $p = $_.Group | Sort-Object WorkingSet64 -Descending | Select-Object -First 1
+      $nome = $null; try { $nome = Limpo $p.MainModule.FileVersionInfo.FileDescription } catch { }
+      [pscustomobject]@{ nome = $(if ($nome) { $nome } else { $p.ProcessName }); mb = [math]::Round((($_.Group | Measure-Object WorkingSet64 -Sum).Sum) / 1MB) }
+    } | Sort-Object mb -Descending | Select-Object -First 15 | ForEach-Object { [ordered]@{ nome = $_.nome; memoria_mb = $_.mb } })
+  } catch { return @() }
+}
+
+# Rede: placa com gateway, IP, MAC, Wi-Fi (nome da rede e sinal)
+function Ler-Rede {
+  $r = [ordered]@{}
+  $cfgs = Cim Win32_NetworkAdapterConfiguration -filtro 'IPEnabled = TRUE' | Where-Object { $_.DefaultIPGateway }
+  $a = $cfgs | Sort-Object { $_.IPConnectionMetric } | Select-Object -First 1
+  if ($a) {
+    $r.ip = @($a.IPAddress | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' })[0]
+    $r.mac = $a.MACAddress; $r.gateway = @($a.DefaultIPGateway)[0]; $r.dns = @($a.DNSServerSearchOrder) -join ', '
+    $r.dhcp = [bool]$a.DHCPEnabled; $r.placa = $a.Description
+    $r.conexao = if ($a.Description -match 'Wi-?Fi|Wireless|WLAN|802\.11') { 'Wi-Fi' } else { 'Cabo' }
+    $r.dominio_dns = $a.DNSDomain
+  }
+  try {
+    $w = @(netsh.exe wlan show interfaces 2>$null)
+    $ssid = ($w | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1) -replace '^\s*SSID\s*:\s*', ''
+    $sinal = ($w | Where-Object { $_ -match '^\s*(Sinal|Signal)\s*:' } | Select-Object -First 1) -replace '^\s*(Sinal|Signal)\s*:\s*', ''
+    if ($ssid) { $r.wifi = $ssid.Trim(); $r.wifi_sinal = $sinal.Trim(); if ($r.conexao -ne 'Cabo' -or -not $a) { $r.conexao = 'Wi-Fi' } }
+  } catch { }
+  return $r
+}
+
+# Posição pelo serviço de localização do Windows (se estiver ligado); senão o AssisPrint estima pelo IP da internet
+function Ler-Localizacao {
+  try {
+    Add-Type -AssemblyName System.Device -ErrorAction Stop
+    $w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::High)
+    [void]$w.TryStart($true, [TimeSpan]::FromSeconds(5))
+    $fim = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $fim -and $w.Status -ne 'Ready') { Start-Sleep -Milliseconds 300 }
+    $l = $w.Position.Location; $w.Stop()
+    if ($l -and -not $l.IsUnknown) { return [ordered]@{ lat = $l.Latitude; lon = $l.Longitude; precisao_m = [math]::Round($l.HorizontalAccuracy) } }
+  } catch { }
+  return $null
+}
+
+# Uso agora: processador, memória, disco do sistema e bateria
+function Uso-Agora($os) {
+  $r = [ordered]@{}
+  try { $r.cpu_pct = [math]::Round(((Cim Win32_Processor) | Measure-Object LoadPercentage -Average).Average) } catch { }
+  if ($os.TotalVisibleMemorySize) { $r.ram_pct = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize)) }
+  $c = Cim Win32_LogicalDisk -filtro "DeviceID = '$($env:SystemDrive)'" | Select-Object -First 1
+  if ($c.Size) { $r.disco_livre_gb = GB $c.FreeSpace; $r.disco_total_gb = GB $c.Size; $r.disco_pct = [math]::Round(100 * (1 - $c.FreeSpace / $c.Size)) }
+  $b = Cim Win32_Battery | Select-Object -First 1
+  if ($b) { $r.bateria_pct = $b.EstimatedChargeRemaining; $r.na_tomada = $b.BatteryStatus -in 2, 6, 7, 8, 9 }
+  return $r
+}
+
+# Monitores ligados (EDID): marca, modelo, série, tamanho, ano, conexão e resolução nativa. A tela do notebook fica de fora.
+$MARCAS_PNP = @{ SAM = 'Samsung'; DEL = 'Dell'; LEN = 'Lenovo'; HWP = 'HP'; HPN = 'HP'; HPQ = 'HP'; ACI = 'ASUS'; AUS = 'ASUS'; AOC = 'AOC'; GSM = 'LG'; LGD = 'LG'; PHL = 'Philips'
+  BNQ = 'BenQ'; ACR = 'Acer'; VSC = 'ViewSonic'; SNY = 'Sony'; MSI = 'MSI'; GBT = 'Gigabyte'; PST = 'Positivo'; HKC = 'HKC'; IVM = 'Iiyama'; NEC = 'NEC'; FUS = 'Fujitsu'; MEI = 'Panasonic'; TCL = 'TCL'; XMI = 'Xiaomi'; HSD = 'Hannspree'; PNR = 'Pioneer'; MAX = 'Belinea'; CMN = 'Chimei'; AUO = 'AU Optronics'; BOE = 'BOE' }
+function Ler-Monitores {
+  $ids = Cim WmiMonitorID 'root\wmi'; $bas = Cim WmiMonitorBasicDisplayParams 'root\wmi'
+  $con = Cim WmiMonitorConnectionParams 'root\wmi'; $modos = Cim WmiMonitorListedSupportedSourceModes 'root\wmi'
+  $saida = @()
+  foreach ($m in $ids) {
+    $inst = $m.InstanceName
+    $c = $con | Where-Object InstanceName -eq $inst | Select-Object -First 1
+    $tec = if ($c) { [long]$c.VideoOutputTechnology } else { -1 }
+    if ($tec -eq 2147483648 -or $tec -eq 11 -or $tec -eq 16) { continue }   # tela embutida (notebook / all-in-one)
+    $cod = Texto-Edid $m.ManufacturerName; $modelo = Texto-Edid $m.UserFriendlyName; $serie = Texto-Edid $m.SerialNumberID; $prod = Texto-Edid $m.ProductCodeID
+    $b = $bas | Where-Object InstanceName -eq $inst | Select-Object -First 1
+    $pol = $null; if ($b -and $b.MaxHorizontalImageSize -gt 0) { $pol = [math]::Round([math]::Sqrt([math]::Pow($b.MaxHorizontalImageSize, 2) + [math]::Pow($b.MaxVerticalImageSize, 2)) / 2.54, 1) }
+    $res = $null; $md = $modos | Where-Object InstanceName -eq $inst | Select-Object -First 1
+    if ($md -and $md.MonitorSourceModes) { $pm = $md.MonitorSourceModes[[int]$md.PreferredMonitorSourceModeIndex]; if ($pm) { $res = "$($pm.HorizontalActivePixels) x $($pm.VerticalActivePixels)" } }
+    $conexao = @{ 0 = 'VGA'; 1 = 'S-Video'; 2 = 'Vídeo composto'; 4 = 'DVI'; 5 = 'HDMI'; 6 = 'LVDS'; 10 = 'DisplayPort'; 14 = 'SDI' }[[int]$tec]
+    $chave = if ($serie) { "$cod-$prod-$serie" } else { "$cod-$prod-" + ($inst -replace '^DISPLAY\\', '' -replace '_\d+$', '') }
+    $saida += [ordered]@{ chave = $chave; marca = $(if ($MARCAS_PNP[$cod]) { $MARCAS_PNP[$cod] } else { $cod }); modelo = $(if ($modelo) { $modelo } else { $prod }); serie = $serie
+      polegadas = $pol; conexao = $conexao; resolucao = $res; ano = $m.YearOfManufacture; semana = $m.WeekOfManufacture; codigo_fabricante = $cod; codigo_produto = $prod }
+  }
+  return $saida
+}
+
+function Ler-Programas {
+  $chaves = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+  Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' } | ForEach-Object { $chaves += "Registry::HKEY_USERS\$($_.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+  $vistos = @{}
+  $lista = foreach ($k in $chaves) {
+    foreach ($p in (Get-ItemProperty $k -ErrorAction SilentlyContinue)) {
+      $n = Limpo $p.DisplayName
+      if (-not $n -or $p.SystemComponent -eq 1 -or $p.ParentKeyName -or $p.ReleaseType -match 'Update|Hotfix' -or $n -match '^(Security Update|Update for|Hotfix)' -or $vistos[$n]) { continue }
+      $vistos[$n] = 1
+      $dt = $null; if ("$($p.InstallDate)" -match '^(\d{4})(\d{2})(\d{2})$') { $dt = "$($Matches[1])-$($Matches[2])-$($Matches[3])" }
+      [ordered]@{ nome = $n; versao = (Limpo $p.DisplayVersion); editora = (Limpo $p.Publisher); instalado = $dt }
+    }
+  }
+  return @($lista | Sort-Object { $_.nome } | Select-Object -First 600)
+}
+
+function Ler-Seguranca {
+  $s = [ordered]@{}
+  $av = @(Cim AntiVirusProduct 'root\SecurityCenter2')
+  $s.antivirus = @($av | ForEach-Object {
+    $st = [int]$_.productState
+    [ordered]@{ nome = $_.displayName; ligado = ((($st -shr 12) -band 0xF) -eq 1); atualizado = ((($st -shr 4) -band 0xF) -eq 0) }
+  })
+  try { $mp = Get-MpComputerStatus -ErrorAction Stop; $s.defender = [ordered]@{ ligado = $mp.AntivirusEnabled; tempo_real = $mp.RealTimeProtectionEnabled; assinatura = (Iso $mp.AntivirusSignatureLastUpdated); ultima_verificacao = (Iso $mp.QuickScanEndTime) } } catch { }
+  try { $s.firewall = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { [ordered]@{ perfil = "$($_.Name)"; ligado = [bool]$_.Enabled } }) } catch { }
+  $bl = Cim Win32_EncryptableVolume 'root\cimv2\Security\MicrosoftVolumeEncryption' -filtro "DriveLetter = '$($env:SystemDrive)'" | Select-Object -First 1
+  if ($bl) { $s.bitlocker = @{ 0 = 'Desligado'; 1 = 'Ligado'; 2 = 'Desconhecido' }[[int]$bl.ProtectionStatus] } else { $s.bitlocker = 'Não disponível' }
+  $tpm = Cim Win32_Tpm 'root\cimv2\Security\MicrosoftTpm' | Select-Object -First 1
+  if ($tpm) { $s.tpm = [ordered]@{ ligado = [bool]$tpm.IsEnabled_InitialValue; versao = (("$($tpm.SpecVersion)" -split ',')[0]).Trim() } }
+  try { $s.secure_boot = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { $s.secure_boot = $null }
+  try {
+    $hf = Get-HotFix -ErrorAction Stop | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1
+    if ($hf) { $s.ultima_atualizacao = Iso $hf.InstalledOn; $s.ultima_atualizacao_kb = $hf.HotFixID }
+  } catch { }
+  $s.reinicio_pendente = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+  $lic = Cim SoftwareLicensingProduct -filtro "ApplicationID = '55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
+  if ($lic) { $s.windows_ativado = $lic.LicenseStatus -eq 1; $s.licenca = $lic.Description }
+  return $s
+}
+
+function Ler-Inventario-Completo($cs, $os, $bios) {
+  $sp = [ordered]@{}
+  $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+  $sp.sistema = [ordered]@{ nome = $os.Caption; versao = $cv.DisplayVersion; build = "$($os.BuildNumber).$($cv.UBR)"; arquitetura = $os.OSArchitecture
+    instalado_em = (Iso $os.InstallDate); idioma = (Get-Culture).Name; dominio = $cs.Domain; em_dominio = [bool]$cs.PartOfDomain; fuso = (Get-TimeZone).DisplayName }
+  $bb = Cim Win32_BaseBoard | Select-Object -First 1
+  $sp.bios = [ordered]@{ fabricante = (Limpo $bios.Manufacturer); versao = (Limpo $bios.SMBIOSBIOSVersion); data = (Iso $bios.ReleaseDate); uefi = (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State') }
+  $sp.placa_mae = [ordered]@{ fabricante = (Limpo $bb.Manufacturer); modelo = (Limpo $bb.Product); serie = (Limpo $bb.SerialNumber) }
+  $sp.processador = @(Cim Win32_Processor | ForEach-Object { [ordered]@{ nome = (Limpo $_.Name); nucleos = $_.NumberOfCores; threads = $_.NumberOfLogicalProcessors; mhz = $_.MaxClockSpeed; soquete = $_.SocketDesignation } })
+  $tiposRam = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+  $pentes = @(Cim Win32_PhysicalMemory | ForEach-Object { [ordered]@{ slot = $_.DeviceLocator; gb = (GB $_.Capacity); tipo = $tiposRam[[int]$_.SMBIOSMemoryType]; mhz = $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }); fabricante = (Limpo $_.Manufacturer); peca = (Limpo $_.PartNumber); serie = (Limpo $_.SerialNumber) } })
+  $slots = (Cim Win32_PhysicalMemoryArray | Measure-Object MemoryDevices -Sum).Sum
+  $sp.memoria = [ordered]@{ total_gb = (GB $cs.TotalPhysicalMemory); slots = $slots; slots_livres = $(if ($slots) { [math]::Max(0, $slots - $pentes.Count) } else { $null }); pentes = $pentes }
+  $midia = @{ 3 = 'HD'; 4 = 'SSD'; 5 = 'SCM' }; $barra = @{ 7 = 'USB'; 8 = 'RAID'; 11 = 'SATA'; 17 = 'NVMe'; 10 = 'SAS'; 3 = 'ATA' }; $saude = @{ 0 = 'Boa'; 1 = 'Atenção'; 2 = 'Ruim'; 5 = 'Desconhecida' }
+  $fis = Cim MSFT_PhysicalDisk 'root\Microsoft\Windows\Storage'
+  if ($fis) { $sp.discos = @($fis | ForEach-Object { [ordered]@{ modelo = (Limpo $_.FriendlyName); gb = (GB $_.Size); tipo = $midia[[int]$_.MediaType]; interface = $barra[[int]$_.BusType]; saude = $saude[[int]$_.HealthStatus]; serie = (Limpo $_.SerialNumber) } }) }
+  else { $sp.discos = @(Cim Win32_DiskDrive | ForEach-Object { [ordered]@{ modelo = (Limpo $_.Model); gb = (GB $_.Size); interface = $_.InterfaceType; saude = $_.Status; serie = (Limpo $_.SerialNumber) } }) }
+  $sp.volumes = @(Cim Win32_LogicalDisk -filtro 'DriveType = 3' | ForEach-Object { [ordered]@{ letra = $_.DeviceID; nome = $_.VolumeName; gb = (GB $_.Size); livre_gb = (GB $_.FreeSpace); sistema_arquivos = $_.FileSystem } })
+  $sp.video = @(Cim Win32_VideoController | Where-Object { $_.Name -notmatch 'Remote|Basic Display|Mirage|Virtual' } | ForEach-Object { [ordered]@{ nome = (Limpo $_.Name); driver = $_.DriverVersion; resolucao = $(if ($_.CurrentHorizontalResolution) { "$($_.CurrentHorizontalResolution) x $($_.CurrentVerticalResolution)" } else { $null }) } })
+  $bat = Cim Win32_Battery | Select-Object -First 1
+  if ($bat) {
+    $proj = (Cim BatteryStaticData 'root\wmi' | Select-Object -First 1).DesignedCapacity; $atual = (Cim BatteryFullChargedCapacity 'root\wmi' | Select-Object -First 1).FullChargedCapacity
+    $sp.bateria = [ordered]@{ nome = (Limpo $bat.Name); saude_pct = $(if ($proj -gt 0 -and $atual -gt 0) { [math]::Min(100, [math]::Round(100 * $atual / $proj)) } else { $null }); ciclos = (Cim BatteryCycleCount 'root\wmi' | Select-Object -First 1).CycleCount; capacidade_projetada_mwh = $proj; capacidade_atual_mwh = $atual }
+  }
+  $sp.placas_rede = @(Cim Win32_NetworkAdapter -filtro 'PhysicalAdapter = TRUE' | Where-Object { $_.PNPDeviceID -notmatch '^(ROOT|SWD)\\' } | ForEach-Object { [ordered]@{ nome = (Limpo $_.Name); mac = $_.MACAddress; conectada = $_.NetConnectionStatus -eq 2; velocidade_mbps = $(if ($_.Speed -and $_.Speed -lt 1e12) { [math]::Round($_.Speed / 1e6) } else { $null }) } })
+  $sp.impressoras = @(Cim Win32_Printer | Where-Object { $_.Name -notmatch 'PDF|XPS|OneNote|Fax|Send To' } | ForEach-Object { [ordered]@{ nome = $_.Name; porta = $_.PortName; padrao = [bool]$_.Default; rede = [bool]$_.Network } })
+  $sp.seguranca = Ler-Seguranca
+  $sp.programas = Ler-Programas
+  $sp.usuarios_locais = @(Get-ChildItem (Split-Path $env:PUBLIC -Parent) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'Public', 'Default', 'Default User', 'All Users', 'Todos os Usuários', 'defaultuser0' } | Sort-Object LastWriteTime -Descending | ForEach-Object { [ordered]@{ nome = $_.Name; ultimo_uso = (Iso $_.LastWriteTime) } })
+  return $sp
+}
+
+function Enviar-Inventario {
+  $estado = @{}; if (Test-Path $ARQ_ESTADO) { try { $estado = Get-Content -Raw $ARQ_ESTADO | ConvertFrom-Json } catch { } }
+  $cs = Cim Win32_ComputerSystem | Select-Object -First 1; $os = Cim Win32_OperatingSystem | Select-Object -First 1; $bios = Cim Win32_BIOS | Select-Object -First 1
+  $csp = Cim Win32_ComputerSystemProduct | Select-Object -First 1
+  $marca = Limpo $cs.Manufacturer; $modelo = Limpo $cs.Model
+  if ($marca -match 'LENOVO' -and (Limpo $csp.Version)) { $modelo = "$(Limpo $csp.Version) ($modelo)" }
+  $marca = $marca -replace '^(Hewlett-Packard|HP Inc\.?)$', 'HP' -replace '^Dell Inc\.?$', 'Dell' -replace '^LENOVO$', 'Lenovo' -replace '^ASUSTeK.*', 'ASUS' -replace '^Acer$', 'Acer'
+  if ($marca -and $modelo) { $modelo = $modelo -replace ('^' + [regex]::Escape($marca) + '\s+'), '' }
+  $cpu = Cim Win32_Processor | Select-Object -First 1
+  $sessao = Ler-Sessao
+  $perfil = Pasta-Perfil $sessao.usuario
+  $rede = Ler-Rede
+  $disco = (Cim Win32_DiskDrive | Measure-Object Size -Sum).Sum
+
+  $pc = [ordered]@{
+    hostname = $env:COMPUTERNAME; tipo = (Tipo-Equipamento $cs $os); marca = $marca; modelo = $modelo; serie = (Limpo $bios.SerialNumber)
+    so = (("$($os.Caption) " + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion).Trim() -replace '^Microsoft ', '')
+    cpu = (Limpo $cpu.Name); ram_gb = (GB $cs.TotalPhysicalMemory); disco_gb = (GB $disco)
+    usuario = $sessao.usuario; sessao_estado = $sessao.estado; ocioso_seg = $sessao.ocioso_seg
+    ultima_atividade = $(if ($null -ne $sessao.ocioso_seg -and $sessao.estado -eq 'ativo') { Iso ((Get-Date).AddSeconds(-$sessao.ocioso_seg)) } else { $null })
+    ligado_desde = (Iso $os.LastBootUpTime); ip_local = $rede.ip; mac = $rede.mac
+    navegador = (Ler-Navegadores $perfil)
+    agora = [ordered]@{ uso = (Uso-Agora $os); rede = $rede; logon = $sessao.logon; programas_abertos = @(Programas-Abertos) }
+  }
+  $loc = Ler-Localizacao; if ($loc) { $pc.localizacao = $loc }
+
+  $ultimo = $null; if ($estado.completo_em) { try { $ultimo = [datetime]$estado.completo_em } catch { } }
+  $completo = $Testar -or -not $ultimo -or ((Get-Date) - $ultimo).TotalHours -ge $HORAS_COMPLETO -or $estado.ram_gb -ne $pc.ram_gb -or $estado.hostname -ne $pc.hostname
+  $corpo = [ordered]@{ maquina_id = (Id-Maquina); versao = $VERSAO; intervalo_min = 15; computador = $pc }
+  if ($completo) {
+    $pc.specs = Ler-Inventario-Completo $cs $os $bios
+    $mons = @(Ler-Monitores); $pc.specs.monitores = $mons.Count; $corpo.monitores = $mons
+  }
+  if ($Testar) {
+    $arq = Join-Path $env:TEMP 'assisprint-inventario-teste.json'
+    [IO.File]::WriteAllText($arq, ($corpo | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    Write-Host ''; Write-Host '--- Este computador ---'
+    Write-Host ("{0} {1} ({2})  série {3}" -f $pc.marca, $pc.modelo, $pc.tipo, $pc.serie)
+    Write-Host ("{0} · {1} · {2} GB RAM · {3} GB disco" -f $pc.so, $pc.cpu, $pc.ram_gb, $pc.disco_gb)
+    Write-Host ("Usuário: {0} ({1}, sem mexer há {2} s) · IP {3} · {4}" -f $pc.usuario, $pc.sessao_estado, $pc.ocioso_seg, $pc.ip_local, $rede.conexao)
+    Write-Host ("Navegador mais recente: {0} em {1}" -f $pc.navegador.ultimo_navegador, $pc.navegador.ultimo_uso)
+    foreach ($m in @($corpo.monitores)) { if ($m) { Write-Host ("Monitor: {0} {1} {2}`" série {3} via {4}" -f $m.marca, $m.modelo, $m.polegadas, $m.serie, $m.conexao) } }
+    Write-Host ("{0} programas instalados. Tudo o que seria enviado: {1}" -f @($pc.specs.programas).Count, $arq)
+    return
+  }
+  $json = $corpo | ConvertTo-Json -Depth 8 -Compress
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/inventario') -TimeoutSec 60 `
+    -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+  Escrever-Log ("Inventário enviado: {0} {1}{2}" -f $pc.hostname, $(if ($completo) { 'completo' } else { 'resumo' }), $(if ($completo) { ", $($r.monitores) monitor(es)" } else { $null }))
+  if ($completo) { [IO.File]::WriteAllText($ARQ_ESTADO, (@{ completo_em = (Get-Date).ToString('o'); ram_gb = $pc.ram_gb; hostname = $pc.hostname } | ConvertTo-Json)) }
+}
+
 # ============================== Execução ==============================
 try {
   if (-not (Test-Path $Config)) { throw "Arquivo de configuração não encontrado: $Config" }
   $script:cfg = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
   if (-not $script:cfg.comunidade) { $script:cfg | Add-Member comunidade 'public' -Force }
+} catch { Escrever-Log "ERRO: $($_.Exception.Message)"; if ($Testar) { throw }; exit 1 }
+$falhou = $false
 
-  $faixas = @($script:cfg.faixas | Where-Object { $_ })
-  if (-not $faixas) { $faixas = Redes-Locais }
-  $alvos = @($faixas | ForEach-Object { Expandir-Faixa $_ }) + @($script:cfg.ips | Where-Object { $_ }) | Select-Object -Unique
-  Escrever-Log "Procurando impressoras em $($alvos.Count) endereços ($($faixas -join ', '))"
-
-  $encontradas = Descobrir $alvos
-  # IPs fixos do config entram mesmo se não responderam à varredura rápida
-  $encontradas = @($encontradas + @($script:cfg.ips | Where-Object { $_ })) | Select-Object -Unique
-  $impressoras = @()
-  foreach ($ip in $encontradas) {
-    try {
-      $i = Ler-Impressora $ip
-      if ($i) { $impressoras += $i; Escrever-Log ("  {0}  {1}  série {2}  contador {3}  {4}" -f $ip, $i.modelo, $i.serie, $i.total, $i.status_texto) }
-      else { Escrever-Log "  $ip não respondeu ao SNMP" }
-    } catch { Escrever-Log "  $ip erro na leitura: $($_.Exception.Message)" }
-  }
-  Escrever-Log "$($impressoras.Count) impressora(s) lida(s)"
-
-  if ($Testar) { Write-Host ''; Write-Host 'Modo teste: nada foi enviado.'; $impressoras | ForEach-Object { [pscustomobject]$_ } | Format-Table ip, modelo, serie, total, status_texto -AutoSize; return }
-
-  $corpo = [ordered]@{ maquina = $env:COMPUTERNAME; versao = $VERSAO; impressoras = $impressoras } | ConvertTo-Json -Depth 6 -Compress
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
-    -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
-  Escrever-Log "Enviado ao AssisPrint: $($r.recebidas) recebida(s), $($r.novas) nova(s), $($r.leituras) leitura(s) gravada(s)"
-} catch {
-  Escrever-Log "ERRO: $($_.Exception.Message)"
-  if ($Testar) { throw }
-  exit 1
+# 1) Impressoras da rede (só no computador escolhido para isso; nos demais, "impressoras": false no config.json)
+if ($script:cfg.impressoras -ne $false) {
+  try {
+    $faixas = @($script:cfg.faixas | Where-Object { $_ })
+    if (-not $faixas) { $faixas = Redes-Locais }
+    $alvos = @($faixas | ForEach-Object { Expandir-Faixa $_ }) + @($script:cfg.ips | Where-Object { $_ }) | Select-Object -Unique
+    Escrever-Log "Procurando impressoras em $($alvos.Count) endereços ($($faixas -join ', '))"
+    $encontradas = Descobrir $alvos
+    # IPs fixos do config entram mesmo se não responderam à varredura rápida
+    $encontradas = @($encontradas + @($script:cfg.ips | Where-Object { $_ })) | Select-Object -Unique
+    $impressoras = @()
+    foreach ($ip in $encontradas) {
+      try {
+        $i = Ler-Impressora $ip
+        if ($i) { $impressoras += $i; Escrever-Log ("  {0}  {1}  série {2}  contador {3}  {4}" -f $ip, $i.modelo, $i.serie, $i.total, $i.status_texto) }
+        else { Escrever-Log "  $ip não respondeu ao SNMP" }
+      } catch { Escrever-Log "  $ip erro na leitura: $($_.Exception.Message)" }
+    }
+    Escrever-Log "$($impressoras.Count) impressora(s) lida(s)"
+    if ($Testar) { Write-Host ''; Write-Host 'Modo teste: nada foi enviado.'; $impressoras | ForEach-Object { [pscustomobject]$_ } | Format-Table ip, modelo, serie, total, status_texto -AutoSize }
+    else {
+      $corpo = [ordered]@{ maquina = $env:COMPUTERNAME; versao = $VERSAO; impressoras = $impressoras } | ConvertTo-Json -Depth 6 -Compress
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
+        -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+      Escrever-Log "Enviado ao AssisPrint: $($r.recebidas) recebida(s), $($r.novas) nova(s), $($r.leituras) leitura(s) gravada(s)"
+    }
+  } catch { Escrever-Log "ERRO (impressoras): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
 }
+
+# 2) Este computador e os monitores ligados nele (Meus equipamentos)
+if ($script:cfg.inventario -ne $false) {
+  try { Enviar-Inventario } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
+}
+if ($falhou) { exit 1 }
