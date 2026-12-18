@@ -317,7 +317,7 @@ const Cliente = {
     const [cAtual, cAnt] = await Promise.all([consumo(c, p.de, p.ate), consumo(c, pa.de, pa.ate)]);
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const problemas = eqs.filter(e => statusReal(e) !== 'ok').length;
-    const baixos = sups.filter(s => s.percentual !== null && s.percentual < 10).length;
+    const baixos = eqs.filter(e => (supPor[e.id] || []).some(s => s.cor && s.percentual !== null && s.percentual < 10)).length;
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Minhas impressoras')}</h1>
         <p class="muted">Período atual: ${fmtData(p.de)} a ${fmtData(p.ate)}</p></div>
@@ -325,16 +325,18 @@ const Cliente = {
       <div class="kpis ap-kpis">
         <div class="card kpi ciano"><small>Páginas no período</small><strong>${fmtNum(cAtual.total)}</strong><span>${cAtual.cor ? fmtNum(cAtual.cor) + ' coloridas · ' : ''}${cli?.franquia_pb ? 'franquia ' + fmtNum(cli.franquia_pb) + ' P&B' : 'P&B + cor'}</span></div>
         <div class="card kpi"><small>Período anterior</small><strong>${fmtNum(cAnt.total)}</strong><span>${cAnt.cor ? fmtNum(cAnt.cor) + ' coloridas' : 'páginas'}</span></div>
-        <div class="card kpi ${problemas ? 'vermelho' : 'verde'}"><small>Impressoras</small><strong>${eqs.length}</strong><span>${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div>
-        <div class="card kpi ${baixos ? 'amarelo' : ''}"><small>Toner baixo</small><strong>${baixos}</strong><span>${baixos ? 'a Assistech já foi avisada' : 'nenhum suprimento acabando'}</span></div>
+        <div class="card kpi ${problemas ? 'vermelho' : 'verde'}${problemas ? ' cl-kpi-clica' : ''}"${problemas ? ' data-kpi="atencao" title="Mostrar só as que precisam de atenção"' : ''}><small>Impressoras</small><strong>${eqs.length}</strong><span>${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div>
+        <div class="card kpi ${baixos ? 'amarelo cl-kpi-clica' : ''}"${baixos ? ' data-kpi="toner" title="Mostrar só as com toner baixo"' : ''}><small>Toner baixo</small><strong>${baixos}</strong><span>${baixos ? (baixos > 1 ? 'impressoras' : 'impressora') + ' · a Assistech já foi avisada' : 'nenhum toner acabando'}</span></div>
       </div>
-      <div class="ap-impressoras">${eqs.map(e => `
-        <a class="card ap-imp" href="#/equip?id=${e.id}">
-          <div class="ap-imp-topo"><span class="ap-imp-ico">🖨</span><div><strong>${esc(nomeEquip(e))}</strong><div class="small muted">${e.numero_ativo ? 'Ativo ' + esc(e.numero_ativo) + ' · ' : ''}${esc(e.setor || e.modelo || '')}</div></div>${seloStatus(e)}</div>
-          ${statusReal(e) !== 'ok' && e.status_texto ? `<div class="small ap-imp-aviso">${esc(e.status_texto)}</div>` : ''}
-          <div class="ap-imp-num"><div><small>Contador</small><b>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</b></div><div><small>No período</small><b>${fmtNum(cAtual.porEq[e.id]?.total)}</b></div></div>
-          ${tonersCompactos(supPor[e.id])}
-        </a>`).join('') || '<div class="card vazio">Nenhuma impressora cadastrada ainda.</div>'}</div>
+      ${eqs.length ? `<div class="card cl-barra">
+        <input type="search" id="cl-busca" placeholder="Buscar impressora, modelo, nº do ativo, série ou IP" autocomplete="off">
+        <label class="cl-campo">Setor<select id="cl-setor"></select></label>
+        <label class="cl-campo">Ordenar<select id="cl-ordem">${opcoes([{ v: 'setor', t: 'Por setor' }, { v: 'uso', t: 'Mais impressões no período' }, { v: 'toner', t: 'Menos toner primeiro' }, { v: 'nome', t: 'Nome da impressora' }], 'setor')}</select></label>
+        <div class="cl-vis" role="group" aria-label="Forma de exibir"><button type="button" data-vis="cartoes">Cartões</button><button type="button" data-vis="lista">Lista</button></div>
+        <div class="cl-chips" id="cl-chips"></div>
+      </div>` : ''}
+      <div id="cl-lista">${eqs.length ? '' : '<div class="card vazio">Nenhuma impressora cadastrada ainda.</div>'}</div>
+      ${eqs.some(e => e.setor) ? '<div class="card card-pad cl-setores-card"><h3>Páginas por setor no período</h3><div id="cl-por-setor"></div></div>' : ''}
       <div class="grid-2">
         <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
         <div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>
@@ -343,6 +345,94 @@ const Cliente = {
         </div>
       </div>`;
     $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
+    if (eqs.length) this.listaImpressoras(eqs, supPor, cAtual);
+  },
+
+  // Impressoras do cliente: agrupadas por setor, com busca, filtros e visão em cartões ou lista
+  listaImpressoras(eqs, supPor, cAtual) {
+    const st = { busca: '', setor: '', situacao: '', ordem: 'setor', vis: 'cartoes', fechados: [], ...JSON.parse(sessionStorage.getItem('ap_cl_imp') || '{}') };
+    const guardar = () => sessionStorage.setItem('ap_cl_imp', JSON.stringify(st));
+    const semSetor = 'Sem setor definido', setorDe = e => (e.setor || '').trim() || semSetor;
+    const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const paginas = e => cAtual.porEq[e.id]?.total || 0;
+    const toners = e => (supPor[e.id] || []).filter(s => s.cor && s.percentual !== null && s.percentual !== undefined);
+    const menorToner = e => Math.min(101, ...toners(e).map(s => s.percentual));
+    const tonerBaixo = e => menorToner(e) < 10;
+    const atencao = e => statusReal(e) !== 'ok';
+    const SITUACOES = [['', 'Todas'], ['ok', 'Funcionando'], ['atencao', 'Precisam de atenção'], ['toner', 'Toner baixo']];
+    const passaSituacao = (e, s = st.situacao) => !s || (s === 'ok' ? !atencao(e) && !tonerBaixo(e) : s === 'atencao' ? atencao(e) : tonerBaixo(e));
+    const setores = [...new Set(eqs.map(setorDe))].sort((a, b) => (a === semSetor) - (b === semSetor) || a.localeCompare(b, 'pt-BR'));
+    if (st.setor && !setores.includes(st.setor)) st.setor = '';
+    $('#cl-setor').innerHTML = opcoes([{ v: '', t: `Todos os setores (${setores.length})` }, ...setores.map(s => ({ v: s, t: `${s} (${eqs.filter(e => setorDe(e) === s).length})` }))], st.setor);
+    $('#cl-busca').value = st.busca; $('#cl-ordem').value = st.ordem;
+    if (setores.length < 2) $('#cl-setor').closest('label').style.display = 'none';
+
+    const NOME_COR = { preto: 'Preto', ciano: 'Ciano', magenta: 'Magenta', amarelo: 'Amarelo' };
+    const ORD_COR = ['preto', 'ciano', 'magenta', 'amarelo'];
+    const tonerHtml = e => {
+      const t = (supPor[e.id] || []).filter(s => s.cor).sort((a, b) => ORD_COR.indexOf(a.cor) - ORD_COR.indexOf(b.cor));
+      if (!t.length) return '<div class="cl-sem-toner">Nível de toner não informado</div>';
+      return `<div class="cl-toners">${t.map(s => { const p = s.percentual ?? null, ok = s.nivel === -3;
+        return `<div class="cl-tn${p !== null && p < 10 ? ' baixo' : ''}" title="${esc(s.nome || '')}">
+          <span class="cl-tn-nome"><i style="background:${COR_SUP[s.cor] || '#8a88a8'}"></i>${NOME_COR[s.cor] || esc(s.cor)}</span>
+          <span class="cl-tn-trilho"><b style="width:${p ?? (ok ? 100 : 0)}%;background:${COR_SUP[s.cor] || '#8a88a8'}"></b></span>
+          <span class="cl-tn-pct">${p !== null ? p + '%' : ok ? 'OK' : '—'}</span></div>`; }).join('')}</div>`;
+    };
+    const cartao = e => `<a class="card cl-imp${atencao(e) ? ' atencao' : ''}" href="#/equip?id=${e.id}">
+        <div class="cl-imp-topo"><div><strong>${esc(nomeEquip(e))}</strong>
+          <div class="cl-imp-sub">${[e.apelido && e.modelo && e.apelido !== e.modelo ? e.modelo : '', e.numero_ativo ? 'Ativo ' + e.numero_ativo : ''].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div>${seloStatus(e)}</div>
+        ${atencao(e) && e.status_texto ? `<div class="cl-imp-aviso">${esc(e.status_texto)}</div>` : ''}
+        <div class="cl-imp-num"><div><small>Impressas no período</small><b>${fmtNum(paginas(e))}</b></div><div><small>Contador total</small><b>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</b></div></div>
+        ${tonerHtml(e)}
+      </a>`;
+    const linha = e => `<tr data-eq="${e.id}"><td><b>${esc(nomeEquip(e))}</b><div class="small muted">${esc(e.numero_ativo ? 'Ativo ' + e.numero_ativo : e.modelo || '')}</div></td>
+        <td>${esc(setorDe(e))}</td><td>${seloStatus(e)}${atencao(e) && e.status_texto ? `<div class="small cl-imp-aviso">${esc(e.status_texto)}</div>` : ''}</td>
+        <td class="num">${fmtNum(paginas(e))}</td><td class="num">${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</td>
+        <td>${toners(e).length ? toners(e).sort((a, b) => ORD_COR.indexOf(a.cor) - ORD_COR.indexOf(b.cor)).map(s => `<span class="cl-tn-mini${s.percentual < 10 ? ' baixo' : ''}"><i style="background:${COR_SUP[s.cor]}"></i>${s.percentual}%</span>`).join('') : '<span class="muted">—</span>'}</td></tr>`;
+
+    const desenhar = () => {
+      const termo = norm(st.busca.trim());
+      const base = eqs.filter(e => (!st.setor || setorDe(e) === st.setor)
+        && (!termo || norm([e.apelido, e.modelo, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie, e.ip, e.setor].join(' ')).includes(termo)));
+      $('#cl-chips').innerHTML = SITUACOES.map(([v, t]) => { const n = base.filter(e => passaSituacao(e, v)).length;
+        return `<button type="button" data-sit="${v}" class="${st.situacao === v ? 'ativo' : ''} sit-${v || 'todas'}"${v && !n ? ' disabled' : ''}>${t} <span>${n}</span></button>`; }).join('');
+      $$('.cl-vis button').forEach(b => b.classList.toggle('ativo', b.dataset.vis === st.vis));
+      const lista = base.filter(e => passaSituacao(e)).sort((a, b) => st.ordem === 'uso' ? paginas(b) - paginas(a)
+        : st.ordem === 'toner' ? menorToner(a) - menorToner(b) : nomeEquip(a).localeCompare(nomeEquip(b), 'pt-BR', { numeric: true }));
+      const alvo = $('#cl-lista');
+      if (!lista.length) { alvo.innerHTML = `<div class="card vazio">Nenhuma impressora com esses filtros. <button class="btn-link" id="cl-limpar">Limpar filtros</button></div>`;
+        $('#cl-limpar').onclick = () => { Object.assign(st, { busca: '', setor: '', situacao: '' }); $('#cl-busca').value = ''; $('#cl-setor').value = ''; guardar(); desenhar(); }; return; }
+      const agrupar = st.ordem === 'setor' && setores.length > 1 && !st.setor;
+      const grupos = agrupar ? setores.map(s => [s, lista.filter(e => setorDe(e) === s)]).filter(([, l]) => l.length) : [[null, lista]];
+      const resumo = l => { const at = l.filter(atencao).length, tb = l.filter(tonerBaixo).length;
+        return `${l.length} impressora${l.length > 1 ? 's' : ''} · ${fmtNum(l.reduce((t, e) => t + paginas(e), 0))} páginas no período${at ? ` · <b class="cl-r-at">${at} com atenção</b>` : ''}${tb ? ` · <b class="cl-r-tb">${tb} com toner baixo</b>` : ''}`; };
+      const corpo = l => st.vis === 'lista'
+        ? `<div class="card cl-tabela-card"><table class="tabela cl-tabela${agrupar ? ' agrupada' : ''}"><thead><tr><th>Impressora</th><th>Setor</th><th>Situação</th><th class="num">No período</th><th class="num">Contador</th><th>Toner</th></tr></thead><tbody>${l.map(linha).join('')}</tbody></table></div>`
+        : `<div class="cl-grade">${l.map(cartao).join('')}</div>`;
+      alvo.innerHTML = grupos.map(([s, l]) => s === null ? corpo(l) : `
+        <details class="cl-grupo" data-setor="${esc(s)}"${st.fechados.includes(s) ? '' : ' open'}>
+          <summary><span class="cl-grupo-nome">${esc(s)}</span><span class="cl-grupo-resumo">${resumo(l)}</span></summary>${corpo(l)}</details>`).join('');
+      if (!agrupar && (st.setor || st.ordem !== 'setor')) alvo.insertAdjacentHTML('afterbegin', `<div class="cl-resumo-unico">${st.setor ? '<b>' + esc(st.setor) + '</b> · ' : ''}${resumo(lista)}</div>`);
+      $$('.cl-grupo', alvo).forEach(d => d.ontoggle = () => { const s = d.dataset.setor; st.fechados = st.fechados.filter(x => x !== s); if (!d.open) st.fechados.push(s); guardar(); });
+      $$('tr[data-eq]', alvo).forEach(tr => tr.onclick = () => { location.hash = '#/equip?id=' + tr.dataset.eq; });
+    };
+    // páginas por setor (barras)
+    if ($('#cl-por-setor')) {
+      const tot = setores.map(s => [s, eqs.filter(e => setorDe(e) === s).reduce((t, e) => t + paginas(e), 0)]).sort((a, b) => b[1] - a[1]);
+      const max = Math.max(1, ...tot.map(x => x[1]));
+      $('#cl-por-setor').innerHTML = tot.map(([s, n]) => `<button type="button" class="cl-ps" data-setor="${esc(s)}"><span class="cl-ps-nome">${esc(s)}</span>
+        <span class="cl-ps-trilho"><b style="width:${Math.round(n / max * 100)}%"></b></span><span class="cl-ps-num">${fmtNum(n)}</span></button>`).join('');
+      $$('.cl-ps').forEach(b => b.onclick = () => { st.setor = b.dataset.setor; $('#cl-setor').value = st.setor; guardar(); desenhar(); $('.cl-barra').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    }
+    let quadro = 0;
+    $('#cl-busca').oninput = ev => { cancelAnimationFrame(quadro); quadro = requestAnimationFrame(() => { st.busca = ev.target.value; guardar(); desenhar(); }); };
+    $('#cl-setor').onchange = ev => { st.setor = ev.target.value; guardar(); desenhar(); };
+    $('#cl-ordem').onchange = ev => { st.ordem = ev.target.value; guardar(); desenhar(); };
+    $('#cl-chips').onclick = ev => { const b = ev.target.closest('[data-sit]'); if (!b) return; st.situacao = b.dataset.sit; guardar(); desenhar(); };
+    $$('.cl-vis button').forEach(b => b.onclick = () => { st.vis = b.dataset.vis; guardar(); desenhar(); });
+    // os quadros do topo também filtram
+    $$('.ap-kpis [data-kpi]').forEach(k => k.onclick = () => { st.situacao = st.situacao === k.dataset.kpi ? '' : k.dataset.kpi; guardar(); desenhar(); $('.cl-barra').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    desenhar();
   },
 
   // Consumo e fatura do cliente: por mês de faturamento (com a fatura) ou por datas escolhidas (só consumo)
