@@ -375,8 +375,8 @@ const Cliente = {
     const deTxt = sessionStorage.getItem('ap_cf_de') || iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ateTxt = sessionStorage.getItem('ap_cf_ate') || iso(hoje);
     const per = modo === 'mes' ? periodoMes(ano, mes, dia) : { de: new Date(deTxt + 'T00:00:00'), ate: new Date(ateTxt + 'T23:59:59') };
     if (per.ate < per.de) throw new Error('A data final é antes da data inicial.');
-    const [eqs, cons, meses] = await Promise.all([
-      sb.from('equipamentos').select('*').eq('cliente_id', c).order('apelido').then(chk), consumo(c, per.de, per.ate), graficoCliente(c, 12)]);
+    const [eqs, cons, mensal] = await Promise.all([
+      sb.from('equipamentos').select('*').eq('cliente_id', c).order('apelido').then(chk), consumo(c, per.de, per.ate), mensalPorEq(c)]);
     const visiveis = eqs.filter(e => e.ativo || cons.porEq[e.id]?.total);
     const fat = modo === 'mes' ? calcularFatura(cli, cons, eqs) : null;
     const porPag = cli.modalidade === 'pagina';
@@ -402,23 +402,72 @@ const Cliente = {
         : `<div class="card kpi"><small>Total de páginas</small><strong>${fmtNum(cons.total)}</strong><span>${Math.max(1, Math.round((per.ate - per.de) / 864e5))} dias</span></div>
         <div class="card kpi"><small>Média por dia</small><strong>${fmtNum(Math.round(cons.total / Math.max(1, Math.round((per.ate - per.de) / 864e5))))}</strong><span>páginas</span></div>`}
       </div>
+      <div class="card card-pad ap-sel-imp" id="cons-imp"></div>
       <div class="grid-2">
         ${fat ? `<div class="card card-pad"><h3>Fatura de ${esc(nomeMes(ano, mes))}</h3>${tabelaFatura(cli, cons, fat, eqs)}
           <p class="small muted" style="margin:10px 0 0">${porPag ? 'Sem franquia: cada página impressa é cobrada pelo preço do contrato.' : 'A franquia é cobrada inteira no mês; as páginas que passarem dela saem pelo preço excedente.'} Valores sujeitos à conferência da Assistech na emissão da nota.</p></div>`
         : `<div class="card card-pad"><h3>Período escolhido</h3><p>${fmtData(per.de)} a ${fmtData(per.ate)}</p>
           <p class="small muted">A fatura é fechada por mês de faturamento (todo dia ${dia}). Para ver os valores, escolha <b>Mês de faturamento</b>.</p></div>`}
-        <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
+        <div class="card card-pad" id="cons-grafico"></div>
       </div>
-      <div class="card">${tabelaConsumo(visiveis, cons)}</div>`;
+      <div class="card" id="cons-tabela"></div>`;
+    ligarFiltroImpressoras({ chave: c, eqs: visiveis, cons, mensal, csv: '#cf-csv', csvNome: `consumo-${iso(per.de)}-a-${iso(per.ate)}.csv` });
     $$('#cf-modo button').forEach(b => b.onclick = () => { sessionStorage.setItem('ap_cf_modo', b.dataset.modo); App.navegar(true); });
     if (modo === 'mes') $('#cf-mes').onchange = ev => { sessionStorage.setItem('ap_cf_mes', ev.target.value); App.navegar(true); };
     else {
       $('#cf-aplicar').onclick = () => { if (!$('#cf-de').value || !$('#cf-ate').value) return toast('Informe as duas datas'); sessionStorage.setItem('ap_cf_de', $('#cf-de').value); sessionStorage.setItem('ap_cf_ate', $('#cf-ate').value); App.navegar(true); };
       $$('[data-dias]').forEach(b => b.onclick = () => { sessionStorage.setItem('ap_cf_de', iso(new Date(Date.now() - (+b.dataset.dias - 1) * 864e5))); sessionStorage.setItem('ap_cf_ate', iso(hoje)); App.navegar(true); });
     }
-    $('#cf-csv').onclick = () => baixarCSV(`consumo-${iso(per.de)}-a-${iso(per.ate)}.csv`, linhasConsumoCSV(visiveis, cons));
   },
 };
+
+// Páginas por mês separadas por impressora (para o gráfico com filtro)
+async function mensalPorEq(c, meses = 12) { return chk(await sb.rpc('consumo_mensal_eq', { c, meses })); }
+function montarMeses(linhas, sel) {
+  const por = {}, todos = [...new Set(linhas.map(x => x.mes))].sort();
+  for (const x of linhas) {
+    if (sel && !sel.has(x.equipamento_id)) continue;
+    const s = separar(x), m = (por[x.mes] ||= { total: 0, pb: 0, cor: 0 });
+    m.total += s.total; m.pb += s.pb; m.cor += s.cor;
+  }
+  return todos.map(mes => { const d = new Date(mes + 'T12:00:00');
+    return { ...(por[mes] || { total: 0, pb: 0, cor: 0 }), rotulo: nomeMes(d.getFullYear(), d.getMonth()), curto: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + String(d.getFullYear()).slice(2) }; });
+}
+
+// Filtro de marcar impressoras: atualiza resumo, gráfico, tabela e CSV sem recarregar a página.
+// A seleção fica guardada por cliente enquanto a aba do navegador estiver aberta.
+function ligarFiltroImpressoras({ chave, eqs, cons, mensal, csv, csvNome }) {
+  const k = 'ap_sel_imp_' + chave;
+  let sel = null;   // null = todas
+  try { const a = JSON.parse(sessionStorage.getItem(k) || 'null'); if (Array.isArray(a)) { const s = new Set(a.filter(id => eqs.some(e => e.id === id))); if (s.size && s.size < eqs.length) sel = s; } } catch { /* seleção inválida: todas */ }
+  const escolhidas = () => sel ? eqs.filter(e => sel.has(e.id)) : eqs;
+  const desenhar = () => {
+    const lista = escolhidas(), soma = lista.reduce((t, e) => { const x = cons.porEq[e.id] || {}; return { pb: t.pb + (x.pb || 0), cor: t.cor + (x.cor || 0), total: t.total + (x.total || 0) }; }, { pb: 0, cor: 0, total: 0 });
+    const parcial = { porEq: cons.porEq, ...soma };
+    $('#cons-imp').innerHTML = eqs.length < 2 && !sel ? `<div class="small muted">Impressora: <b>${esc(eqs[0] ? [eqs[0].numero_ativo && 'Ativo ' + eqs[0].numero_ativo, nomeEquip(eqs[0])].filter(Boolean).join(' · ') : '—')}</b> · ${fmtNum(soma.total)} páginas no período</div>` : `
+      <div class="ap-sel-topo"><b>Ver consumo por impressora</b><span class="small muted">Marque as impressoras para filtrar o gráfico e a tabela.</span></div>
+      <div class="ap-chips">
+        <label class="ap-chip ${!sel ? 'ativo' : ''}"><input type="checkbox" data-todas ${!sel ? 'checked' : ''}> Todas (${eqs.length})</label>
+        ${eqs.map(e => { const on = !sel || sel.has(e.id); return `<label class="ap-chip ${on ? 'ativo' : ''}"><input type="checkbox" value="${e.id}" ${on ? 'checked' : ''}>
+          ${e.numero_ativo ? `<b>${esc(e.numero_ativo)}</b> · ` : ''}${esc(nomeEquip(e))}${e.setor ? ` <span class="muted">· ${esc(e.setor)}</span>` : ''} <span class="ap-chip-num">${fmtNum(cons.porEq[e.id]?.total)}</span></label>`; }).join('')}
+      </div>
+      <div class="small ap-sel-resumo">${sel ? `Mostrando <b>${lista.length} de ${eqs.length}</b> impressoras: ` : 'Todas as impressoras: '}<b>${fmtNum(soma.pb)}</b> P&B · <b>${fmtNum(soma.cor)}</b> coloridas · <b>${fmtNum(soma.total)}</b> páginas no período</div>`;
+    $('#cons-grafico').innerHTML = `<h3>Páginas por mês${sel ? ' <span class="ap-ativo">filtrado</span>' : ''} <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(montarMeses(mensal, sel))}`;
+    $('#cons-tabela').innerHTML = tabelaConsumo(lista, parcial);
+    $$('#cons-imp input[type=checkbox]').forEach(cb => cb.onchange = () => {
+      if (cb.hasAttribute('data-todas')) sel = null;
+      else {
+        const s = new Set(sel || eqs.map(e => e.id));
+        if (cb.checked) s.add(+cb.value); else s.delete(+cb.value);
+        sel = s.size && s.size < eqs.length ? s : null;   // nenhuma ou todas marcadas = todas
+      }
+      sessionStorage.setItem(k, JSON.stringify(sel ? [...sel] : null));
+      desenhar();
+    });
+  };
+  desenhar();
+  if (csv) $(csv).onclick = () => baixarCSV(csvNome, linhasConsumoCSV(escolhidas(), cons));
+}
 
 // Tabela de páginas por impressora no período (equipe e cliente)
 function tabelaConsumo(eqs, cons) {
@@ -562,7 +611,7 @@ const Equipe = {
     const hoje = new Date();
     const mesSel = sessionStorage.getItem('ap_cli_mes') || mesAtual(); const [ano, mes] = lerMes(mesSel);
     const per = periodoMes(ano, mes, c.dia_fechamento);
-    const [cons, meses] = await Promise.all([consumo(id, per.de, per.ate), graficoCliente(id, 12)]);
+    const [cons, mensal] = await Promise.all([consumo(id, per.de, per.ate), aba === 'consumo' ? mensalPorEq(id) : []]);
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
     const abas = [['equipamentos', `Impressoras (${eqs.length})`], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
@@ -589,13 +638,14 @@ const Equipe = {
     } else if (aba === 'consumo') {
       corpo.innerHTML = `
         <div class="barra-filtros">Período de faturamento: ${seletorMes('cd-mes', mesSel)} <span class="muted small">${fmtData(per.de)} a ${fmtData(per.ate)} (fecha todo dia ${c.dia_fechamento})</span><span class="espaco"></span><button class="btn btn-sm" id="cd-csv">⇩ Exportar CSV</button></div>
+        <div class="card card-pad ap-sel-imp" id="cons-imp"></div>
         <div class="grid-2">
           <div class="card card-pad"><h3>Fatura do período</h3>${tabelaFatura(c, cons, fat, eqs)}</div>
-          <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
+          <div class="card card-pad" id="cons-grafico"></div>
         </div>
-        <div class="card">${tabelaConsumo(eqs, cons)}</div>`;
+        <div class="card" id="cons-tabela"></div>`;
       $('#cd-mes').onchange = ev => { sessionStorage.setItem('ap_cli_mes', ev.target.value); App.navegar(true); };
-      $('#cd-csv').onclick = () => baixarCSV(`consumo-${c.nome.replace(/\W+/g, '-')}-${ano}-${String(mes + 1).padStart(2, '0')}.csv`, linhasConsumoCSV(eqs, cons));
+      ligarFiltroImpressoras({ chave: id, eqs, cons, mensal, csv: '#cd-csv', csvNome: `consumo-${c.nome.replace(/\W+/g, '-')}-${ano}-${String(mes + 1).padStart(2, '0')}.csv` });
     } else if (aba === 'chamados') {
       corpo.innerHTML = `<div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>#</th><th>Aberto</th><th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
         ${chs.map(ch => { const e = eqs.find(x => x.id === ch.equipamento_id); return `<tr><td>${ch.id}</td><td>${fmtDataHora(ch.created_at)}<div class="sub">${esc(ch.solicitante || '')}</div></td><td>${esc(ch.tipo)}</td>
