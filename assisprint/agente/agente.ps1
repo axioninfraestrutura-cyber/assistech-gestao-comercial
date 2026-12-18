@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.2.0'
+$VERSAO = '1.3.0'
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
 $LOG = Join-Path $PASTA 'agente.log'
 
@@ -474,6 +474,7 @@ function Ler-Monitores {
   $con = Cim WmiMonitorConnectionParams 'root\wmi'; $modos = Cim WmiMonitorListedSupportedSourceModes 'root\wmi'
   $saida = @()
   foreach ($m in $ids) {
+    if ($m.Active -eq $false) { continue }   # desligado do computador
     $inst = $m.InstanceName
     $c = $con | Where-Object InstanceName -eq $inst | Select-Object -First 1
     $tec = if ($c) { [long]$c.VideoOutputTechnology } else { -1 }
@@ -592,10 +593,15 @@ function Enviar-Inventario {
   $ultimo = $null; if ($estado.completo_em) { try { $ultimo = [datetime]$estado.completo_em } catch { } }
   $completo = $Testar -or -not $ultimo -or ((Get-Date) - $ultimo).TotalHours -ge $HORAS_COMPLETO -or $estado.ram_gb -ne $pc.ram_gb -or $estado.hostname -ne $pc.hostname
   $corpo = [ordered]@{ maquina_id = (Id-Maquina); versao = $VERSAO; intervalo_min = 15; computador = $pc }
+  # monitores: lidos a cada coleta; enviados no inventário completo ou assim que ligar/desligar algum
+  $mons = @(); try { $mons = @(Ler-Monitores) } catch { }
+  $chavesMon = (@($mons | ForEach-Object { $_.chave }) | Sort-Object) -join '|'
+  $monMudou = ($null -eq $estado.monitores) -or ($chavesMon -ne [string]$estado.monitores)   # versÃ£o antiga nÃ£o guardava: envia uma vez
   if ($completo) {
     $pc.specs = Ler-Inventario-Completo $cs $os $bios
-    $mons = @(Ler-Monitores); $pc.specs.monitores = $mons.Count; $corpo.monitores = $mons
+    $pc.specs.monitores = $mons.Count
   }
+  if ($completo -or $monMudou) { $corpo.monitores = $mons }
   if ($Testar) {
     $arq = Join-Path $env:TEMP 'assisprint-inventario-teste.json'
     [IO.File]::WriteAllText($arq, ($corpo | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
@@ -612,8 +618,10 @@ function Enviar-Inventario {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/inventario') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
-  Escrever-Log ("Inventário enviado: {0} {1}{2}" -f $pc.hostname, $(if ($completo) { 'completo' } else { 'resumo' }), $(if ($completo) { ", $($r.monitores) monitor(es)" } else { $null }))
-  if ($completo) { [IO.File]::WriteAllText($ARQ_ESTADO, (@{ completo_em = (Get-Date).ToString('o'); ram_gb = $pc.ram_gb; hostname = $pc.hostname } | ConvertTo-Json)) }
+  Escrever-Log ("Inventário enviado: {0} {1}{2}" -f $pc.hostname, $(if ($completo) { 'completo' } else { 'resumo' }), $(if ($corpo.Contains('monitores')) { ", $($r.monitores) monitor(es)" } else { $null }))
+  $novo = @{ completo_em = $estado.completo_em; ram_gb = $estado.ram_gb; hostname = $estado.hostname; monitores = $chavesMon }
+  if ($completo) { $novo.completo_em = (Get-Date).ToString('o'); $novo.ram_gb = $pc.ram_gb; $novo.hostname = $pc.hostname }
+  if ($completo -or $monMudou) { [IO.File]::WriteAllText($ARQ_ESTADO, ($novo | ConvertTo-Json)) }
 }
 
 # ============================== Execução ==============================
