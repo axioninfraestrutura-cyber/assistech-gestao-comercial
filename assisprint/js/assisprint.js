@@ -998,3 +998,21 @@ const Tema = {
   if (!data.session) Login.mostrar();
   if (/type=invite/.test(location.hash)) setTimeout(modalNovaSenha, 1200);
 })();
+
+// Atualização automática: quando sair uma versão nova do site, a página recarrega sozinha (sem precisar de Ctrl+F5)
+(() => {
+  const versao = s => (s.match(/assisprint\.js\?v=(\d+)/) || [])[1];
+  const atual = versao(document.querySelector('script[src*="assisprint.js"]')?.getAttribute('src') || '');
+  if (!atual) return;
+  let checando = false;
+  const checar = async () => {
+    if (checando || document.hidden) return; checando = true;
+    try {
+      const html = await (await fetch(location.pathname + '?nv=' + Date.now(), { cache: 'no-store' })).text(), nova = versao(html);
+      // não recarrega no meio de um formulário aberto
+      if (nova && nova !== atual) { if ($('#modal-fundo') && !$('#modal-fundo').classList.contains('hidden')) return; location.reload(); }
+    } catch { /* sem internet: tenta depois */ } finally { checando = false; }
+  };
+  checar(); setInterval(checar, 3 * 60 * 1000);
+  document.addEventListener('visibilitychange', checar);
+})();
