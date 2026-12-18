@@ -56,7 +56,12 @@ Deno.serve(async (req) => {
   const { data: cli } = await db.from("clientes").select("id, nome, ativo, token_agente").eq("id", k!.cliente_id).single();
   if (acao === "instalar" && !cli?.ativo) return json({ erro: "Cliente inativo no AssisPrint." }, 403);
 
-  await db.from("agente_eventos").insert({ cliente_id: cli!.id, acao: acao === "instalar" ? "instalado" : "removido", maquina, maquina_id: maquinaId, ip });
+  // instalação: guarda o aceite do termo de uso e privacidade (versão, quem aceitou no Windows e quando)
+  const termo = acao === "instalar" && b?.termo && typeof b.termo === "object"
+    ? `Termo de uso e privacidade v${txt(b.termo.versao, 20) ?? "?"} aceito por ${txt(b.termo.usuario, 80) ?? "?"} em ${txt(b.termo.aceito_em, 40) ?? "?"}`
+      + (b.termo.autorizado ? " (declarou estar autorizado pela empresa e que os usuários foram informados)" : "")
+    : null;
+  await db.from("agente_eventos").insert({ cliente_id: cli!.id, acao: acao === "instalar" ? "instalado" : "removido", maquina, maquina_id: maquinaId, ip, detalhe: termo });
   if (acao === "remover") {
     if (maquinaId) {
       const { data: a } = await db.from("ativos").select("id").eq("cliente_id", cli!.id).eq("maquina_id", maquinaId).maybeSingle();

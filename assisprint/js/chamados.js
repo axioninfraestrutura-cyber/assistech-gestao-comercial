@@ -241,12 +241,23 @@ const Chamados = {
       if (at) { $('#ch-at-trocar').onclick = () => { $('#ch-at').value = ''; desenharAts(); resumo(); $('#ch-at-busca').focus(); }; return; }
       if (!ativos.length) { lista.innerHTML = '<div class="muted small">Nenhum computador, notebook ou monitor cadastrado para esta empresa. Diga no texto abaixo qual é o equipamento.</div>'; return; }
       const n = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(), t = n($('#ch-at-busca').value.trim());
+      // poucos equipamentos: mostra todos; muitos: a lista só aparece ao pesquisar (ou em "Ver todos", numa caixa com rolagem)
+      const POUCOS = 5, MAX = 8, total = ativos.length;
+      if (!t && total > POUCOS && !verTodos) {
+        lista.innerHTML = `<div class="nc-ats-dica">Digite acima para encontrar entre os <b>${total}</b> equipamentos da empresa. <button type="button" class="btn-link" data-ver-todos>Ver todos</button></div>`;
+        return;
+      }
       const achados = ativos.filter(a => !t || n([a.patrimonio, a.patrimonio && 'ativo ' + a.patrimonio, nomeAtivo(a), a.hostname, a.serie, a.usuario_logado, a.responsavel, a.setor, TIPOS_ATIVO[a.tipo]].join(' ')).includes(t));
-      lista.innerHTML = achados.slice(0, 40).map(a => itemAt(a)).join('')
-        + (achados.length > 40 ? `<div class="muted small nc-ats-mais">Mostrando 40 de ${achados.length}. Digite para encontrar mais rápido.</div>` : '')
+      const mostrar = t ? achados.slice(0, MAX) : achados;
+      lista.classList.toggle('nc-ats-todos', !t && total > POUCOS);
+      lista.innerHTML = mostrar.map(a => itemAt(a)).join('')
+        + (achados.length > mostrar.length ? `<div class="muted small nc-ats-mais">E mais ${achados.length - mostrar.length}. Continue digitando para achar mais rápido.</div>` : '')
         + (!achados.length ? '<div class="muted small">Nada encontrado. Confira o nº do ativo na etiqueta do equipamento.</div>' : '');
     };
-    $('#ch-at-lista').onclick = ev => { const b = ev.target.closest('[data-at]'); if (!b) return; $('#ch-at').value = b.dataset.at; desenharAts(); resumo(); };
+    let verTodos = false;
+    $('#ch-at-lista').onclick = ev => {
+      if (ev.target.closest('[data-ver-todos]')) { verTodos = true; desenharAts(); return; }
+      const b = ev.target.closest('[data-at]'); if (!b) return; $('#ch-at').value = b.dataset.at; desenharAts(); resumo(); };
     $('#ch-at-busca').oninput = desenharAts;
     sb.from('ativos').select(ATIVO_COLS_CH).eq('cliente_id', base.cliente_id).neq('situacao', 'devolvido').then(r => {
       ativos = (r.data || []).sort((a, b) => (a.tipo === 'monitor') - (b.tipo === 'monitor') || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }));

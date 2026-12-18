@@ -1182,3 +1182,7 @@ body.vf-aberto { overflow: hidden; }
 .nc-at-escolhido .nc-at { cursor: default; }
 .nc-ats-mais { padding: 4px 2px; }
 #nv-at-campo input { margin: 6px 0 8px; }
+.nc-ats { max-height: none; overflow: visible; }
+.nc-ats.nc-ats-todos { max-height: 300px; overflow: auto; padding-right: 4px; border-radius: 10px; }
+.nc-ats-dica { font-size: 13px; color: var(--muted); padding: 10px 12px; border: 1px dashed var(--borda); border-radius: 10px; }
+.nc-ats-dica b { color: var(--titulo); }

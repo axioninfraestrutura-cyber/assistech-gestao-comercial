@@ -767,8 +767,9 @@ const Equipe = {
           <ol class="ap-passos">
             <li>Baixe o <b>instalador (.exe)</b>. É o mesmo para todos os clientes.</li>
             <li>Rode em cada computador e notebook do cliente (Windows 8, 10, 11 ou Server) e clique em <b>Sim</b> no pedido de administrador.</li>
+            <li>O assistente mostra o <b>termo de uso e privacidade (LGPD)</b>: a pessoa lê e aceita. O aceite fica registrado aqui embaixo, em "Instalações e desinstalações".</li>
             <li>Digite a <b>chave de instalação</b> deste cliente. Sem a chave certa ele não instala e não desinstala.</li>
-            <li>Responda se aquele computador também deve <b>procurar as impressoras</b> da rede: basta <b>um</b> por cliente, que fique sempre ligado.</li>
+            <li>Marque se aquele computador também deve <b>procurar as impressoras</b> da rede: basta <b>um</b> por cliente, que fique sempre ligado. Clique em <b>Instalar</b>.</li>
           </ol>
           ${ehAdmin() ? `<div class="ag-chave"><small>Chave de instalação de ${esc(c.nome)}</small>
             <div class="ag-chave-linha"><code id="ag-chave-txt" class="oculta">AP-••••-••••-••••</code>
@@ -779,7 +780,8 @@ const Equipe = {
           <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar sobre o arquivo, escolha <b>Manter</b>.</p>
           <details class="ag-mais"><summary>Instalação em vários computadores (sem perguntas)</summary>
             <p class="small">No Prompt de Comando como administrador, ou por GPO/ferramenta de acesso remoto:</p>
-            <code class="ag-cmd">AssisPrint-Agente.exe /chave AP-XXXX-XXXX-XXXX /impressoras nao /silencioso</code>
+            <code class="ag-cmd">AssisPrint-Agente.exe /silencioso /aceitar /chave AP-XXXX-XXXX-XXXX /impressoras nao</code>
+            <p class="small"><code>/aceitar</code> aceita o termo de uso e privacidade em nome da empresa (o texto pode ser salvo com <code>AssisPrint-Agente.exe /termo</code>).</p>
             <p class="small">Impressoras em outra rede/VLAN: <code>/faixas 10.0.5.1-254</code>. Para desinstalar: <b>Aplicativos instalados</b> do Windows, ou o instalador com <code>/remover</code> (pede a chave).</p></details>
         </div>
         <div class="card card-pad"><h3>Situação</h3>
