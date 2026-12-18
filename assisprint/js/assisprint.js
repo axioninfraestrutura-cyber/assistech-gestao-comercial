@@ -171,7 +171,7 @@ const App = {
     if (!Est.eu) return;
     const h = location.hash.replace(/^#\/?/, '');
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
-    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')) }
+    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')) }
       : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
@@ -184,7 +184,7 @@ const App = {
     const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;
     Est.hashAtual = location.hash;
     // no app, telas com dados guardados aparecem na hora (sem tela de "Carregando")
-    if (!silencioso && !(window.AP_APP && AppTec.dados && ['chamados', 'equipamentos', 'novo'].includes(rota))) vista().innerHTML = window.AP_APP ? '<div class="app-esqueleto"><i></i><i></i><i></i></div>' : '<div class="vazio">Carregando…</div>';
+    if (!silencioso && !(window.AP_APP && AppTec.dados && ['chamados', 'equipamentos', 'novo', 'avisos'].includes(rota))) vista().innerHTML = window.AP_APP ? '<div class="app-esqueleto"><i></i><i></i><i></i></div>' : '<div class="vazio">Carregando…</div>';
     try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); else if (window.AP_APP) window.scrollTo(0, rol[location.hash] || 0); }
     catch (e) { erro(e); if (!silencioso) vista().innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(e.message)}</div>`; }
   },

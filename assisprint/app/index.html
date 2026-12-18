@@ -14,8 +14,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../../css/style.css?v=202612190100">
-  <link rel="stylesheet" href="../css/assisprint.css?v=202612190100">
+  <link rel="stylesheet" href="../../css/style.css?v=202612190200">
+  <link rel="stylesheet" href="../css/assisprint.css?v=202612190200">
   <script>document.documentElement.dataset.tema = localStorage.getItem("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "escuro" : "claro"); window.AP_APP = true;</script>
 </head>
 <body class="ap-app">
@@ -52,6 +52,7 @@
       <div class="ap-usuario">
         <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
         <div class="ap-quem"><strong id="ap-nome"></strong><small id="ap-papel"></small></div>
+        <button class="ap-sino" id="ap-sino" aria-label="Notificações" onclick="location.hash='#/avisos'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span id="ap-sino-qtd"></span></button>
         <button class="btn btn-sm ap-sair" id="ap-sair">Sair</button>
       </div>
     </header>
@@ -62,12 +63,12 @@
   <div id="toasts" class="toasts"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="../js/config.js?v=202612190100"></script>
-  <script src="../../js/util.js?v=202612190100"></script>
-  <script src="../js/formatos.js?v=202612190100"></script>
-  <script src="../js/assisprint.js?v=202612190100"></script>
-  <script src="../js/chamados.js?v=202612190100"></script>
-  <script src="../js/app-tecnico.js?v=202612190100"></script>
+  <script src="../js/config.js?v=202612190200"></script>
+  <script src="../../js/util.js?v=202612190200"></script>
+  <script src="../js/formatos.js?v=202612190200"></script>
+  <script src="../js/assisprint.js?v=202612190200"></script>
+  <script src="../js/chamados.js?v=202612190200"></script>
+  <script src="../js/app-tecnico.js?v=202612190200"></script>
   <script>
     // instalável: registra o service worker; no Android pelo navegador mostra o link do APK
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

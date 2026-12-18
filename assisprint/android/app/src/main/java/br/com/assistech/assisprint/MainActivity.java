@@ -8,9 +8,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -29,7 +31,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private static final String URL_APP = "https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/app/";
     private static final String HOST = "axioninfraestrutura-cyber.github.io";
-    private static final int PEDIR_CAMERA = 10, ESCOLHER_ARQUIVO = 11;
+    private static final int PEDIR_CAMERA = 10, ESCOLHER_ARQUIVO = 11, PEDIR_NOTIFICACAO = 12;
 
     private WebView web;
     private PermissionRequest pedidoCamera;
@@ -63,7 +65,9 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override
-            public void onPageStarted(WebView v, String url, Bitmap icone) { erroCarregando = false; }
+            public void onPageStarted(WebView v, String url, Bitmap icone) { erroCarregando = false; paginaAtual = url; }
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean recarregou) { paginaAtual = url; }
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError e) {
                 if (req.isForMainFrame() && !erroCarregando) { erroCarregando = true; mostrarSemInternet(); }
@@ -96,7 +100,54 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (salvo != null) web.restoreState(salvo); else web.loadUrl(URL_APP);
+        // ponte com o site: notificações na barra do Android (só responde às páginas do próprio app)
+        web.addJavascriptInterface(new Ponte(), "AssisPrintNativo");
+        Avisos.criarCanal(this);
+
+        String ch = chamadoDo(getIntent());
+        if (ch != null) web.loadUrl(URL_APP + "#/chamado?id=" + ch);
+        else if (salvo != null) web.restoreState(salvo);
+        else web.loadUrl(URL_APP);
+    }
+
+    private static String chamadoDo(Intent i) {
+        String ch = i == null ? null : i.getStringExtra("chamado");
+        return ch != null && ch.matches("\\d{1,9}") ? ch : null;
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String ch = chamadoDo(i);
+        if (ch != null) web.evaluateJavascript("location.hash='#/chamado?id=" + ch + "'", null);
+    }
+
+    private volatile String paginaAtual = "";
+
+    private boolean paginaDoApp() {
+        Uri u = Uri.parse(paginaAtual == null ? "" : paginaAtual);
+        return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) && u.getPath() != null && u.getPath().contains("/assisprint/app");
+    }
+
+    /** Métodos chamados pelo site (window.AssisPrintNativo). */
+    private class Ponte {
+        @JavascriptInterface
+        public void registrar(String token, String url, String chave) {
+            if (!paginaDoApp() || token == null || token.length() < 64 || url == null || !url.startsWith("https://")) return;
+            Avisos.registrar(getApplicationContext(), token, url, chave);
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PEDIR_NOTIFICACAO));
+        }
+        @JavascriptInterface
+        public void notificar(String id, String titulo, String texto, String chamado) {
+            if (paginaDoApp()) Avisos.mostrar(getApplicationContext(), titulo, texto, chamado);
+        }
+        @JavascriptInterface
+        public void limpar(String chamado) { if (paginaDoApp()) Avisos.limpar(getApplicationContext(), chamado); }
+        @JavascriptInterface
+        public void limparTudo() { if (paginaDoApp()) Avisos.limparTudo(getApplicationContext()); }
+        @JavascriptInterface
+        public void sair() { if (paginaDoApp()) Avisos.sair(getApplicationContext()); }
     }
 
     private String BuildConfigVersao() {

@@ -264,3 +264,134 @@ if (window.AP_APP) {
   Telas.modalChamado = base => { location.hash = '#/novo' + (base?.cliente_id ? `?cli=${base.cliente_id}${base.equipamento_id ? '&eq=' + base.equipamento_id : ''}` : ''); };
   Equipe.modalChamadoEquipe = () => { location.hash = '#/novo'; };
 }
+
+// ---------- Janelas em tela cheia: botão "Voltar" no topo e o botão voltar do Android fecha a tela ----------
+if (window.AP_APP) {
+  const fundo = document.getElementById('modal-fundo');
+  let empilhada = false;
+  new MutationObserver(() => {
+    const aberta = !fundo.classList.contains('hidden');
+    if (aberta) {
+      const x = fundo.querySelector('.modal-topo [data-fechar]'); if (x && x.textContent !== '‹ Voltar') x.textContent = '‹ Voltar';
+      if (!empilhada) { history.pushState({ apTela: 1 }, ''); empilhada = true; }
+    } else if (empilhada) { empilhada = false; if (history.state?.apTela) history.back(); }
+  }).observe(fundo, { attributes: true, attributeFilter: ['class'], childList: true, subtree: false });
+  window.addEventListener('popstate', () => { if (empilhada && !fundo.classList.contains('hidden')) { empilhada = false; fecharModal(); } });
+  // confirmação: o voltar do Android cancela
+  new MutationObserver(() => {
+    const c = document.querySelector('.conf-fundo');
+    if (c && !c.dataset.pilha) { c.dataset.pilha = 1; history.pushState({ apConf: 1 }, '');
+      const voltar = () => c.isConnected && c.querySelector('[data-conf="0"]').click();
+      window.addEventListener('popstate', voltar, { once: true });
+      const obs = new MutationObserver(() => { if (!c.isConnected) { obs.disconnect(); window.removeEventListener('popstate', voltar); if (history.state?.apConf) history.back(); } });
+      obs.observe(document.body, { childList: true });
+    }
+  }).observe(document.body, { childList: true });
+}
+
+// ============================== Notificações (sino) ==============================
+// Chegam na hora pelo tempo real; no APK também vão para a barra de notificação do Android
+// (com o app fechado, o próprio celular consulta a cada ~15 min usando um código do aparelho, sem senha).
+const Avisos = {
+  lista: [], canal: null,
+  nativo: () => window.AssisPrintNativo,
+  async iniciar() {
+    const uid = Est.usuario?.id; if (!uid) return;
+    if (this.canal) sb.removeChannel(this.canal);
+    this.canal = sb.channel('avisos-' + uid)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notificacoes', filter: `user_id=eq.${uid}` }, ({ new: n }) => this.chegou(n))
+      .subscribe();
+    try { await this.carregar(); } catch (e) { console.warn('notificações', e); }
+    this.registrarAparelho(uid).catch(e => console.warn('aparelho', e));
+  },
+  async carregar() {
+    this.lista = chk(await sb.from('notificacoes').select('*').order('created_at', { ascending: false }).limit(80));
+    this.selo();
+    // o que chegou com o app fechado já foi mostrado pelo celular: não repete
+    const novas = this.lista.filter(n => !n.lida && !n.enviada);
+    if (novas.length) { novas.slice(0, 5).reverse().forEach(n => this.barra(n)); }
+  },
+  naoLidas() { return this.lista.filter(n => !n.lida).length; },
+  selo() {
+    const n = this.naoLidas(), b = document.getElementById('ap-sino-qtd');
+    if (b) b.textContent = n > 99 ? '99+' : n || '';
+    document.getElementById('ap-sino')?.classList.toggle('tem', n > 0);
+    if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  },
+  // mostra na barra de notificação (APK) ou pela notificação do navegador (app instalado pelo link)
+  barra(n) {
+    const nat = this.nativo();
+    if (nat?.notificar) nat.notificar(String(n.id), n.titulo, n.texto || '', String(n.chamado_id || ''));
+    else if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker)
+      navigator.serviceWorker.ready.then(r => r.showNotification(n.titulo, { body: n.texto || '', tag: 'ch' + n.chamado_id, renotify: true,
+        icon: 'icones/icone-192.png', data: { url: location.href.split('#')[0] + '#/chamado?id=' + n.chamado_id } })).catch(() => {});
+    else return;
+    sb.from('notificacoes').update({ enviada: true }).eq('id', n.id).then(() => {});
+  },
+  chegou(n) {
+    if (this.lista.some(x => x.id === n.id)) return;
+    this.lista.unshift(n); this.selo(); this.barra(n);
+    if (!document.hidden) toast(n.titulo);
+    if (AppTec.dados) AppTec.carregar(true).then(() => AppTec.redesenhar?.());
+    if (location.hash.startsWith('#/avisos')) this.tela();
+  },
+  async marcar(ids) {
+    ids = ids.filter(id => this.lista.find(x => x.id === id && !x.lida)); if (!ids.length) return;
+    this.lista.forEach(x => { if (ids.includes(x.id)) x.lida = true; }); this.selo();
+    await sb.from('notificacoes').update({ lida: true }).in('id', ids);
+  },
+  lerChamado(id) {
+    this.marcar(this.lista.filter(x => x.chamado_id === id && !x.lida).map(x => x.id));
+    this.nativo()?.limpar?.(String(id));
+  },
+  tela() {
+    AppTec.redesenhar = null;
+    const n = this.naoLidas(), podePedir = !this.nativo() && 'Notification' in window && Notification.permission === 'default';
+    const quando = d => { const x = new Date(d); return x.toDateString() === new Date().toDateString() ? 'Hoje, ' + x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : relativo(d); };
+    vista().innerHTML = `
+      <div class="app-cab"><h1>Notificações</h1>${n ? '<button class="btn" id="av-todas">Marcar como lidas</button>' : ''}</div>
+      ${podePedir ? '<button class="btn btn-primario app-largo" id="av-permitir">Receber avisos na barra de notificação</button>' : ''}
+      <div class="app-cartoes" id="av-lista">${this.lista.map(a => `
+        <article class="app-card av-item${a.lida ? '' : ' nao-lida'}" data-av="${a.id}" data-ch="${a.chamado_id || ''}">
+          <div class="app-card-topo"><span class="av-tipo av-${a.tipo}">${a.tipo === 'novo' ? 'Novo chamado' : a.tipo === 'transferido' ? 'Transferência' : 'Atualização'}</span><span class="app-info">${quando(a.created_at)}</span></div>
+          <div class="app-empresa">${esc(a.titulo)}</div>
+          ${a.texto ? `<div class="app-info">${esc(a.texto)}</div>` : ''}
+        </article>`).join('') || '<div class="app-vazio">Nenhuma notificação por enquanto. Você será avisado quando um chamado for transferido para você ou receber uma atualização.</div>'}</div>`;
+    if ($('#av-todas')) $('#av-todas').onclick = () => { this.marcar(this.lista.map(x => x.id)); this.nativo()?.limparTudo?.(); this.tela(); };
+    if ($('#av-permitir')) $('#av-permitir').onclick = async () => { await Notification.requestPermission(); this.tela(); };
+    $('#av-lista').onclick = ev => {
+      const c = ev.target.closest('.av-item'); if (!c) return;
+      this.marcar([+c.dataset.av]);
+      if (c.dataset.ch) location.hash = '#/chamado?id=' + c.dataset.ch;
+    };
+  },
+  // APK: o celular recebe um código próprio (não é a senha) para buscar avisos com o app fechado
+  async registrarAparelho(uid) {
+    const nat = this.nativo(); if (!nat?.registrar) return;
+    let salvo = null; try { salvo = JSON.parse(localStorage.getItem('ap_aparelho') || 'null'); } catch {}
+    if (salvo?.uid !== uid) {
+      if (salvo?.token) await sb.rpc('remover_dispositivo', { p_token: salvo.token });
+      const token = chk(await sb.rpc('registrar_dispositivo'));
+      salvo = { uid, token }; localStorage.setItem('ap_aparelho', JSON.stringify(salvo));
+    }
+    nat.registrar(salvo.token, AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
+  },
+  async sair() {
+    if (this.canal) { sb.removeChannel(this.canal); this.canal = null; }
+    this.lista = []; this.selo();
+    let salvo = null; try { salvo = JSON.parse(localStorage.getItem('ap_aparelho') || 'null'); } catch {}
+    localStorage.removeItem('ap_aparelho');
+    this.nativo()?.sair?.();
+    if (salvo?.token) await sb.rpc('remover_dispositivo', { p_token: salvo.token });
+  },
+};
+
+if (window.AP_APP) {
+  const tempoRealOrig = App.tempoReal.bind(App);
+  App.tempoReal = function () { tempoRealOrig(); Avisos.iniciar(); };
+  const detalheOrig = Chamados.detalhe.bind(Chamados);
+  Chamados.detalhe = async id => { await detalheOrig(id); Avisos.lerChamado(id); };
+  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') Avisos.sair(); });
+  // volta ao app (tela desbloqueada): confere se chegou algo enquanto o tempo real estava parado
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Est.usuario) Avisos.carregar().catch(() => {}); });
+}

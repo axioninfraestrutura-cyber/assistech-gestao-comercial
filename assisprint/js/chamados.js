@@ -196,6 +196,29 @@ const Chamados = {
       toast(`Você está atendendo o chamado ${numCh(ch.id)}`); App.navegar(true);
     } catch (e) { erro(e); }
   },
+  // Passa o chamado para outro técnico; ele recebe uma notificação (sino e barra do celular).
+  async transferir(ch) {
+    try {
+      const us = chk(await sb.from('usuarios').select('user_id,nome,papel').eq('ativo', true).in('papel', ['admin', 'tecnico']).order('nome'))
+        .filter(u => u.user_id !== ch.atendente_id);
+      if (!us.length) return toast('Não há outro técnico cadastrado para receber o chamado.', 'erro');
+      abrirModal(`Transferir chamado ${numCh(ch.id)}`, `
+        <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai assumir; a pessoa recebe uma notificação.</p>
+        <div class="tr-lista">${us.map((u, i) => `<label class="tr-op"><input type="radio" name="tr-u" value="${u.user_id}"${i === 0 && us.length === 1 ? ' checked' : ''}>
+          <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${u.papel === 'admin' ? 'administrador' : 'técnico'}</small></span></label>`).join('')}</div>
+        <label class="campo" style="margin-top:14px">Recado para o técnico (opcional)<textarea id="tr-obs" rows="3" placeholder="Ex.: cliente pediu visita à tarde."></textarea></label>`, {
+        salvar: 'Transferir',
+        onSalvar: async m => {
+          const id = $('input[name="tr-u"]:checked', m)?.value; if (!id) throw new Error('Escolha o técnico.');
+          const u = us.find(x => x.user_id === id), obs = $('#tr-obs', m).value.trim();
+          chk(await sb.from('chamados').update({ atendente_id: u.user_id, atendente_nome: u.nome, status: 'Em atendimento',
+            atendimento_em: ch.atendimento_em || new Date().toISOString() }).eq('id', ch.id));
+          if (obs) chk(await sb.from('chamado_eventos').insert({ chamado_id: ch.id, tipo: 'nota', texto: 'Recado na transferência: ' + obs, fotos: [], autor_id: Est.usuario.id }));
+          toast(`Chamado ${numCh(ch.id)} transferido para ${u.nome}`); App.navegar(true);
+        },
+      });
+    } catch (e) { erro(e); }
+  },
   finalizar(ch) {
     abrirModal(`Finalizar chamado ${numCh(ch.id)}`, `<p style="margin:0 0 4px"><b>${esc(ch.tipo)}</b> · ${esc(ch.descricao || '')}</p>
       <p class="small muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Atendido por ' + esc(ch.atendente_nome) + ' · ' : ''}aberto ${relativo(ch.created_at)}</p>
@@ -472,7 +495,7 @@ Chamados.detalhe = async function (id) {
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
       <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? '<button class="btn btn-primario" id="cd-atender">Atender</button>'
-        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : ''}</div></div>
+        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Transferir</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : ''}</div></div>
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
@@ -516,5 +539,6 @@ Chamados.detalhe = async function (id) {
   };
   if ($('#cd-atender')) $('#cd-atender').onclick = () => Chamados.atender(ch);
   if ($('#cd-finalizar')) $('#cd-finalizar').onclick = () => Chamados.finalizar(ch);
+  if ($('#cd-transferir')) $('#cd-transferir').onclick = () => Chamados.transferir(ch);
   if ($('#cd-editar')) $('#cd-editar').onclick = () => Chamados.editar(ch);
 };
