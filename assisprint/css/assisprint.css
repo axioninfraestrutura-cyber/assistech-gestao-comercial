@@ -132,3 +132,17 @@ tr.inativo { opacity: .5; }
 .ap-seg button.ativo b { color: var(--roxo, #4A1FE0); }
 .ap-resumo-contrato { padding: 10px 14px; border-radius: 10px; background: rgba(0, 174, 239, .08); border: 1px solid rgba(0, 174, 239, .3); font-size: 13px; line-height: 1.5; }
 .ap-resumo-contrato .muted { display: block; font-size: 12px; }
+
+/* número do ativo (patrimônio) */
+.ap-ativo { display: inline-block; vertical-align: middle; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+  background: var(--roxo-claro, #EEEAFD); color: var(--roxo, #4A1FE0); letter-spacing: .2px; }
+
+/* portal do cliente: filtro do consumo e fatura */
+.ap-filtro-datas { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end; margin-bottom: 14px; }
+.ap-seg-mini { margin: 0; min-width: 360px; flex: 0 1 440px; align-self: center; }
+.ap-seg-mini button { padding: 8px 12px; }
+.ap-filtro-campos { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; flex: 1 1 320px; }
+.ap-filtro-campos .campo { margin: 0; min-width: 150px; }
+.ap-filtro-campos > .muted { padding-bottom: 10px; }
+.ap-atalhos { display: flex; gap: 6px; padding-bottom: 4px; }
+@media (max-width: 640px) { .ap-seg-mini { min-width: 0; flex-basis: 100%; } .ap-filtro-campos .campo { flex: 1 1 130px; min-width: 0; } }
