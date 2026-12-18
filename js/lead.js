@@ -237,6 +237,7 @@ const Lead = {
         this.recarregar();
       }
     });
+    this.ligarCnpj();
   },
   formDados(l = {}) {
     return `<div class="grid-form">
@@ -266,6 +267,60 @@ const Lead = {
       site: v('dd-site'), bairro: v('dd-bairro'), cidade: v('dd-cidade'), endereco: v('dd-endereco'), oportunidade: v('dd-oportunidade'), observacoes: v('dd-obs') };
     if (!r.empresa) throw new Error('Informe o nome da empresa');
     return r;
+  },
+
+  // Ao digitar um CNPJ completo e válido, busca na Receita (BrasilAPI) e preenche os campos vazios do formulário.
+  // Guarda os dados da Receita (rf_*) em this.receitaCnpj para o cadastro já salvar com a nota calculada.
+  ligarCnpj() {
+    const campo = $('#dd-cnpj'); if (!campo) return;
+    this.receitaCnpj = null;
+    campo.placeholder = '00.000.000/0000-00'; campo.inputMode = 'numeric'; campo.maxLength = 18;
+    campo.closest('label').insertAdjacentHTML('beforeend', '<small class="cnpj-status" id="dd-cnpj-status">Digite o CNPJ e os dados da empresa são preenchidos automaticamente.</small>');
+    const status = (txt, tipo = '') => { const s = $('#dd-cnpj-status'); if (s) { s.className = 'cnpj-status ' + tipo; s.innerHTML = txt; } };
+    const titulo = s => String(s || '').toLowerCase().replace(/(^|[\s/(-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(De|Da|Do|Das|Dos|E)\b/g, w => w.toLowerCase());
+    const fone = t => { const d = String(t || '').replace(/\D/g, ''); return d.length === 10 ? d.replace(/^(\d{2})(\d{4})(\d{4})$/, '($1) $2-$3') : d.length === 11 ? d.replace(/^(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3') : ''; };
+    const preencher = (id, valor, forcar = false) => { const el = $('#' + id); if (!el || !valor) return false; if (el.value.trim() && !forcar) return false; el.value = valor; el.classList.add('cnpj-preenchido'); setTimeout(() => el.classList.remove('cnpj-preenchido'), 1600); return true; };
+    let ultimo = '', seq = 0;
+    const consultar = async () => {
+      const d = campo.value.replace(/\D/g, '');
+      if (d.length < 14) { if (d.length) status(`Faltam ${14 - d.length} dígitos.`); else status('Digite o CNPJ e os dados da empresa são preenchidos automaticamente.'); ultimo = ''; return; }
+      if (d === ultimo) return;
+      if (cnpjComDv(d.slice(0, 12)) !== d) { status('CNPJ inválido: confira os números.', 'erro'); ultimo = ''; return; }
+      ultimo = d; const minha = ++seq;
+      status('<span class="cnpj-girando"></span>Buscando os dados na Receita…', 'buscando');
+      try {
+        const [r, dup] = await Promise.all([
+          fetch('https://brasilapi.com.br/api/cnpj/v1/' + d).then(async x => { if (x.status === 404) throw new Error('CNPJ não encontrado na Receita.'); if (!x.ok) throw new Error('Consulta da Receita indisponível agora (' + x.status + '). Preencha manualmente.'); return x.json(); }),
+          sb.from('leads').select('id,empresa').eq('cnpj', campo.value.trim()).limit(1).then(x => x.data || []).catch(() => []),
+        ]);
+        if (minha !== seq) return;
+        const ender = [titulo([r.descricao_tipo_de_logradouro, r.logradouro].filter(Boolean).join(' ')), r.numero && r.numero !== 'S/N' ? r.numero : r.numero ? 's/n' : '', titulo(r.complemento), r.cep ? 'CEP ' + String(r.cep).replace(/^(\d{5})(\d{3})$/, '$1-$2') : ''].filter(Boolean).join(', ');
+        const cidadeAtual = $('#dd-cidade')?.value.trim();
+        const n = [
+          preencher('dd-empresa', r.razao_social),
+          preencher('dd-fantasia', titulo(r.nome_fantasia)),
+          preencher('dd-segmento', r.cnae_fiscal_descricao),
+          preencher('dd-telefone', fone(r.ddd_telefone_1)),
+          preencher('dd-email', String(r.email || '').toLowerCase()),
+          preencher('dd-bairro', titulo(r.bairro)),
+          preencher('dd-cidade', r.municipio ? titulo(r.municipio) + '/' + r.uf : '', !cidadeAtual || cidadeAtual === 'Manaus/AM'),
+          preencher('dd-endereco', ender),
+        ].filter(Boolean).length;
+        this.receitaCnpj = { cnpj: d, dados: await buscarReceitaDeJson(r) };
+        const sit = r.descricao_situacao_cadastral || '';
+        const aviso = sit && sit.toUpperCase() !== 'ATIVA' ? ` · <b>Atenção: situação ${esc(sit)}</b>` : '';
+        const dupTxt = dup.length ? ` · <b>Já existe um lead com este CNPJ: ${esc(dup[0].empresa)}</b>` : '';
+        status(`<b>${esc(titulo(r.nome_fantasia) || r.razao_social)}</b> · ${n ? n + ' campo' + (n > 1 ? 's preenchidos' : ' preenchido') : 'campos já estavam preenchidos'}${sit ? ' · ' + esc(titulo(sit)) : ''}${aviso}${dupTxt}`, aviso || dupTxt ? 'alerta' : 'ok');
+      } catch (e) { if (minha === seq) { status(esc(e.message || 'Não consegui consultar a Receita.'), 'erro'); ultimo = ''; } }
+    };
+    campo.addEventListener('input', () => {
+      // máscara 00.000.000/0000-00
+      const d = campo.value.replace(/\D/g, '').slice(0, 14);
+      const m = d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
+      if (campo.value !== m) campo.value = m;
+      consultar();
+    });
+    if (campo.value.replace(/\D/g, '').length === 14) ultimo = campo.value.replace(/\D/g, '');   // ao editar, não consulta de novo sem mudar
   },
 
   async mudarEtapa(etapa) {
@@ -428,6 +483,10 @@ const Lead = {
       salvar: 'Cadastrar lead',
       onSalvar: async () => {
         const r = this.lerDados();
+        const dg = (r.cnpj || '').replace(/\D/g, '');
+        if (dg && dg.length !== 14) throw new Error('O CNPJ precisa ter 14 dígitos');
+        if (dg) r.cnpj = dg.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+        if (dg && this.receitaCnpj?.cnpj === dg) { Object.assign(r, this.receitaCnpj.dados); if (r.rf_mei) Object.assign(r, { qtd_filiais: 0, filiais_consultado_em: new Date().toISOString() }); }
         r.etapa = $('#nv-etapa').value; r.prioridade = $('#nv-prio').value; r.base_origem = 'Cadastro manual';
         r.responsavel_id = Estado.usuario.id;
         const { count } = await sb.from('leads').select('id', { count: 'exact', head: true }).ilike('empresa', r.empresa);
@@ -437,5 +496,6 @@ const Lead = {
         return false;
       }
     });
+    this.ligarCnpj(); $('#dd-cnpj').focus();
   }
 };

@@ -190,7 +190,10 @@ async function buscarReceita(cnpj) {
   const r = await fetch('https://brasilapi.com.br/api/cnpj/v1/' + d);
   if (r.status === 404) throw new Error('CNPJ não encontrado na Receita');
   if (!r.ok) throw new Error('consulta indisponível (' + r.status + ')');
-  const j = await r.json();
+  return buscarReceitaDeJson(await r.json());
+}
+// Converte a resposta da BrasilAPI para as colunas rf_* do lead
+function buscarReceitaDeJson(j) {
   return { rf_porte: j.porte || null, rf_capital_social: j.capital_social ?? null, rf_data_abertura: j.data_inicio_atividade || null,
     rf_natureza_juridica: j.natureza_juridica || null, rf_cnae_principal: j.cnae_fiscal_descricao || null, rf_situacao: j.descricao_situacao_cadastral || null,
     rf_mei: !!j.opcao_pelo_mei, rf_simples: !!j.opcao_pelo_simples, rf_qtd_socios: (j.qsa || []).length, rf_qtd_cnaes_sec: (j.cnaes_secundarios || []).length,

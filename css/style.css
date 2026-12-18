@@ -697,3 +697,13 @@ td .sub { font-size: 12px; color: var(--muted); }
 [data-tema="escuro"] .conf-fundo { background: rgba(0,0,0,.6); }
 @keyframes conf-fade { from { opacity: 0; } }
 @keyframes conf-sobe { from { transform: translateY(8px) scale(.98); opacity: 0; } }
+
+/* CNPJ: aviso da busca automática na Receita */
+.cnpj-status { display: block; margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.4; }
+.cnpj-status.ok { color: var(--verde); }
+.cnpj-status.alerta { color: #B07800; }
+.cnpj-status.erro { color: var(--vermelho); }
+.cnpj-girando { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: cnpj-gira .7s linear infinite; }
+@keyframes cnpj-gira { to { transform: rotate(360deg); } }
+input.cnpj-preenchido { background: var(--verde-claro) !important; transition: background-color .3s; }
+[data-tema="escuro"] .cnpj-status.alerta { color: var(--amarelo); }
