@@ -139,21 +139,50 @@ const Chamados = {
   // ---------- abrir chamado ----------
   abrir(base, equips) {
     let fotos;   // seletor de fotos (galeria ou câmera com marca)
-    abrirModal('Abrir chamado', `<div class="grid-form">
-        <label class="campo">Tipo<select id="ch-tipo">${opcoes(TIPOS_CHAMADO, base.tipo || 'Toner')}</select></label>
-        <label class="campo">Impressora <span id="ch-eq-obr">*</span><select id="ch-eq">${opcoes([{ v: '', t: 'Escolha a impressora' }, ...equips.map(e => ({ v: e.id, t: (e.numero_ativo ? 'Ativo ' + e.numero_ativo + ' · ' : '') + nomeEquip(e) + (e.setor ? ' — ' + e.setor : '') }))], base.equipamento_id || (equips.length === 1 ? equips[0].id : ''))}</select></label>
-        <div class="campo full" id="ch-toner-box"><span>Quais toners? (quantidade de cada cor)</span><div class="ch-qtds">${CORES_TONER.map(([k, n]) =>
-          `<label class="ch-qtd ct-${k}" data-cor="${k}"><span>${n}</span><input type="number" min="0" max="20" value="${k === 'preto' ? 1 : 0}" id="ch-q-${k}"></label>`).join('')}</div></div>
-        <label class="campo full"><span id="ch-desc-rot">O que está acontecendo? *</span><textarea id="ch-desc" rows="3" placeholder="Ex.: toner preto acabando, papel atolando na bandeja 2…"></textarea></label>
-        <h4 class="full ap-sub">Contato</h4>
-        <label class="campo full">Nome de quem está pedindo *<input id="ch-nome" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.nome || '' : '')}" placeholder="Nome completo"></label>
-        <label class="campo">Telefone de contato<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.telefone || '' : '')}"></label>
-        <label class="campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
-        <label class="opcao-radio full"><input type="checkbox" id="ch-mesmo"> O WhatsApp é o mesmo número do telefone</label>
-        <div class="campo full"><span>Fotos (opcional, até ${MAX_FOTOS})</span><div id="ch-seletor"></div>
-          <small class="muted">Tire uma foto do defeito, da mensagem no visor ou da etiqueta do toner.</small></div>
+    const DESC_TIPO = { Toner: 'Pedir toner novo', Defeito: 'A impressora não funciona bem', 'Papel atolado': 'Papel preso ou enroscando', Suporte: 'Configuração, rede, dúvidas', Outro: 'Qualquer outro assunto' };
+    const tipo0 = base.tipo || 'Toner';
+    // impressoras agrupadas por setor
+    const setores = [...new Set(equips.map(e => (e.setor || '').trim()))].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'pt-BR'));
+    const rotEq = e => (e.numero_ativo ? 'Ativo ' + e.numero_ativo + ' · ' : '') + nomeEquip(e);
+    const opEq = e => `<option value="${e.id}"${(base.equipamento_id || (equips.length === 1 ? equips[0].id : '')) === e.id ? ' selected' : ''}>${esc(rotEq(e))}</option>`;
+    const listaEq = setores.length > 1
+      ? setores.map(s => `<optgroup label="${esc(s || 'Sem setor')}">${equips.filter(e => (e.setor || '').trim() === s).map(opEq).join('')}</optgroup>`).join('')
+      : equips.map(e => opEq({ ...e, apelido: e.apelido })).join('');
+    abrirModal('Abrir chamado', `<div class="nc">
+        <section class="nc-sec">
+          <div class="nc-cab"><span class="nc-num">1</span><div><h4>Tipo de solicitação</h4><p>Escolha o que você precisa.</p></div></div>
+          <input type="hidden" id="ch-tipo" value="${esc(tipo0)}">
+          <div class="nc-tipos" role="radiogroup">${TIPOS_CHAMADO.map(t => `<button type="button" role="radio" class="nc-tipo${t === tipo0 ? ' ativo' : ''}" data-tipo="${t}" aria-checked="${t === tipo0}">
+            <b>${t === 'Toner' ? 'Toner' : t}</b><small>${DESC_TIPO[t] || ''}</small></button>`).join('')}</div>
+        </section>
+        <section class="nc-sec">
+          <div class="nc-cab"><span class="nc-num">2</span><div><h4>Impressora <span class="nc-obr" id="ch-eq-obr">obrigatório</span></h4><p>Se tiver dúvida, veja o nº do ativo na etiqueta da impressora.</p></div></div>
+          <select id="ch-eq" class="nc-select"><option value="">Selecione a impressora</option>${listaEq}</select>
+          <div class="nc-eq-info" id="ch-eq-info"></div>
+        </section>
+        <section class="nc-sec">
+          <div class="nc-cab"><span class="nc-num">3</span><div><h4 id="ch-det-tit">Detalhes</h4><p id="ch-det-sub"></p></div></div>
+          <div id="ch-toner-box"><div class="nc-qtds">${CORES_TONER.map(([k, n]) =>
+            `<div class="nc-qtd ch-qtd" data-cor="${k}"><span class="nc-cor"><i class="cor-${k}"></i>${n}</span>
+              <div class="nc-passo"><button type="button" data-menos="${k}" aria-label="Menos ${n}">−</button><input type="number" min="0" max="20" value="${k === 'preto' ? 1 : 0}" id="ch-q-${k}" inputmode="numeric"><button type="button" data-mais="${k}" aria-label="Mais ${n}">+</button></div></div>`).join('')}</div></div>
+          <label class="nc-campo"><span id="ch-desc-rot">Descreva o problema</span><textarea id="ch-desc" rows="3" placeholder="Ex.: aparece a mensagem “Sem papel” mesmo com a bandeja cheia."></textarea></label>
+        </section>
+        <section class="nc-sec">
+          <div class="nc-cab"><span class="nc-num">4</span><div><h4>Contato</h4><p>Com quem a Assistech deve falar sobre este chamado.</p></div></div>
+          <div class="nc-grade">
+            <label class="nc-campo nc-full">Nome<input id="ch-nome" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.nome || '' : '')}" placeholder="Nome completo" autocomplete="name"></label>
+            <label class="nc-campo">Telefone<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.telefone || '' : '')}"></label>
+            <label class="nc-campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
+          </div>
+          <label class="nc-chave"><input type="checkbox" id="ch-mesmo"><span class="nc-chave-trilho"></span>O WhatsApp é o mesmo número do telefone</label>
+        </section>
+        <section class="nc-sec">
+          <div class="nc-cab"><span class="nc-num">5</span><div><h4>Fotos <span class="nc-opc">opcional</span></h4><p>Ajudam a resolver mais rápido: defeito, mensagem no visor ou etiqueta do toner.</p></div></div>
+          <div id="ch-seletor"></div>
+        </section>
       </div>`, {
       salvar: 'Abrir chamado',
+      extraRodape: '<div class="nc-resumo" id="ch-resumo"></div>',
       onSalvar: async () => {
         validarFormatos($('#modal'));
         const tipo = $('#ch-tipo').value, eqId = +$('#ch-eq').value || null, toner = tipo === 'Toner' ? lerToner() : null;
@@ -172,21 +201,48 @@ const Chamados = {
         toast(`Chamado ${numCh(ch.id)} aberto. A Assistech já foi avisada.`); App.navegar(true);
       }
     });
+    $('#modal').classList.add('modal-chamado');
     const precisaImpressora = t => ['Toner', 'Defeito', 'Papel atolado'].includes(t);
-    const lerToner = () => { const t = {}; for (const [k] of CORES_TONER) { const n = Math.max(0, Math.min(20, parseInt($('#ch-q-' + k).value, 10) || 0)); if (n && $(`[data-cor="${k}"]`).style.display !== 'none') t[k] = n; } return t; };
+    const visivel = k => $(`.nc-qtd[data-cor="${k}"]`).style.display !== 'none';
+    const lerToner = () => { const t = {}; for (const [k] of CORES_TONER) { const n = Math.max(0, Math.min(20, parseInt($('#ch-q-' + k).value, 10) || 0)); if (n && visivel(k)) t[k] = n; } return t; };
+    const resumo = () => {
+      const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value);
+      const partes = [tipo === 'Toner' ? 'Toner' : tipo];
+      if (tipo === 'Toner') { const t = lerToner(); const txt = Object.entries(t).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', '); if (txt) partes.push(txt); }
+      if (eq) partes.push(rotEq(eq));
+      $('#ch-resumo').innerHTML = `<small>Resumo</small><span>${esc(partes.join(' · '))}</span>`;
+    };
     const atualizar = () => {
       const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value);
       $('#ch-toner-box').style.display = tipo === 'Toner' ? '' : 'none';
       $('#ch-eq-obr').style.display = precisaImpressora(tipo) ? '' : 'none';
-      $('#ch-desc-rot').textContent = tipo === 'Toner' ? 'Observação (opcional)' : 'O que está acontecendo? *';
+      $('#ch-det-tit').textContent = tipo === 'Toner' ? 'Quantidade de toner' : 'O que está acontecendo';
+      $('#ch-det-sub').textContent = tipo === 'Toner' ? 'Informe quantos cartuchos de cada cor.' : 'Quanto mais detalhes, mais rápido o atendimento.';
+      $('#ch-desc-rot').textContent = tipo === 'Toner' ? 'Observação (opcional)' : 'Descreva o problema';
+      $('#ch-desc').placeholder = tipo === 'Toner' ? 'Ex.: deixar na recepção com a Maria.' : 'Ex.: aparece a mensagem “Sem papel” mesmo com a bandeja cheia.';
       // impressora preto e branco: só toner preto
-      $$('.ch-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
+      $$('.nc-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
+      $('#ch-eq-info').innerHTML = eq ? `<span>${esc(eq.modelo || '')}</span>${eq.setor ? `<span>Setor: <b>${esc(eq.setor)}</b></span>` : ''}${eq.serie ? `<span>Série ${esc(eq.serie)}</span>` : ''}${seloStatus(eq)}` : '';
+      resumo();
     };
+    $('#modal').querySelector('.nc-tipos').onclick = ev => {
+      const b = ev.target.closest('[data-tipo]'); if (!b) return;
+      $('#ch-tipo').value = b.dataset.tipo;
+      $$('.nc-tipo').forEach(x => { x.classList.toggle('ativo', x === b); x.setAttribute('aria-checked', x === b); });
+      atualizar();
+    };
+    $('#ch-toner-box').onclick = ev => {
+      const b = ev.target.closest('[data-mais], [data-menos]'); if (!b) return;
+      const i = $('#ch-q-' + (b.dataset.mais || b.dataset.menos));
+      i.value = Math.max(0, Math.min(20, (parseInt(i.value, 10) || 0) + (b.dataset.mais ? 1 : -1))); resumo();
+    };
+    $('#ch-toner-box').oninput = resumo;
     $('#ch-mesmo').onchange = ev => { $('#ch-whats').disabled = ev.target.checked; if (ev.target.checked) { $('#ch-whats').value = $('#ch-tel').value; } };
     $('#ch-tel').addEventListener('input', () => { if ($('#ch-mesmo').checked) $('#ch-whats').value = $('#ch-tel').value; });
-    $('#ch-tipo').onchange = atualizar; $('#ch-eq').onchange = atualizar;
+    $('#ch-eq').onchange = atualizar;
     fotos = seletorFotos($('#ch-seletor'), { marca: 'Novo chamado' });
     atualizar();
+    setTimeout(() => (precisaImpressora(tipo0) && !$('#ch-eq').value ? $('#ch-eq') : $('#ch-nome').value ? $('#ch-desc') : $('#ch-nome')).focus(), 60);
   },
 
   // ---------- atender / finalizar / editar (equipe) ----------
@@ -352,13 +408,19 @@ const Chamados = {
 function seletorFotos(el, { marca = '', max = MAX_FOTOS } = {}) {
   const fotos = [];   // { blob, url, camera }
   el.innerHTML = `<div class="ch-fotos"></div>
-    <div class="ch-botoes-foto"><label class="btn">${ic("🖼 ")}Escolher da galeria<input type="file" accept="image/*" multiple hidden></label>
-    <button type="button" class="btn btn-primario">${ic("📷 ")}Tirar foto com a câmera</button></div>`;
+    <div class="ch-drop"><div class="ch-drop-txt"><b>Adicionar fotos</b><span>Até ${max} fotos${window.AP_APP ? '' : ' · arraste para cá ou escolha'}</span></div>
+    <div class="ch-botoes-foto"><label class="btn">Galeria<input type="file" accept="image/*" multiple hidden></label>
+    <button type="button" class="btn">Câmera</button></div></div>`;
   const [rotGaleria, btCamera] = el.querySelectorAll('.ch-botoes-foto > *'), entrada = rotGaleria.querySelector('input');
+  // arrastar fotos do computador
+  const zona = el.querySelector('.ch-drop');
+  zona.ondragover = ev => { ev.preventDefault(); zona.classList.add('arrastando'); };
+  zona.ondragleave = () => zona.classList.remove('arrastando');
+  zona.ondrop = ev => { ev.preventDefault(); zona.classList.remove('arrastando'); entrada.onchange({ target: { files: ev.dataTransfer.files, set value(v) {} } }); };
   const desenhar = () => {
-    el.querySelector('.ch-fotos').innerHTML = fotos.map((f, i) => `<div class="ch-foto"><img src="${f.url}" alt="">${f.camera ? '<span class="ch-foto-cam" title="Foto da câmera com marca">📷</span>' : ''}<button type="button" data-tirar="${i}" title="Tirar foto">✕</button></div>`).join('');
+    el.querySelector('.ch-fotos').innerHTML = fotos.map((f, i) => `<div class="ch-foto"><img src="${f.url}" alt="">${f.camera ? '<span class="ch-foto-cam" title="Foto da câmera com marca de data e hora">Câmera</span>' : ''}<button type="button" data-tirar="${i}" title="Tirar foto">✕</button></div>`).join('');
     el.querySelectorAll('[data-tirar]').forEach(b => b.onclick = () => { URL.revokeObjectURL(fotos[+b.dataset.tirar].url); fotos.splice(+b.dataset.tirar, 1); desenhar(); });
-    el.querySelector('.ch-botoes-foto').style.display = fotos.length >= max ? 'none' : '';
+    el.querySelector('.ch-drop').style.display = fotos.length >= max ? 'none' : '';
   };
   const cabe = () => { if (fotos.length >= max) { toast(`No máximo ${max} fotos de cada vez`, 'erro'); return false; } return true; };
   entrada.onchange = async ev => {
