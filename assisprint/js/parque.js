@@ -1,9 +1,15 @@
 // AssisPrint — Meus equipamentos (parque de TI do cliente): computadores, notebooks, monitores e outros, em locação,
 // divididos por setor. A maioria chega pelo agente instalado em cada computador; a equipe também cadastra à mão.
 const Parque = (() => {
-  const TIPOS = { desktop: 'Desktop', notebook: 'Notebook', all_in_one: 'All-in-one', monitor: 'Monitor', servidor: 'Servidor', tablet: 'Tablet', outro: 'Outro' };
+  const TIPOS = TIPOS_ATIVO;
   const SITU = { em_uso: 'Em uso', reserva: 'Reserva', manutencao: 'Em manutenção', devolvido: 'Devolvido' };
-  const VINC = { locacao: 'Locação Assistech', cliente: 'Do cliente' };
+  // de quem é: da Assistech (locação), do próprio cliente ou ainda a confirmar (o agente encontrou e ninguém classificou)
+  const ehLocacao = a => a.vinculo === 'locacao';
+  const tagProp = a => a.vinculo === 'locacao' ? '<span class="pq-tag pq-tag-as">Assistech · locação</span>'
+    : a.vinculo === 'cliente' ? '<span class="pq-tag pq-tag-cli">Próprio do cliente</span>' : '<span class="pq-tag pq-tag-at">Propriedade a confirmar</span>';
+  const numAtivo = a => a.patrimonio ? 'Ativo ' + a.patrimonio : '';
+  // locação vence só no que é da Assistech; garantia vale para todos
+  const vence = a => { const d = [ehLocacao(a) ? diasAte(a.locacao_fim) : null, diasAte(a.garantia_fim)].filter(x => x !== null); return d.length ? Math.min(...d) : null; };
   const ICONE = {
     desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     notebook: '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 18.5h19"/>',
@@ -19,11 +25,6 @@ const Parque = (() => {
   const semSetor = 'Sem setor definido', setorDe = a => (a.setor || '').trim() || semSetor;
   const nomeSetor = s => s !== s.toUpperCase() && s !== s.toLowerCase() ? s : s.toLowerCase().replace(/[\p{L}\d]+/gu, (w, i) =>
     ['de', 'da', 'do', 'das', 'dos', 'e', 'em', 'na', 'no'].includes(w) && i > 0 ? w : w.length === 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1));
-  // "Dell" + "DELL P2422H" -> "Dell P2422H" (sem repetir a marca)
-  const nomeAtivo = a => {
-    const m = a.modelo && a.marca && /^[\s-]/.test(norm(a.modelo).slice(norm(a.marca).length)) && norm(a.modelo).startsWith(norm(a.marca)) ? a.modelo.slice(a.marca.length + 1) : a.modelo;
-    return [a.marca, m].filter(Boolean).join(' ') || TIPOS[a.tipo] || 'Equipamento';
-  };
   const usuarioCurto = u => (u || '').split('\\').pop();
   const gb = v => v == null ? '—' : (Number(v) >= 1000 ? (Number(v) / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' TB' : Math.round(Number(v)).toLocaleString('pt-BR') + ' GB');
   const ramTxt = v => v == null ? '' : Math.round(Number(v)) + ' GB';
@@ -71,7 +72,11 @@ const Parque = (() => {
     const pcs = ativos.filter(ehPc), mons = ativos.filter(a => a.tipo === 'monitor');
     const emUso = ativos.filter(a => agora(a).k === 'uso').length;
     const semCom = ativos.filter(a => a.origem === 'agente' && a.tipo !== 'monitor' && a.ultimo_contato && Date.now() - new Date(a.ultimo_contato) > 3 * 864e5).length;
-    const vencendo = ativos.filter(a => { const d = diasAte(a.locacao_fim || a.garantia_fim); return d !== null && d <= 30; }).length;
+    const vencendo = ativos.filter(a => { const d = vence(a); return d !== null && d <= 30; }).length;
+    const aConfirmar = ativos.filter(a => !a.vinculo).length;
+    // 4º cartão: o que pede atenção primeiro (a equipe vê os que falta dizer de quem são)
+    const k4 = equipe && aConfirmar ? { k: 'confirmar', t: 'Propriedade a confirmar', n: aConfirmar, d: 'diga se é da Assistech ou do cliente' }
+      : semCom ? { k: 'semcom', t: 'Sem comunicação', n: semCom, d: 'há mais de 3 dias' } : { k: 'vencendo', t: 'Locação/garantia', n: vencendo, d: 'vencem em até 30 dias' };
     alvo.innerHTML = `
       ${titulo ? `<div class="ap-titulo"><div><h1>${todos ? 'Parque de TI' : equipe ? 'Equipamentos de TI' : 'Meus equipamentos'}</h1>
         <p class="muted">${todos ? 'Computadores, notebooks e monitores de todos os clientes' : 'Computadores, notebooks, monitores e outros equipamentos, por setor'}</p></div>
@@ -81,15 +86,15 @@ const Parque = (() => {
         <div class="card kpi" data-kpi="pcs"><small>Computadores</small><strong>${pcs.length}</strong><span>${pcs.filter(a => a.tipo === 'notebook').length} notebooks · ${pcs.filter(a => a.tipo !== 'notebook').length} desktops</span></div>
         <div class="card kpi ciano" data-kpi="monitor"><small>Monitores</small><strong>${mons.length}</strong><span>${mons.filter(m => m.pai_id).length} ligados a computadores</span></div>
         <div class="card kpi verde" data-kpi="uso"><small>Em uso agora</small><strong>${emUso}</strong><span>com alguém usando</span></div>
-        <div class="card kpi ${semCom || vencendo ? 'amarelo' : ''}" data-kpi="${semCom ? 'semcom' : 'vencendo'}"><small>${semCom ? 'Sem comunicação' : 'Locação/garantia'}</small><strong>${semCom || vencendo}</strong><span>${semCom ? 'há mais de 3 dias' : 'vencem em até 30 dias'}</span></div>
+        <div class="card kpi ${k4.n ? 'amarelo' : ''}" data-kpi="${k4.k}"><small>${k4.t}</small><strong>${k4.n}</strong><span>${k4.d}</span></div>
       </div>
       ${ativos.length ? `<div class="card cl-barra pq-barra">
-        ${campoBusca({ id: 'pq-busca', placeholder: 'Buscar por nome, usuário, marca, modelo, série, patrimônio ou IP' })}
+        ${campoBusca({ id: 'pq-busca', placeholder: 'Buscar por nº do ativo, nome, usuário, marca, modelo, série ou IP' })}
         ${todos ? '<label class="cl-campo"><span>Cliente</span><select id="pq-cli"></select></label>' : ''}
         <label class="cl-campo"><span>Setor</span><select id="pq-setor"></select></label>
         <label class="cl-campo"><span>Tipo</span><select id="pq-tipo"></select></label>
         <label class="cl-campo"><span>Marca</span><select id="pq-marca"></select></label>
-        <label class="cl-campo"><span>Ordenar por</span><select id="pq-ordem">${opcoes([{ v: 'setor', t: 'Setor' }, { v: 'nome', t: 'Nome' }, { v: 'uso', t: 'Último uso' }, { v: 'patrimonio', t: 'Patrimônio' }, { v: 'serie', t: 'Número de série' }], 'setor')}</select></label>
+        <label class="cl-campo"><span>Ordenar por</span><select id="pq-ordem">${opcoes([{ v: 'setor', t: 'Setor' }, { v: 'nome', t: 'Nome' }, { v: 'uso', t: 'Último uso' }, { v: 'patrimonio', t: 'Nº do ativo' }, { v: 'serie', t: 'Número de série' }], 'setor')}</select></label>
         <div class="cl-campo"><span>Exibir</span><div class="cl-vis" role="group" aria-label="Forma de exibir">
           <button type="button" data-vis="lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>Lista</button>
           <button type="button" data-vis="cartoes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>Cartões</button></div></div>
@@ -104,10 +109,12 @@ const Parque = (() => {
     const chaveSt = 'ap_pq_' + (clienteId || 'todos');
     const st = { busca: '', cli: '', setor: '', tipo: '', marca: '', filtro: '', ordem: 'setor', vis: 'lista', fechados: [], ...JSON.parse(sessionStorage.getItem(chaveSt) || '{}') };
     const guardar = () => sessionStorage.setItem(chaveSt, JSON.stringify(st));
-    const FILTROS = [['', 'Todos'], ['uso', 'Em uso agora'], ['ligado', 'Ligados'], ['off', 'Desligados'], ['manual', 'Sem agente'], ['locacao', 'Locação'], ['vencendo', 'Vencendo']];
+    const FILTROS = [['', 'Todos'], ['uso', 'Em uso agora'], ['ligado', 'Ligados'], ['off', 'Desligados'], ['manual', 'Sem agente'],
+      ['locacao', 'Da Assistech'], ['cliente', 'Do cliente'], ['confirmar', 'A confirmar'], ['vencendo', 'Vencendo']];
     const passa = (a, f = st.filtro) => { const s = agora(a).k;
       return !f || (f === 'uso' ? s === 'uso' : f === 'ligado' ? ['uso', 'livre', 'on'].includes(s) : f === 'off' ? s === 'off' : f === 'manual' ? a.origem === 'manual'
-        : f === 'locacao' ? a.vinculo === 'locacao' : f === 'vencendo' ? (d => d !== null && d <= 30)(diasAte(a.locacao_fim || a.garantia_fim))
+        : f === 'locacao' ? a.vinculo === 'locacao' : f === 'cliente' ? a.vinculo === 'cliente' : f === 'confirmar' ? !a.vinculo
+        : f === 'vencendo' ? (d => d !== null && d <= 30)(vence(a))
         : f === 'pcs' ? ehPc(a) : f === 'monitor' ? a.tipo === 'monitor' : f === 'semcom' ? a.origem === 'agente' && a.tipo !== 'monitor' && Date.now() - new Date(a.ultimo_contato) > 3 * 864e5 : true); };
     const setores = [...new Set(ativos.map(setorDe))].sort((a, b) => (a === semSetor) - (b === semSetor) || a.localeCompare(b, 'pt-BR'));
     const marcas = [...new Set(ativos.map(a => a.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -119,13 +126,15 @@ const Parque = (() => {
     if (todos) $('#pq-cli').innerHTML = opcoes([{ v: '', t: 'Todos os clientes' }, ...clientes.filter(c => ativos.some(a => a.cliente_id === c.id)).map(c => ({ v: String(c.id), t: c.nome }))], st.cli);
     $('#pq-busca').value = st.busca; $('#pq-ordem').value = st.ordem;
 
-    const sub = a => [a.hostname && a.hostname !== nomeAtivo(a) ? a.hostname : '', a.patrimonio ? 'Patrimônio ' + a.patrimonio : '', todos ? nomeCli[a.cliente_id] : ''].filter(Boolean).map(esc).join(' · ');
+    const sub = a => [a.hostname && a.hostname !== nomeAtivo(a) ? a.hostname : '', todos ? nomeCli[a.cliente_id] : ''].filter(Boolean).map(esc).join(' · ');
+    const celAtivo = a => a.patrimonio ? `<span class="pq-num">${esc(a.patrimonio)}</span>` : '<span class="muted">—</span>';
+    const propCurta = a => a.vinculo === 'locacao' ? '' : a.vinculo === 'cliente' ? '<div class="pq-prop pq-prop-cli">do cliente</div>' : '<div class="pq-prop pq-prop-at">a confirmar</div>';
     const usuarioCel = a => a.tipo === 'monitor' ? (a._pai ? `<span class="muted">em</span> ${esc(a._pai.hostname || nomeAtivo(a._pai))}` : '<span class="muted">—</span>')
       : a.usuario_logado ? `${esc(usuarioCurto(a.usuario_logado))}${a.responsavel && norm(a.responsavel) !== norm(usuarioCurto(a.usuario_logado)) ? `<div class="small muted">resp. ${esc(a.responsavel)}</div>` : ''}`
       : a.responsavel ? esc(a.responsavel) : '<span class="muted">—</span>';
     const linha = a => { const s = agora(a);
-      return `<tr data-at="${a.id}"><td><div class="pq-nome">${ico(a.tipo)}<div><b>${esc(nomeAtivo(a))}</b><div class="small muted">${sub(a) || esc(TIPOS[a.tipo])}</div></div></div></td>
-        <td>${esc(TIPOS[a.tipo])}${a.vinculo === 'locacao' ? '' : '<div class="small muted">do cliente</div>'}</td>
+      return `<tr data-at="${a.id}"><td>${celAtivo(a)}</td><td><div class="pq-nome">${ico(a.tipo)}<div><b>${esc(nomeAtivo(a))}</b><div class="small muted">${sub(a) || esc(TIPOS[a.tipo])}</div></div></div></td>
+        <td>${esc(TIPOS[a.tipo])}${propCurta(a)}</td>
         <td class="pq-mono">${esc(a.serie || '—')}</td>
         <td>${usuarioCel(a)}</td>
         <td>${selo(a)}${s.d ? `<div class="cl-sit-txt">${esc(s.d)}</div>` : ''}</td>
@@ -133,15 +142,15 @@ const Parque = (() => {
     const cartao = a => { const s = agora(a);
       return `<a class="card pq-cartao pq-c-${s.k}" href="#/ativo?id=${a.id}">
         <div class="pq-c-topo">${ico(a.tipo, 'medio')}<div class="pq-c-tit"><strong>${esc(nomeAtivo(a))}</strong><span>${sub(a) || esc(TIPOS[a.tipo])}</span></div></div>
-        <div class="pq-c-st">${selo(a)}<span class="muted small">${esc(s.d)}</span></div>
-        <dl class="pq-c-dados"><dt>Série</dt><dd class="pq-mono">${esc(a.serie || '—')}</dd>
+        <div class="pq-c-st">${selo(a)}<span class="muted small">${esc(s.d)}</span>${ehLocacao(a) ? '' : tagProp(a)}</div>
+        <dl class="pq-c-dados"><dt>Nº do ativo</dt><dd>${a.patrimonio ? `<b>${esc(a.patrimonio)}</b>` : '—'}</dd><dt>Série</dt><dd class="pq-mono">${esc(a.serie || '—')}</dd>
           <dt>${a.tipo === 'monitor' ? 'Ligado em' : 'Usuário'}</dt><dd>${a.tipo === 'monitor' ? esc(a._pai?.hostname || '—') : esc(usuarioCurto(a.usuario_logado) || a.responsavel || '—')}</dd>
           <dt>${a.tipo === 'monitor' ? 'Tela' : 'Configuração'}</dt><dd>${esc(config(a) || '—')}</dd></dl></a>`; };
 
     const desenhar = () => {
       const termo = norm(st.busca.trim());
       const base = ativos.filter(a => (!st.cli || String(a.cliente_id) === st.cli) && (!st.setor || setorDe(a) === st.setor) && (!st.tipo || a.tipo === st.tipo) && (!st.marca || a.marca === st.marca)
-        && (!termo || norm([nomeAtivo(a), a.hostname, a.serie, a.patrimonio && 'patrimonio ' + a.patrimonio, a.patrimonio, a.usuario_logado, a.responsavel, a.ip_local, a.mac, a.setor, a.cpu, a.so, TIPOS[a.tipo], nomeCli[a.cliente_id]].join(' ')).includes(termo)));
+        && (!termo || norm([nomeAtivo(a), a.hostname, a.serie, a.patrimonio && 'ativo ' + a.patrimonio, a.patrimonio && 'patrimonio ' + a.patrimonio, a.usuario_logado, a.responsavel, a.ip_local, a.mac, a.setor, a.cpu, a.so, TIPOS[a.tipo], nomeCli[a.cliente_id]].join(' ')).includes(termo)));
       const chips = FILTROS.filter(([v]) => !['pcs', 'monitor', 'semcom'].includes(v));
       if (['pcs', 'monitor', 'semcom'].includes(st.filtro)) chips.push([st.filtro, { pcs: 'Computadores', monitor: 'Monitores', semcom: 'Sem comunicação' }[st.filtro]]);
       $('#pq-chips').innerHTML = chips.map(([v, t]) => { const n = base.filter(a => passa(a, v)).length;
@@ -160,7 +169,7 @@ const Parque = (() => {
       const resumo = l => { const p = l.filter(ehPc).length, m = l.filter(a => a.tipo === 'monitor').length, u = l.filter(a => agora(a).k === 'uso').length, o = l.length - p - m;
         return `${p ? `<span class="cl-r">${p} computador${p > 1 ? 'es' : ''}</span>` : ''}${m ? `<span class="cl-r">${m} monitor${m > 1 ? 'es' : ''}</span>` : ''}${o ? `<span class="cl-r">${o} outro${o > 1 ? 's' : ''}</span>` : ''}${u ? `<span class="cl-r pq-r-uso">${u} em uso agora</span>` : ''}`; };
       const corpo = l => st.vis === 'lista'
-        ? `<div class="card cl-tabela-card"><table class="tabela pq-tabela"><thead><tr><th>Equipamento</th><th>Tipo</th><th>Nº de série</th><th>Usuário</th><th>Situação</th><th>Configuração</th></tr></thead><tbody>${l.map(linha).join('')}</tbody></table></div>`
+        ? `<div class="card cl-tabela-card"><table class="tabela pq-tabela"><thead><tr><th title="Número do ativo (etiqueta)">Ativo</th><th>Equipamento</th><th>Tipo</th><th>Nº de série</th><th>Usuário</th><th>Situação</th><th>Configuração</th></tr></thead><tbody>${l.map(linha).join('')}</tbody></table></div>`
         : `<div class="pq-grade">${l.map(cartao).join('')}</div>`;
       el.innerHTML = grupos.map(([s, l]) => s === null ? corpo(l) : `
         <details class="cl-grupo" data-setor="${esc(s)}"${st.fechados.includes(s) ? '' : ' open'}>
@@ -179,9 +188,9 @@ const Parque = (() => {
   }
 
   function exportar(ativos, nomeCli) {
-    const cab = ['Cliente', 'Setor', 'Tipo', 'Marca', 'Modelo', 'Nº de série', 'Patrimônio', 'Nome do computador', 'Usuário', 'Responsável', 'Situação', 'Vínculo', 'Processador', 'Memória (GB)', 'Disco (GB)', 'Sistema', 'IP', 'MAC', 'Ligado em', 'Último contato', 'Fim da locação', 'Fim da garantia'];
-    const linhas = ativos.map(a => [nomeCli[a.cliente_id] || '', a.setor, TIPOS[a.tipo], a.marca, a.modelo, a.serie, a.patrimonio, a.hostname, usuarioCurto(a.usuario_logado), a.responsavel, SITU[a.situacao], VINC[a.vinculo],
-      a.cpu, a.ram_gb, a.disco_gb, a.so, a.ip_local, a.mac, a._pai?.hostname || '', a.ultimo_contato ? fmtDataHora(a.ultimo_contato) : '', a.locacao_fim ? fmtData(a.locacao_fim) : '', a.garantia_fim ? fmtData(a.garantia_fim) : '']);
+    const cab = ['Cliente', 'Setor', 'Tipo', 'Marca', 'Modelo', 'Nº de série', 'Nº do ativo', 'Nome do computador', 'Usuário', 'Responsável', 'Situação', 'Propriedade', 'Processador', 'Memória (GB)', 'Disco (GB)', 'Sistema', 'IP', 'MAC', 'Ligado em', 'Último contato', 'Fim da locação', 'Fim da garantia'];
+    const linhas = ativos.map(a => [nomeCli[a.cliente_id] || '', a.setor, TIPOS[a.tipo], a.marca, a.modelo, a.serie, a.patrimonio, a.hostname, usuarioCurto(a.usuario_logado), a.responsavel, SITU[a.situacao], propriedadeTxt(a),
+      a.cpu, a.ram_gb, a.disco_gb, a.so, a.ip_local, a.mac, a._pai?.hostname || '', a.ultimo_contato ? fmtDataHora(a.ultimo_contato) : '', ehLocacao(a) && a.locacao_fim ? fmtData(a.locacao_fim) : '', a.garantia_fim ? fmtData(a.garantia_fim) : '']);
     const csv = [cab, ...linhas].map(l => l.map(v => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
     salvarArquivo(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `equipamentos-${new Date().toISOString().slice(0, 10)}.csv`);
   }
@@ -191,12 +200,13 @@ const Parque = (() => {
     const a = chk(await sb.from('ativos').select('*').eq('id', id).maybeSingle());
     if (!a) { vista().innerHTML = '<div class="vazio">Equipamento não encontrado.</div>'; return; }
     const desde = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-    const [filhos, pai, usos, hist, cli] = await Promise.all([
+    const [filhos, pai, usos, hist, cli, chs] = await Promise.all([
       a.tipo !== 'monitor' ? sb.from('ativos').select('id,marca,modelo,serie,specs,ultimo_contato,setor').eq('pai_id', id).then(chk) : [],
       a.pai_id ? sb.from('ativos').select('id,marca,modelo,hostname,usuario_logado,sessao_estado,ocioso_seg,ultimo_contato,origem,tipo,setor').eq('id', a.pai_id).maybeSingle().then(chk) : null,
       ehPc(a) && a.origem === 'agente' ? sb.from('ativo_uso').select('*').eq('ativo_id', id).gte('dia', desde).order('dia').then(chk) : [],
       sb.from('ativo_historico').select('*').eq('ativo_id', id).order('em', { ascending: false }).limit(60).then(chk),
       ehEquipe() ? sb.from('clientes').select('id,nome').eq('id', a.cliente_id).maybeSingle().then(chk) : null,
+      sb.from('chamados').select('id,tipo,status,descricao,created_at,atendente_nome').eq('ativo_id', id).order('created_at', { ascending: false }).limit(30).then(chk),
     ]);
     a._pai = pai;
     const s = agora(a), sp = a.specs || {}, e = a.estado || {};
@@ -208,9 +218,12 @@ const Parque = (() => {
     vista().innerHTML = `
       <a class="voltar" href="${voltar}">← ${ehEquipe() ? esc(cli?.nome || 'Parque de TI') : 'Meus equipamentos'}</a>
       <div class="ap-titulo pq-cab"><div class="pq-cab-id">${ico(a.tipo, 'grande')}<div><h1>${esc(nomeAtivo(a))}</h1>
-        <p class="muted">${[TIPOS[a.tipo], a.hostname, a.patrimonio && 'Patrimônio ' + a.patrimonio, nomeSetor(setorDe(a))].filter(Boolean).map(esc).join(' · ')}</p>
-        <div class="pq-cab-st">${selo(a)}<span class="muted small">${esc(s.d)}</span>${a.vinculo === 'locacao' ? '<span class="pq-tag">Locação Assistech</span>' : '<span class="pq-tag">Do cliente</span>'}${a.situacao !== 'em_uso' ? `<span class="pq-tag pq-tag-at">${esc(SITU[a.situacao])}</span>` : ''}</div></div></div>
-        <div class="ap-acoes">${ehEquipe() ? '<button class="btn" id="pq-editar">✎ Editar</button>' : ''}<button class="btn" id="pq-atualizar" title="Recarregar os dados">↻ Atualizar</button></div></div>
+        <p class="muted">${a.patrimonio ? `<span class="pq-num pq-num-cab">Ativo ${esc(a.patrimonio)}</span> ` : ''}${[TIPOS[a.tipo], a.hostname, nomeSetor(setorDe(a))].filter(Boolean).map(esc).join(' · ')}</p>
+        <div class="pq-cab-st">${selo(a)}<span class="muted small">${esc(s.d)}</span>${tagProp(a)}${a.situacao !== 'em_uso' ? `<span class="pq-tag pq-tag-at">${esc(SITU[a.situacao])}</span>` : ''}${chs.some(c => c.status !== 'Concluído') ? `<span class="pq-tag pq-tag-ch">Chamado aberto</span>` : ''}</div></div></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="pq-chamado">Abrir chamado</button>${ehEquipe() ? '<button class="btn" id="pq-editar">✎ Editar</button>' : ''}<button class="btn" id="pq-atualizar" title="Recarregar os dados">↻ Atualizar</button></div></div>
+      ${ehEquipe() && !a.vinculo ? `<div class="card pq-confirmar"><div><b>De quem é este ${esc((TIPOS[a.tipo] || 'equipamento').toLowerCase())}?</b>
+        <span>O agente encontrou e ainda ninguém disse se é da Assistech (locação) ou do próprio cliente. Só os da Assistech entram em locação e vencimento.</span></div>
+        <div class="pq-confirmar-bts"><button class="btn btn-sm btn-primario" data-prop="locacao">Da Assistech (locação)</button><button class="btn btn-sm" data-prop="cliente">Do cliente</button></div></div>` : ''}
       ${ehPc(a) && a.origem === 'agente' ? kpisPc(a, usos) : ''}
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/ativo?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="pq-aba"></div>`;
@@ -220,7 +233,12 @@ const Parque = (() => {
     else if (aba === 'seguranca') el.innerHTML = abaSeguranca(a);
     else if (aba === 'programas') abaProgramas(el, sp.programas || []);
     else el.innerHTML = abaUso(a, usos, hist);
+    if (aba === 'resumo') el.insertAdjacentHTML('beforeend', cartaoChamados(chs));
     if ($('#pq-editar')) $('#pq-editar').onclick = () => editar(a, a.cliente_id);
+    $('#pq-chamado').onclick = () => Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
+    $$('[data-prop]').forEach(b => b.onclick = async () => {
+      try { chk(await sb.from('ativos').update({ vinculo: b.dataset.prop }).eq('id', a.id)); toast(b.dataset.prop === 'locacao' ? 'Marcado como da Assistech (locação)' : 'Marcado como do cliente'); App.navegar(true); } catch (er) { erro(er); }
+    });
     $('#pq-atualizar').onclick = () => App.navegar(true);
     if (aba === 'resumo') mapa(a);
   }
@@ -239,17 +257,25 @@ const Parque = (() => {
     </div>`;
   }
 
-  const dl = pares => `<dl class="ap-dados pq-dl">${pares.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  // chamados de manutenção deste equipamento
+  const cartaoChamados = chs => `<div class="card card-pad pq-chs"><div class="pq-chs-cab"><h3>Chamados deste equipamento</h3><span class="muted small">${chs.length ? chs.length + ' no total' : ''}</span></div>
+    ${chs.length ? chs.slice(0, 8).map(c => `<a class="pq-ch" href="#/chamado?id=${c.id}"><b>${numCh(c.id)}</b><span class="pq-ch-txt">${esc(c.tipo)} · ${esc((c.descricao || '').slice(0, 90))}</span>
+      <span class="pq-ch-st pq-ch-${c.status === 'Concluído' ? 'ok' : c.status === 'Aberto' ? 'ab' : 'at'}">${esc(c.status)}</span><span class="muted small">${relativo(c.created_at)}</span></a>`).join('')
+      : '<div class="muted small">Nenhum chamado ainda. Se este equipamento der problema, use <b>Abrir chamado</b> no alto da página.</div>'}</div>`;
+  const dl = pares =>`<dl class="ap-dados pq-dl">${pares.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   const barra = (pct, rotulo, extra = '') => pct == null ? '' : `<div class="pq-barra-uso"><div class="pq-bu-topo"><span>${rotulo}</span><b>${Math.round(pct)}%</b></div><div class="pq-bu-trilho"><i class="${pct >= 90 ? 'alto' : pct >= 75 ? 'medio' : ''}" style="width:${Math.min(100, Math.max(2, pct))}%"></i></div>${extra ? `<div class="small muted">${extra}</div>` : ''}</div>`;
   const okSelo = (v, sim = 'Ligado', nao = 'Desligado') => v == null ? '<span class="muted">—</span>' : v ? `<span class="pq-ok">✓ ${sim}</span>` : `<span class="pq-ruim">✕ ${nao}</span>`;
 
   function abaResumo(a, filhos, pai) {
     const sp = a.specs || {}, e = a.estado || {}, u = e.uso || {}, rede = e.rede || {}, l = a.localizacao || {};
     const venc = (d, rot) => { if (!d) return null; const n = diasAte(d); return `${fmtData(d)}${n < 0 ? ` <span class="pq-ruim">(${rot} vencida)</span>` : n <= 30 ? ` <span class="pq-aviso">(vence em ${n} dia${n === 1 ? '' : 's'})</span>` : ''}`; };
-    const ident = dl([['Tipo', esc(TIPOS[a.tipo])], ['Marca', esc(a.marca || '—')], ['Modelo', esc(a.modelo || '—')], ['Nº de série', `<span class="pq-mono">${esc(a.serie || '—')}</span>`], ['Patrimônio', esc(a.patrimonio || '—')],
-      ['Setor', esc(nomeSetor(setorDe(a)))], ['Responsável', esc(a.responsavel || '—')], ['Situação', esc(SITU[a.situacao])], ['Vínculo', esc(VINC[a.vinculo])],
-      ...(a.vinculo === 'locacao' && ehEquipe() && a.valor_locacao ? [['Valor mensal', fmtPreco(a.valor_locacao)]] : []),
-      ['Início da locação', a.locacao_inicio ? fmtData(a.locacao_inicio) : null], ['Fim da locação', venc(a.locacao_fim, 'locação')], ['Garantia até', venc(a.garantia_fim, 'garantia')],
+    const ident = dl([['Nº do ativo', a.patrimonio ? `<b>${esc(a.patrimonio)}</b>` : '<span class="muted">sem etiqueta</span>'], ['Tipo', esc(TIPOS[a.tipo])], ['Marca', esc(a.marca || '—')], ['Modelo', esc(a.modelo || '—')],
+      ['Nº de série', `<span class="pq-mono">${esc(a.serie || '—')}</span>`],
+      ['Setor', esc(nomeSetor(setorDe(a)))], ['Responsável', esc(a.responsavel || '—')], ['Situação', esc(SITU[a.situacao])],
+      ['Propriedade', a.vinculo ? esc(propriedadeTxt(a)) : '<span class="pq-aviso">A confirmar</span>'],
+      ...(ehLocacao(a) && ehEquipe() && a.valor_locacao ? [['Valor mensal', fmtPreco(a.valor_locacao)]] : []),
+      ...(ehLocacao(a) ? [['Início da locação', a.locacao_inicio ? fmtData(a.locacao_inicio) : null], ['Fim da locação', venc(a.locacao_fim, 'locação')]] : []),
+      ['Garantia até', venc(a.garantia_fim, 'garantia')],
       ['Origem dos dados', a.origem === 'agente' ? `Agente${a.agente_versao ? ' ' + esc(a.agente_versao) : ''} · inventário ${a.inventario_em ? relativo(a.inventario_em) : '—'}` : 'Cadastro manual'],
       ['Observações', a.observacoes ? esc(a.observacoes).replace(/\n/g, '<br>') : null]]);
     if (!ehPc(a)) {
@@ -371,7 +397,7 @@ const Parque = (() => {
 
   // ---------------------------------------------------------------- cadastro manual / edição (equipe)
   async function editar(a, clienteId) {
-    const novo = !a; a = a || { tipo: 'desktop', situacao: 'em_uso', vinculo: 'locacao', cliente_id: clienteId };
+    const novo = !a; a = a || { tipo: 'desktop', situacao: 'em_uso', vinculo: null, cliente_id: clienteId };
     const clientes = !a.cliente_id ? chk(await sb.from('clientes').select('id,nome').eq('ativo', true).order('nome')) : null;
     const setores = [...new Set(chk(await sb.from('ativos').select('setor').eq('cliente_id', a.cliente_id || (clientes?.[0]?.id ?? 0))).map(x => x.setor).filter(Boolean))].sort();
     const doAgente = a.origem === 'agente';
@@ -383,7 +409,7 @@ const Parque = (() => {
         <label class="campo">Marca<input id="pe-marca" value="${esc(a.marca || '')}"${ro} placeholder="Dell, HP, Lenovo…"></label>
         <label class="campo">Modelo<input id="pe-modelo" value="${esc(a.modelo || '')}"${ro}></label>
         <label class="campo">Nº de série<input id="pe-serie" value="${esc(a.serie || '')}"${ro}></label>
-        <label class="campo">Patrimônio<input id="pe-pat" value="${esc(a.patrimonio || '')}" placeholder="Etiqueta do cliente ou da Assistech"></label>
+        <label class="campo">Nº do ativo<input id="pe-pat" value="${esc(a.patrimonio || '')}" placeholder="Nº da etiqueta. Ex.: 000123"></label>
         <label class="campo">Setor<input id="pe-setor" list="pe-setores" value="${esc(a.setor || '')}" placeholder="Ex.: Financeiro"><datalist id="pe-setores">${setores.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
         <label class="campo">Responsável<input id="pe-resp" value="${esc(a.responsavel || '')}" placeholder="Quem usa o equipamento"></label>
         ${doAgente ? '' : `<label class="campo">Nome do computador<input id="pe-host" value="${esc(a.hostname || '')}"></label>
@@ -391,10 +417,10 @@ const Parque = (() => {
         <label class="campo">Memória (GB)<input id="pe-ram" inputmode="decimal" value="${a.ram_gb ?? ''}"></label>
         <label class="campo">Armazenamento (GB)<input id="pe-disco" inputmode="decimal" value="${a.disco_gb ?? ''}"></label>
         <label class="campo">Sistema<input id="pe-so" value="${esc(a.so || '')}" placeholder="Ex.: Windows 11 Pro"></label>`}
-        <label class="campo">Vínculo<select id="pe-vinc">${opcoes(Object.entries(VINC).map(([v, t]) => ({ v, t })), a.vinculo)}</select></label>
-        <label class="campo">Valor mensal da locação<input id="pe-valor" inputmode="decimal" value="${a.valor_locacao != null ? String(a.valor_locacao).replace('.', ',') : ''}" placeholder="R$"></label>
-        <label class="campo">Início da locação<input type="date" id="pe-ini" value="${a.locacao_inicio || ''}"></label>
-        <label class="campo">Fim da locação<input type="date" id="pe-fim" value="${a.locacao_fim || ''}"></label>
+        <label class="campo full">De quem é<select id="pe-vinc">${opcoes([{ v: '', t: 'A confirmar' }, { v: 'locacao', t: 'Da Assistech (locação)' }, { v: 'cliente', t: 'Próprio do cliente (sem locação)' }], a.vinculo || '')}</select></label>
+        <label class="campo pe-loc">Valor mensal da locação<input id="pe-valor" inputmode="decimal" value="${a.valor_locacao != null ? String(a.valor_locacao).replace('.', ',') : ''}" placeholder="R$"></label>
+        <label class="campo pe-loc">Início da locação<input type="date" id="pe-ini" value="${a.locacao_inicio || ''}"></label>
+        <label class="campo pe-loc">Fim da locação<input type="date" id="pe-fim" value="${a.locacao_fim || ''}"></label>
         <label class="campo">Garantia até<input type="date" id="pe-gar" value="${a.garantia_fim || ''}"></label>
         <label class="campo full">Observações<textarea id="pe-obs" rows="2">${esc(a.observacoes || '')}</textarea></label>
       </div>${doAgente ? '<p class="small muted" style="margin:10px 0 0">Marca, modelo, série e configuração vêm do agente instalado no computador e se atualizam sozinhos.</p>' : '<p class="small muted" style="margin:10px 0 0">Se depois o agente for instalado neste computador, ele reconhece pelo número de série e completa os dados sozinho.</p>'}`, {
@@ -405,16 +431,21 @@ const Parque = (() => {
         const campos = { tipo: v('#pe-tipo'), situacao: v('#pe-situ'), patrimonio: v('#pe-pat'), setor: v('#pe-setor'), responsavel: v('#pe-resp'), vinculo: v('#pe-vinc'),
           valor_locacao: n('#pe-valor'), locacao_inicio: v('#pe-ini'), locacao_fim: v('#pe-fim'), garantia_fim: v('#pe-gar'), observacoes: v('#pe-obs') };
         if (!doAgente) Object.assign(campos, { marca: v('#pe-marca'), modelo: v('#pe-modelo'), serie: v('#pe-serie'), hostname: v('#pe-host'), cpu: v('#pe-cpu'), ram_gb: n('#pe-ram'), disco_gb: n('#pe-disco'), so: v('#pe-so') });
-        if (!doAgente && !campos.marca && !campos.modelo && !campos.serie && !campos.patrimonio) { toast('Informe ao menos marca, modelo, série ou patrimônio', 'erro'); return false; }
+        if (!doAgente && !campos.marca && !campos.modelo && !campos.serie && !campos.patrimonio) { toast('Informe ao menos marca, modelo, série ou nº do ativo', 'erro'); return false; }
+        // só o que é da Assistech tem locação
+        if (campos.vinculo !== 'locacao') Object.assign(campos, { valor_locacao: null, locacao_inicio: null, locacao_fim: null });
+        const dup = r => { if (r.error?.code === '23505') throw new Error(/já está/.test(r.error.message) ? r.error.message : `O ativo ${campos.patrimonio} já está em outro equipamento.`); return chk(r); };
         if ([campos.valor_locacao, campos.ram_gb, campos.disco_gb].some(x => x !== null && x !== undefined && isNaN(x))) { toast('Confira os números (valor, memória, armazenamento)', 'erro'); return false; }
         if (campos.locacao_inicio && campos.locacao_fim && campos.locacao_fim < campos.locacao_inicio) { toast('O fim da locação não pode ser antes do início', 'erro'); return false; }
         if (novo) {
-          const r = chk(await sb.from('ativos').insert({ ...campos, cliente_id: clientes ? +$('#pe-cli').value : a.cliente_id, origem: 'manual' }).select('id').single());
+          const r = dup(await sb.from('ativos').insert({ ...campos, cliente_id: clientes ? +$('#pe-cli').value : a.cliente_id, origem: 'manual' }).select('id').single());
           chk(await sb.from('ativo_historico').insert({ ativo_id: r.id, tipo: 'edicao', texto: 'Cadastrado à mão por ' + Est.eu.nome }));
           toast('Equipamento cadastrado'); location.hash = '#/ativo?id=' + r.id;
-        } else { chk(await sb.from('ativos').update(campos).eq('id', a.id)); toast('Equipamento salvo'); App.navegar(true); }
+        } else { dup(await sb.from('ativos').update(campos).eq('id', a.id)); toast('Equipamento salvo'); App.navegar(true); }
       },
     });
+    const verLoc = () => $$('.pe-loc').forEach(l => { l.style.display = $('#pe-vinc').value === 'locacao' ? '' : 'none'; });
+    $('#pe-vinc').onchange = verLoc; verLoc();
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
       if (!await confirmar(`Excluir ${nomeAtivo(a)}? O histórico dele também é apagado. Se o agente ainda estiver instalado, o computador volta a aparecer na próxima coleta. Para tirar da lista sem apagar, use a situação "Devolvido".`, { titulo: 'Excluir equipamento', botao: 'Excluir' })) return;
       try { chk(await sb.from('ativos').delete().eq('id', a.id)); fecharModal(); toast('Equipamento excluído'); location.hash = ehEquipe() ? `#/cliente?id=${a.cliente_id}&aba=parque` : '#/parque'; } catch (e) { erro(e); }

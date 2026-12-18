@@ -18,13 +18,14 @@ const AppTec = {
       sb.from('equipamentos').select('*').eq('ativo', true).then(chk),
       sb.from('clientes').select('id,nome').order('nome').then(chk),
       sb.from('suprimentos').select('equipamento_id,nome,cor,percentual,nivel').then(chk),
-    ]).then(([chs, eqs, clis, sups]) => (this.dados = { chs, eqs, clis, sups, quando: Date.now() }))
+      carregarAtivosCh(),
+    ]).then(([chs, eqs, clis, sups, ats]) => (this.dados = { chs, eqs, clis, sups, ats, quando: Date.now() }))
       .finally(() => { this.carregando = null; document.body.classList.remove('app-sincronizando'); });
     return this.carregando;
   },
   mapas() {
     const d = this.dados;
-    return { eqMap: Object.fromEntries(d.eqs.map(x => [x.id, x])), cliMap: Object.fromEntries(d.clis.map(x => [x.id, x])),
+    return { eqMap: Object.fromEntries(d.eqs.map(x => [x.id, x])), cliMap: Object.fromEntries(d.clis.map(x => [x.id, x])), atMap: Object.fromEntries((d.ats || []).map(x => [x.id, x])),
       supPor: d.sups.reduce((m, s) => ((m[s.equipamento_id] ||= []).push(s), m), {}) };
   },
   // Mostra na hora o que já tem; se estava velho (ou mudou algo no servidor), atualiza por trás e redesenha só a lista.
@@ -77,12 +78,13 @@ const AppTec = {
     this.cartoesChamados(st, true);
   },
   cartoesChamados(st, primeira = false) {
-    const { chs } = this.dados, { eqMap, cliMap } = this.mapas(), eu = Est.usuario?.id;
+    const { chs } = this.dados, { eqMap, cliMap, atMap } = this.mapas(), eu = Est.usuario?.id;
     const termo = this.norm(st.busca.trim()), dig = st.busca.replace(/\D/g, ''), numBusca = +(st.busca.replace(/^\s*n[º°o.]*\s*/i, '').replace(/\D/g, '') || 0);
     const porAba = { abertos: c => c.status !== 'Concluído', meus: c => c.atendente_id === eu && c.status !== 'Concluído', 'Concluído': c => c.status === 'Concluído', todos: () => true };
     const filtrar = c => (!st.tipo || c.tipo === st.tipo) && (!st.cli || c.cliente_id === +st.cli);
-    const casa = c => { if (!termo) return true; if (numBusca && c.id === numBusca) return true; const e = eqMap[c.equipamento_id] || {};
-      return this.norm([numCh(c.id), cliMap[c.cliente_id]?.nome, c.contato_nome, c.solicitante, c.descricao, c.tipo, c.atendente_nome, e.apelido, e.modelo, e.setor, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie].join(' ')).includes(termo)
+    const casa = c => { if (!termo) return true; if (numBusca && c.id === numBusca) return true; const e = eqMap[c.equipamento_id] || {}, at = atMap[c.ativo_id];
+      return this.norm([numCh(c.id), cliMap[c.cliente_id]?.nome, c.contato_nome, c.solicitante, c.descricao, c.tipo, c.atendente_nome, e.apelido, e.modelo, e.setor, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie,
+        at && [nomeAtivo(at), at.patrimonio && 'ativo ' + at.patrimonio, at.hostname, at.serie, at.setor].join(' ')].join(' ')).includes(termo)
         || (dig.length >= 4 && [c.contato_telefone, c.contato_whatsapp].some(t => String(t || '').replace(/\D/g, '').includes(dig))); };
     // quantidade em cada aba (com os mesmos filtros)
     for (const [aba, fn] of Object.entries(porAba)) { const el = $(`[data-qtd="${aba}"]`); if (el) { const n = chs.filter(c => fn(c) && filtrar(c) && casa(c)).length; el.textContent = aba === 'todos' || !n ? '' : n; } }
@@ -96,12 +98,13 @@ const AppTec = {
     const hoje = new Date().toDateString();
     const quando = d => { const x = new Date(d), h = x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       return (x.toDateString() === hoje ? 'Hoje' : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ', ' + h; };
-    const html = lista.slice(0, 150).map(c => { const e = eqMap[c.equipamento_id];
+    const html = lista.slice(0, 150).map(c => { const e = eqMap[c.equipamento_id], at = atMap[c.ativo_id];
       return `<article class="app-card st-${STATUS_CHAMADO.indexOf(c.status)}${c.id === numBusca ? ' achado' : ''}" data-ch="${c.id}">
         <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
         <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
         <div class="app-tipo">${resumo(c)}</div>
-        ${e ? `<div class="app-info">${esc([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}
+        ${at ? `<div class="app-info">${esc([nomeAtivo(at), at.patrimonio && 'Ativo ' + at.patrimonio, at.setor].filter(Boolean).join(' · '))}</div>`
+          : e ? `<div class="app-info">${esc([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}
         ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
         <div class="app-info">${quando(c.created_at)}${c.contato_nome || c.solicitante ? ' · ' + esc(c.contato_nome || c.solicitante) : ''}${c.fotos?.length ? ` · ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}` : ''}</div>
         ${c.atendente_nome && c.status !== 'Aberto' ? `<div class="app-info">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
@@ -164,7 +167,8 @@ const AppTec = {
     if (!this.dados) await this.carregar(true);
     this.redesenhar = null;
     const { clis, eqs, chs } = this.dados;
-    const st = { cli: +p.get('cli') || '', eq: +p.get('eq') || '', tipo: p.get('tipo') || 'Toner' };
+    const st = { cli: +p.get('cli') || '', eq: +p.get('eq') || '', at: +p.get('at') || '', tipo: p.get('tipo') || (p.get('at') ? 'Manutenção' : 'Toner') };
+    if (st.at && !st.cli) st.cli = (this.dados.ats || []).find(a => a.id === st.at)?.cliente_id || '';
     if (st.eq && !st.cli) st.cli = eqs.find(e => e.id === st.eq)?.cliente_id || '';
     vista().innerHTML = `
       <div class="app-novo">
@@ -172,7 +176,10 @@ const AppTec = {
         <h1>Abrir chamado</h1>
         <section class="app-bloco">
           <label class="campo">Empresa<select id="nv-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), st.cli, 'Escolha a empresa')}</select></label>
-          <label class="campo">Impressora<select id="nv-eq"></select></label>
+          <label class="campo" id="nv-eq-campo">Impressora<select id="nv-eq"></select></label>
+          <div class="campo" id="nv-at-campo" style="display:none"><span>Computador, notebook ou monitor</span>
+            <input type="search" id="nv-at-busca" placeholder="Nº do ativo, nome do computador ou usuário" autocomplete="off">
+            <select id="nv-at"></select></div>
         </section>
         <section class="app-bloco">
           <div class="campo"><span>Tipo de chamado</span><div class="app-opcoes" id="nv-tipos">${TIPOS_CHAMADO.map(t => `<button type="button" data-tipo="${t}" class="${t === st.tipo ? 'ativa' : ''}">${t === 'Toner' ? 'Toner' : t}</button>`).join('')}</div></div>
@@ -209,14 +216,27 @@ const AppTec = {
       }
       atualizar();
     };
+    // computador / notebook / monitor da empresa (chamado de manutenção), filtrado pela busca
+    const preencherAts = () => {
+      const n = s => this.norm(s), t = n($('#nv-at-busca').value.trim()), atual = +$('#nv-at').value || st.at || '';
+      const l = (this.dados.ats || []).filter(a => a.cliente_id === +$('#nv-cli').value && a.situacao !== 'devolvido')
+        .filter(a => !t || n([a.patrimonio, a.patrimonio && 'ativo ' + a.patrimonio, nomeAtivo(a), a.hostname, a.serie, a.usuario_logado, a.responsavel, a.setor].join(' ')).includes(t))
+        .sort((a, b) => (a.tipo === 'monitor') - (b.tipo === 'monitor') || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }));
+      $('#nv-at').innerHTML = opcoes([{ v: '', t: l.length ? `Escolha (${l.length})` : t ? 'Nada encontrado' : 'Empresa sem computadores cadastrados' },
+        ...l.map(a => ({ v: a.id, t: [rotuloAtivo(a), a.hostname, a.setor].filter(Boolean).join(' · ') }))], l.some(a => a.id === atual) ? atual : (l.length === 1 ? l[0].id : ''));
+    };
     const atualizar = () => {
-      const eq = eqs.find(e => e.id === +$('#nv-eq').value);
+      const eq = eqs.find(e => e.id === +$('#nv-eq').value), ti = ehChamadoTI(st.tipo);
+      $('#nv-eq-campo').style.display = ti ? 'none' : '';
+      $('#nv-at-campo').style.display = ti ? '' : 'none';
+      if (ti) preencherAts();
       $('#nv-toner').style.display = st.tipo === 'Toner' ? '' : 'none';
       $('#nv-desc-rot').textContent = st.tipo === 'Toner' ? 'Observação (opcional)' : 'O que está acontecendo?';
       $$('.app-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
     };
     $('#nv-cli').onchange = () => { st.eq = ''; preencherEqs(); };
     $('#nv-eq').onchange = atualizar;
+    $('#nv-at-busca').oninput = preencherAts;
     $('#nv-tipos').onclick = ev => { const b = ev.target.closest('[data-tipo]'); if (!b) return; st.tipo = b.dataset.tipo; $$('#nv-tipos button').forEach(x => x.classList.toggle('ativa', x === b)); atualizar(); };
     $('#nv-toner').onclick = ev => {
       const b = ev.target.closest('[data-mais], [data-menos]'); if (!b) return;
@@ -231,9 +251,10 @@ const AppTec = {
     $('#nv-enviar').onclick = async ev => {
       const bt = ev.currentTarget;
       try {
-        const cli = +$('#nv-cli').value, eqId = +$('#nv-eq').value || null;
+        const ti = ehChamadoTI(st.tipo), cli = +$('#nv-cli').value, eqId = ti ? null : +$('#nv-eq').value || null, atId = ti ? +$('#nv-at').value || null : null;
         if (!cli) { $('#nv-cli').focus(); throw new Error('Escolha a empresa.'); }
         if (!eqId && precisaImpressora(st.tipo)) { $('#nv-eq').focus(); throw new Error('Escolha a impressora.'); }
+        if (ti && !atId && $('#nv-at').options.length > 1) { $('#nv-at').focus(); throw new Error('Escolha o computador, notebook ou monitor.'); }
         let toner = null;
         if (st.tipo === 'Toner') {
           toner = {}; for (const [k] of CORES_TONER) { const n = +$('#nv-q-' + k).textContent || 0; if (n && $(`.app-qtd[data-cor="${k}"]`).style.display !== 'none') toner[k] = n; }
@@ -248,7 +269,7 @@ const AppTec = {
         if (!tel && !whats) { $('#nv-tel').focus(); throw new Error('Informe um telefone ou WhatsApp do contato.'); }
         bt.disabled = true; bt.textContent = 'Enviando…';
         const caminhos = await fotos.enviar(String(cli));
-        const ch = chk(await sb.from('chamados').insert({ cliente_id: cli, equipamento_id: eqId, tipo: st.tipo, descricao, toner,
+        const ch = chk(await sb.from('chamados').insert({ cliente_id: cli, equipamento_id: eqId, ativo_id: atId, tipo: st.tipo, descricao, toner,
           solicitante: [nome, tel || whats].filter(Boolean).join(' · '), contato_nome: nome, contato_telefone: tel || null, contato_whatsapp: whats || null,
           fotos: caminhos, aberto_por: Est.usuario.id, status: 'Aberto' }).select('id').single());
         toast(`Chamado ${numCh(ch.id)} aberto`);

@@ -17,6 +17,14 @@ function tonersDo(ch) {
 const nomeCor = k => (CORES_TONER.find(c => c[0] === k) || [k, 'Cor não informada'])[1];
 const pilulasToner = t => t ? Object.entries(t.porCor).map(([k, n]) => `<span class="ch-toner ct-${k}">${n}× ${nomeCor(k)}</span>`).join(' ') : '';
 const whatsChamado = n => { const d = String(n || '').replace(/\D/g, ''); return d ? `https://wa.me/55${d}` : ''; };
+// Equipamento do chamado: impressora ou computador/notebook/monitor (equipe vê todos; o cliente só os dele, pelas regras do banco)
+const carregarAtivosCh = () => sb.from('ativos').select(ATIVO_COLS_CH).then(r => r.data || []);
+const txtEquipCh = (e, at) => at ? rotuloAtivo(at) : e ? [e.numero_ativo && 'Ativo ' + e.numero_ativo, nomeEquip(e)].filter(Boolean).join(' · ') : '';
+function celEquipCh(c, e, at) {
+  if (at) return `${window.AP_APP ? `<b>${esc(nomeAtivo(at))}</b>` : `<a class="link" href="#/ativo?id=${at.id}">${esc(nomeAtivo(at))}</a>`}<div class="sub">${esc([at.patrimonio && 'Ativo ' + at.patrimonio, TIPOS_ATIVO[at.tipo], at.hostname, at.setor].filter(Boolean).join(' · '))}</div>`;
+  if (e) return `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a>${e.numero_ativo || e.setor ? `<div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}`;
+  return '—';
+}
 
 // Reduz a foto (celular tira fotos de 4-12 MB) para JPEG de até 1600 px antes de enviar
 function reduzirFoto(arq) {
@@ -49,14 +57,15 @@ const Chamados = {
     // pesquisa: nº do chamado, empresa, contato, telefone, impressora, ativo, série ou descrição (procura em todos os status)
     const termo = (f.busca || '').trim(), numBusca = +(termo.replace(/^n[º°o.]*\s*/i, '').replace(/\D/g, '') || 0);
     if (termo) q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(1000);
-    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo,serie,colorida').then(chk),
-      equipe ? sb.from('clientes').select('id,nome').order('nome').then(chk) : Promise.resolve([])]);
-    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x]));
+    const [chs, eqs, clis, ats] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo,serie,colorida').then(chk),
+      equipe ? sb.from('clientes').select('id,nome').order('nome').then(chk) : Promise.resolve([]), carregarAtivosCh()]);
+    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x])), atMap = Object.fromEntries(ats.map(x => [x.id, x]));
     if (termo) {
       const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), alvo = norm(termo), dig = termo.replace(/\D/g, '');
-      const casa = c => { const e = eqMap[c.equipamento_id] || {};
+      const casa = c => { const e = eqMap[c.equipamento_id] || {}, at = atMap[c.ativo_id];
         if (numBusca && c.id === numBusca) return true;
-        const txt = norm([numCh(c.id), cliMap[c.cliente_id]?.nome, c.contato_nome, c.solicitante, c.descricao, c.tipo, c.atendente_nome, e.apelido, e.modelo, e.setor, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie].join(' | '));
+        const txt = norm([numCh(c.id), cliMap[c.cliente_id]?.nome, c.contato_nome, c.solicitante, c.descricao, c.tipo, c.atendente_nome, e.apelido, e.modelo, e.setor, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie,
+          at && [nomeAtivo(at), at.patrimonio && 'ativo ' + at.patrimonio, at.hostname, at.serie, at.setor].join(' ')].join(' | '));
         return txt.includes(alvo) || (dig.length >= 4 && [c.contato_telefone, c.contato_whatsapp].some(t => String(t || '').replace(/\D/g, '').includes(dig))); };
       const achados = chs.filter(casa).sort((a, b) => (b.id === numBusca) - (a.id === numBusca));
       chs.length = 0; chs.push(...achados);
@@ -76,14 +85,14 @@ const Chamados = {
         <span class="muted small" style="margin-left:auto">${chs.length} chamado(s)${termo ? ' encontrado(s)' : ''}</span>
       </div>
       ${toner}
-      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta ch-tabela"><thead><tr><th>Nº</th><th>Aberto</th>${equipe ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
+      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta ch-tabela"><thead><tr><th>Nº</th><th>Aberto</th>${equipe ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Equipamento</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
         ${chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return `<tr data-ch="${c.id}" class="ch-linha-click${c.id === numBusca ? ' ch-achado' : ''}" title="Clique para abrir o histórico do chamado">
           <td><a class="link ch-num" href="#/chamado?id=${c.id}"><b>${numCh(c.id)}</b></a></td>
           <td>${fmtDataHora(c.created_at)}<div class="sub">${esc(c.contato_nome || c.solicitante || '')}</div>
             ${c.contato_telefone ? `<div class="sub">☎ ${esc(c.contato_telefone)}</div>` : ''}${c.contato_whatsapp ? `<div class="sub"><a class="link" target="_blank" rel="noopener" href="${whatsChamado(c.contato_whatsapp)}">WhatsApp ${esc(c.contato_whatsapp)}</a></div>` : ''}</td>
           ${equipe ? `<td><a class="link" href="#/cliente?id=${c.cliente_id}&aba=chamados">${esc(cliMap[c.cliente_id]?.nome || '')}</a></td>` : ''}
           <td>${esc(c.tipo)}${t ? `<div class="sub"><b>${t.total} toner${t.total > 1 ? 's' : ''}</b></div>` : ''}</td>
-          <td>${e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a>${e.numero_ativo || e.setor ? `<div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}` : '—'}</td>
+          <td>${celEquipCh(c, e, atMap[c.ativo_id])}</td>
           <td class="ap-desc">${t ? `<div class="ch-toners">${pilulasToner(t)}</div>` : ''}${esc(c.descricao || '')}
             ${c.fotos?.length ? `<div><button class="btn-link" data-fotos="${c.id}">📷 ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}</button></div>` : ''}
             ${c.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(c.resposta)}</div>` : ''}</td>
@@ -139,7 +148,8 @@ const Chamados = {
   // ---------- abrir chamado ----------
   abrir(base, equips) {
     let fotos;   // seletor de fotos (galeria ou câmera com marca)
-    const DESC_TIPO = { Toner: 'Pedir toner novo', Defeito: 'A impressora não funciona bem', 'Papel atolado': 'Papel preso ou enroscando', Suporte: 'Configuração, rede, dúvidas', Outro: 'Qualquer outro assunto' };
+    const DESC_TIPO = { Toner: 'Pedir toner novo', Defeito: 'A impressora não funciona bem', 'Papel atolado': 'Papel preso ou enroscando', 'Manutenção': 'Computador, notebook ou monitor', Suporte: 'Configuração, rede, dúvidas', Outro: 'Qualquer outro assunto' };
+    let ativos = null;   // computadores, notebooks e monitores do cliente (carregados ao abrir)
     const tipo0 = base.tipo || 'Toner';
     // impressoras agrupadas por setor
     const setores = [...new Set(equips.map(e => (e.setor || '').trim()))].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'pt-BR'));
@@ -156,9 +166,13 @@ const Chamados = {
             <b>${t === 'Toner' ? 'Toner' : t}</b><small>${DESC_TIPO[t] || ''}</small></button>`).join('')}</div>
         </section>
         <section class="nc-sec">
-          <div class="nc-cab"><span class="nc-num">2</span><div><h4>Impressora <span class="nc-obr" id="ch-eq-obr">obrigatório</span></h4><p>Se tiver dúvida, veja o nº do ativo na etiqueta da impressora.</p></div></div>
-          <select id="ch-eq" class="nc-select"><option value="">Selecione a impressora</option>${listaEq}</select>
-          <div class="nc-eq-info" id="ch-eq-info"></div>
+          <div class="nc-cab"><span class="nc-num">2</span><div><h4><span id="ch-eq-tit">Impressora</span> <span class="nc-obr" id="ch-eq-obr">obrigatório</span></h4><p id="ch-eq-sub">Se tiver dúvida, veja o nº do ativo na etiqueta da impressora.</p></div></div>
+          <div id="ch-eq-bloco"><select id="ch-eq" class="nc-select"><option value="">Selecione a impressora</option>${listaEq}</select>
+          <div class="nc-eq-info" id="ch-eq-info"></div></div>
+          <div id="ch-at-bloco" style="display:none"><input type="hidden" id="ch-at" value="${esc(base.ativo_id || '')}">
+            <div id="ch-at-sel"></div>
+            <div id="ch-at-escolher">${campoBusca({ id: 'ch-at-busca', placeholder: 'Nº do ativo, nome do computador, usuário, série ou modelo' })}
+              <div class="nc-ats" id="ch-at-lista"><div class="muted small">Carregando equipamentos…</div></div></div></div>
         </section>
         <section class="nc-sec">
           <div class="nc-cab"><span class="nc-num">3</span><div><h4 id="ch-det-tit">Detalhes</h4><p id="ch-det-sub"></p></div></div>
@@ -185,9 +199,11 @@ const Chamados = {
       extraRodape: '<div class="nc-resumo" id="ch-resumo"></div>',
       onSalvar: async () => {
         validarFormatos($('#modal'));
-        const tipo = $('#ch-tipo').value, eqId = +$('#ch-eq').value || null, toner = tipo === 'Toner' ? lerToner() : null;
+        const tipo = $('#ch-tipo').value, ti = ehChamadoTI(tipo), toner = tipo === 'Toner' ? lerToner() : null;
+        const eqId = ti ? null : +$('#ch-eq').value || null, atId = ti ? +$('#ch-at').value || null : null;
         let descricao = $('#ch-desc').value.trim();
         if (!eqId && precisaImpressora(tipo)) { $('#ch-eq').focus(); throw new Error('Escolha a impressora do chamado.'); }
+        if (ti && !atId && ativos?.length) { $('#ch-at-busca')?.focus(); throw new Error('Escolha o computador, notebook ou monitor do chamado.'); }
         if (toner && !Object.keys(toner).length) throw new Error('Informe a quantidade de pelo menos um toner.');
         if (!descricao && tipo !== 'Toner') { $('#ch-desc').focus(); throw new Error('Descreva o problema.'); }
         if (!descricao) descricao = 'Pedido de toner: ' + Object.entries(toner).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', ');
@@ -195,7 +211,7 @@ const Chamados = {
         const tel = $('#ch-tel').value.trim(), whats = $('#ch-mesmo').checked ? tel : $('#ch-whats').value.trim();
         if (!tel && !whats) { $('#ch-tel').focus(); throw new Error('Informe um telefone ou WhatsApp para a Assistech falar com você.'); }
         const caminhos = await fotos.enviar(`${base.cliente_id}`);
-        const ch = chk(await sb.from('chamados').insert({ cliente_id: base.cliente_id, equipamento_id: eqId, tipo, descricao, toner,
+        const ch = chk(await sb.from('chamados').insert({ cliente_id: base.cliente_id, equipamento_id: eqId, ativo_id: atId, tipo, descricao, toner,
           solicitante: [nome, tel || whats].filter(Boolean).join(' · '), contato_nome: nome, contato_telefone: tel || null, contato_whatsapp: whats || null,
           fotos: caminhos, aberto_por: Est.usuario.id, status: 'Aberto' }).select('id').single());
         toast(`Chamado ${numCh(ch.id)} aberto. A Assistech já foi avisada.`); App.navegar(true);
@@ -205,21 +221,49 @@ const Chamados = {
     const precisaImpressora = t => ['Toner', 'Defeito', 'Papel atolado'].includes(t);
     const visivel = k => $(`.nc-qtd[data-cor="${k}"]`).style.display !== 'none';
     const lerToner = () => { const t = {}; for (const [k] of CORES_TONER) { const n = Math.max(0, Math.min(20, parseInt($('#ch-q-' + k).value, 10) || 0)); if (n && visivel(k)) t[k] = n; } return t; };
+    const atSel = () => ativos?.find(a => a.id === +$('#ch-at').value);
     const resumo = () => {
-      const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value);
+      const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value), at = atSel();
       const partes = [tipo === 'Toner' ? 'Toner' : tipo];
       if (tipo === 'Toner') { const t = lerToner(); const txt = Object.entries(t).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', '); if (txt) partes.push(txt); }
-      if (eq) partes.push(rotEq(eq));
+      if (ehChamadoTI(tipo)) { if (at) partes.push(rotuloAtivo(at)); } else if (eq) partes.push(rotEq(eq));
       $('#ch-resumo').innerHTML = `<small>Resumo</small><span>${esc(partes.join(' · '))}</span>`;
     };
+    // ---- escolha do computador / notebook / monitor (chamado de manutenção)
+    const detAt = a => [TIPOS_ATIVO[a.tipo], a.hostname, (a.usuario_logado || '').split('\\').pop() || a.responsavel, a.setor].filter(Boolean).join(' · ');
+    const itemAt = (a, sel) => `<button type="button" class="nc-at${sel ? ' ativo' : ''}" data-at="${a.id}"><span class="nc-at-num">${a.patrimonio ? esc(a.patrimonio) : '<i>sem nº</i>'}</span>
+      <span class="nc-at-txt"><b>${esc(nomeAtivo(a))}</b><small>${esc(detAt(a))}${a.vinculo === 'cliente' ? ' · próprio do cliente' : ''}</small></span></button>`;
+    const desenharAts = () => {
+      const lista = $('#ch-at-lista'); if (!lista || !ativos) return;
+      const at = atSel();
+      $('#ch-at-sel').innerHTML = at ? `<div class="nc-at-escolhido">${itemAt(at, true)}<button type="button" class="btn btn-sm" id="ch-at-trocar">Trocar</button></div>` : '';
+      $('#ch-at-escolher').style.display = at ? 'none' : '';
+      if (at) { $('#ch-at-trocar').onclick = () => { $('#ch-at').value = ''; desenharAts(); resumo(); $('#ch-at-busca').focus(); }; return; }
+      if (!ativos.length) { lista.innerHTML = '<div class="muted small">Nenhum computador, notebook ou monitor cadastrado para esta empresa. Diga no texto abaixo qual é o equipamento.</div>'; return; }
+      const n = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(), t = n($('#ch-at-busca').value.trim());
+      const achados = ativos.filter(a => !t || n([a.patrimonio, a.patrimonio && 'ativo ' + a.patrimonio, nomeAtivo(a), a.hostname, a.serie, a.usuario_logado, a.responsavel, a.setor, TIPOS_ATIVO[a.tipo]].join(' ')).includes(t));
+      lista.innerHTML = achados.slice(0, 40).map(a => itemAt(a)).join('')
+        + (achados.length > 40 ? `<div class="muted small nc-ats-mais">Mostrando 40 de ${achados.length}. Digite para encontrar mais rápido.</div>` : '')
+        + (!achados.length ? '<div class="muted small">Nada encontrado. Confira o nº do ativo na etiqueta do equipamento.</div>' : '');
+    };
+    $('#ch-at-lista').onclick = ev => { const b = ev.target.closest('[data-at]'); if (!b) return; $('#ch-at').value = b.dataset.at; desenharAts(); resumo(); };
+    $('#ch-at-busca').oninput = desenharAts;
+    sb.from('ativos').select(ATIVO_COLS_CH).eq('cliente_id', base.cliente_id).neq('situacao', 'devolvido').then(r => {
+      ativos = (r.data || []).sort((a, b) => (a.tipo === 'monitor') - (b.tipo === 'monitor') || String(a.patrimonio || '~').localeCompare(String(b.patrimonio || '~'), 'pt-BR', { numeric: true }));
+      desenharAts(); resumo();
+    });
     const atualizar = () => {
-      const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value);
+      const tipo = $('#ch-tipo').value, eq = equips.find(e => e.id === +$('#ch-eq').value), ti = ehChamadoTI(tipo);
       $('#ch-toner-box').style.display = tipo === 'Toner' ? '' : 'none';
-      $('#ch-eq-obr').style.display = precisaImpressora(tipo) ? '' : 'none';
+      $('#ch-eq-bloco').style.display = ti ? 'none' : '';
+      $('#ch-at-bloco').style.display = ti ? '' : 'none';
+      $('#ch-eq-tit').textContent = ti ? 'Equipamento' : 'Impressora';
+      $('#ch-eq-sub').textContent = ti ? 'Procure pelo nº do ativo (etiqueta), nome do computador ou usuário.' : 'Se tiver dúvida, veja o nº do ativo na etiqueta da impressora.';
+      $('#ch-eq-obr').style.display = precisaImpressora(tipo) || ti ? '' : 'none';
       $('#ch-det-tit').textContent = tipo === 'Toner' ? 'Quantidade de toner' : 'O que está acontecendo';
       $('#ch-det-sub').textContent = tipo === 'Toner' ? 'Informe quantos cartuchos de cada cor.' : 'Quanto mais detalhes, mais rápido o atendimento.';
       $('#ch-desc-rot').textContent = tipo === 'Toner' ? 'Observação (opcional)' : 'Descreva o problema';
-      $('#ch-desc').placeholder = tipo === 'Toner' ? 'Ex.: deixar na recepção com a Maria.' : 'Ex.: aparece a mensagem “Sem papel” mesmo com a bandeja cheia.';
+      $('#ch-desc').placeholder = tipo === 'Toner' ? 'Ex.: deixar na recepção com a Maria.' : ti ? 'Ex.: o notebook não liga / a tela do monitor está piscando.' : 'Ex.: aparece a mensagem “Sem papel” mesmo com a bandeja cheia.';
       // impressora preto e branco: só toner preto
       $$('.nc-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
       $('#ch-eq-info').innerHTML = eq ? `<span>${esc(eq.modelo || '')}</span>${eq.setor ? `<span>Setor: <b>${esc(eq.setor)}</b></span>` : ''}${eq.serie ? `<span>Série ${esc(eq.serie)}</span>` : ''}${seloStatus(eq)}` : '';
@@ -336,9 +380,9 @@ const Chamados = {
     let q = sb.from('chamados').select('*').gte('created_at', new Date(de + 'T00:00:00').toISOString()).lte('created_at', new Date(ate + 'T23:59:59').toISOString()).order('created_at');
     if (tipo) q = q.eq('tipo', tipo);
     if (cliF) q = q.eq('cliente_id', +cliF);
-    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,cliente_id').then(chk),
-      sb.from('clientes').select('id,nome').order('nome').then(chk)]);
-    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x]));
+    const [chs, eqs, clis, ats] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,cliente_id').then(chk),
+      sb.from('clientes').select('id,nome').order('nome').then(chk), carregarAtivosCh()]);
+    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x])), atMap = Object.fromEntries(ats.map(x => [x.id, x]));
     const porStatus = s => chs.filter(c => c.status === s).length;
     // toners: total, por cor, por modelo de impressora e por empresa
     const porCor = {}, porModelo = {}, porEmp = {}; let totToner = 0;
@@ -365,9 +409,9 @@ const Chamados = {
           ${Object.entries(porEmp).sort((a, b) => b[1].total - a[1].total).map(([emp, p]) => `<tr><td class="rf-esq"><b>${esc(emp)}</b></td><td>${p.chamados}</td>${coresUsadas.map(k => `<td>${p[k] || ''}</td>`).join('')}<td><b>${p.total}</b></td></tr>`).join('')}
           <tr class="rf-tot"><td class="rf-esq">Total</td><td>${Object.values(porEmp).reduce((s, p) => s + p.chamados, 0)}</td>${coresUsadas.map(k => `<td>${porCor[k]}</td>`).join('')}<td>${totToner}</td></tr></tbody></table>` : ''}
       <div class="rf-sub">Relação dos chamados</div>
-      <table class="rf-tabela rf-geral"><thead><tr><th>Nº</th><th>Aberto em</th><th class="rf-esq">Empresa</th><th class="rf-esq">Impressora</th><th>Tipo</th><th class="rf-esq">${tipo === 'Toner' ? 'Toner' : 'Descrição'}</th><th>Status</th><th class="rf-esq">Atendente</th></tr></thead><tbody>
+      <table class="rf-tabela rf-geral"><thead><tr><th>Nº</th><th>Aberto em</th><th class="rf-esq">Empresa</th><th class="rf-esq">Equipamento</th><th>Tipo</th><th class="rf-esq">${tipo === 'Toner' ? 'Toner' : 'Descrição'}</th><th>Status</th><th class="rf-esq">Atendente</th></tr></thead><tbody>
         ${chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return `<tr><td><b>${numCh(c.id)}</b></td><td>${fmtDataHora(c.created_at)}</td><td class="rf-esq">${esc(cliMap[c.cliente_id]?.nome || '')}</td>
-          <td class="rf-esq">${e ? esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, nomeEquip(e)].filter(Boolean).join(' · ')) : '—'}</td><td>${esc(c.tipo)}</td>
+          <td class="rf-esq">${esc(txtEquipCh(e, atMap[c.ativo_id]) || '—')}</td><td>${esc(c.tipo)}</td>
           <td class="rf-esq">${t ? Object.entries(t.porCor).map(([k, n]) => `${n}× ${nomeCor(k)}`).join(', ') : esc(c.descricao || '')}</td>
           <td>${c.status === 'Concluído' ? 'Finalizado' + (c.concluido_em ? ' ' + fmtData(c.concluido_em) : '') : esc(c.status)}</td><td class="rf-esq">${esc(c.atendente_nome || '—')}</td></tr>`; }).join('') || '<tr><td colspan="8" class="rf-vazio">Nenhum chamado no período.</td></tr>'}
       </tbody></table>
@@ -395,7 +439,7 @@ const Chamados = {
     });
     $('#cr-imprimir').onclick = () => window.print();
     $('#cr-csv').onclick = () => baixarCSV(`chamados-${de}-a-${ate}.csv`, chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return {
-      'Nº': numCh(c.id), 'Aberto em': fmtDataHora(c.created_at), Empresa: cliMap[c.cliente_id]?.nome || '', Impressora: e ? nomeEquip(e) : '', Ativo: e?.numero_ativo || '', Tipo: c.tipo,
+      'Nº': numCh(c.id), 'Aberto em': fmtDataHora(c.created_at), Empresa: cliMap[c.cliente_id]?.nome || '', Equipamento: atMap[c.ativo_id] ? nomeAtivo(atMap[c.ativo_id]) : e ? nomeEquip(e) : '', Ativo: atMap[c.ativo_id]?.patrimonio || e?.numero_ativo || '', Tipo: c.tipo,
       ...Object.fromEntries(CORES_TONER.map(([k, n]) => ['Toner ' + n.toLowerCase(), t?.porCor[k] || ''])), 'Total de toners': t?.total || '',
       'Descrição': c.descricao || '', Contato: c.contato_nome || c.solicitante || '', Telefone: c.contato_telefone || '', WhatsApp: c.contato_whatsapp || '',
       Status: c.status === 'Concluído' ? 'Finalizado' : c.status, Atendente: c.atendente_nome || '', 'Finalizado em': c.concluido_em ? fmtDataHora(c.concluido_em) : '' }; }));
@@ -548,8 +592,9 @@ Chamados.detalhe = async function (id) {
     sb.from('chamado_eventos').select('*').eq('chamado_id', id).order('created_at').order('id').then(chk)]);
   if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado. <a class="link" href="#/chamados">Voltar aos chamados</a></div>`; return; }
   const ac = window.AP_APP && AppTec.dados, eqC = ac && ac.eqs.find(x => x.id === ch.equipamento_id), cliC = ac && ac.clis.find(x => x.id === ch.cliente_id);
-  const [e, cli] = await Promise.all([eqC || (ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null),
-    cliC || (equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null)]);
+  const [e, cli, at] = await Promise.all([eqC || (ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null),
+    cliC || (equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null),
+    ch.ativo_id ? sb.from('ativos').select(ATIVO_COLS_CH).eq('id', ch.ativo_id).maybeSingle().then(chk) : null]);
   const t = tonersDo(ch), item = (rot, v) => v ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
   const todasFotos = [...new Set(eventos.flatMap(ev => ev.fotos || []).concat(ch.fotos || []))];
   vista().innerHTML = `
@@ -562,7 +607,7 @@ Chamados.detalhe = async function (id) {
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
         ${item('Tipo', esc(ch.tipo))}${t ? item('Toner', pilulasToner(t)) : ''}
-        ${item('Impressora', e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
+        ${at ? item('Equipamento', celEquipCh(ch, null, at) + (at.vinculo === 'cliente' ? '<div class="sub">Próprio do cliente</div>' : '')) : item('Impressora', e ?`<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
         ${item('Contato', esc(ch.contato_nome || ch.solicitante || '—'))}${item('Telefone', esc(ch.contato_telefone || ''))}
         ${item('WhatsApp', ch.contato_whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">${esc(ch.contato_whatsapp)}</a>` : '')}
         ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? ic('👤 ') + esc(ch.atendente_nome) : '')}

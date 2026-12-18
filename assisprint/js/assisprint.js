@@ -5,8 +5,23 @@ const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY)
 const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
 const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
 const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
-const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Suporte', 'Outro'];
+const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Manutenção', 'Suporte', 'Outro'];
+// chamados de computador, notebook, monitor etc. (equipamento de TI em vez de impressora)
+const ehChamadoTI = t => t === 'Manutenção';
 const STATUS_CHAMADO = ['Aberto', 'Em atendimento', 'Concluído'];
+// Equipamentos de TI (computador, notebook, monitor...): nome, nº do ativo e de quem é (usado no portal, nos chamados e no app)
+const TIPOS_ATIVO = { desktop: 'Desktop', notebook: 'Notebook', all_in_one: 'All-in-one', monitor: 'Monitor', servidor: 'Servidor', tablet: 'Tablet', outro: 'Outro' };
+const PROPRIEDADE = { locacao: 'Assistech (locação)', cliente: 'Próprio do cliente' };
+const propriedadeTxt = a => PROPRIEDADE[a.vinculo] || 'A confirmar';
+// "Dell" + "DELL P2422H" -> "Dell P2422H" (sem repetir a marca)
+function nomeAtivo(a) {
+  const n = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const m = a.modelo && a.marca && n(a.modelo).startsWith(n(a.marca)) && /^[\s-]/.test(a.modelo.slice(a.marca.length)) ? a.modelo.slice(a.marca.length + 1).trim() : a.modelo;
+  return [a.marca, m].filter(Boolean).join(' ') || TIPOS_ATIVO[a.tipo] || 'Equipamento';
+}
+// "Ativo 0102 · Dell OptiPlex 7090"
+const rotuloAtivo = a => [a.patrimonio && 'Ativo ' + a.patrimonio, nomeAtivo(a)].filter(Boolean).join(' · ');
+const ATIVO_COLS_CH = 'id,cliente_id,tipo,marca,modelo,serie,patrimonio,hostname,setor,responsavel,usuario_logado,vinculo,situacao';
 
 function chk(r) { if (r.error) throw r.error; return r.data; }
 async function erroFn(error, data) {
