@@ -170,9 +170,9 @@ const Chamados = {
         <section class="nc-sec">
           <div class="nc-cab"><span class="nc-num">4</span><div><h4>Contato</h4><p>Com quem a Assistech deve falar sobre este chamado.</p></div></div>
           <div class="nc-grade">
-            <label class="nc-campo nc-full">Nome<input id="ch-nome" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.nome || '' : '')}" placeholder="Nome completo" autocomplete="name"></label>
-            <label class="nc-campo">Telefone<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.telefone || '' : '')}"></label>
-            <label class="nc-campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
+            <label class="nc-campo nc-full">Nome<input id="ch-nome" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_nome || Est.eu.nome || '' : '')}" placeholder="Nome completo" autocomplete="name"></label>
+            <label class="nc-campo">Telefone<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_tel || Est.eu.telefone || '' : '')}"></label>
+            <label class="nc-campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_whats || '' : '')}"></label>
           </div>
           <label class="nc-chave"><input type="checkbox" id="ch-mesmo"><span class="nc-chave-trilho"></span>O WhatsApp é o mesmo número do telefone</label>
         </section>

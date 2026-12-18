@@ -7,8 +7,8 @@
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../css/style.css?v=202612190900">
-  <link rel="stylesheet" href="css/assisprint.css?v=202612190900">
+  <link rel="stylesheet" href="../css/style.css?v=202612191100">
+  <link rel="stylesheet" href="css/assisprint.css?v=202612191100">
   <script>document.documentElement.dataset.tema = localStorage.getItem("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "escuro" : "claro");</script>
 </head>
 <body>
@@ -43,8 +43,26 @@
       <nav class="ap-menu" id="ap-menu"></nav>
       <div class="ap-usuario">
         <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
-        <div class="ap-quem"><strong id="ap-nome"></strong><small id="ap-papel"></small></div>
-        <button class="btn btn-sm ap-sair" id="ap-sair">Sair</button>
+        <div class="sn-wrap">
+          <button class="ap-sino-site" id="ap-sino" type="button" aria-label="Notificações" aria-haspopup="true" aria-expanded="false" title="Notificações">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span id="ap-sino-qtd"></span>
+          </button>
+          <div class="sn-painel hidden" id="sn-painel" role="dialog" aria-label="Notificações"></div>
+        </div>
+        <div class="cm-wrap">
+          <button class="ap-conta" id="ap-conta" type="button" aria-haspopup="true" aria-expanded="false" title="Minha conta">
+            <span class="cm-avatar" id="ap-avatar"></span>
+            <span class="ap-quem"><strong id="ap-nome"></strong><small id="ap-papel"></small></span>
+            <svg class="cm-pontos" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+          </button>
+          <div class="cm-menu hidden" id="cm-menu" role="menu">
+            <div class="cm-cab"><span class="cm-avatar grande" id="cm-avatar"></span><div><strong id="cm-nome"></strong><small id="cm-email"></small><small class="cm-empresa" id="cm-empresa"></small></div></div>
+            <a href="#/perfil" role="menuitem"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Meus dados</a>
+            <a href="#/documentos" role="menuitem" id="cm-docs"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Meus documentos</span></a>
+            <a href="#/config" role="menuitem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Configurações</a>
+            <button type="button" role="menuitem" class="cm-sair" id="ap-sair"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Sair</button>
+          </div>
+        </div>
       </div>
     </header>
     <main id="vista" class="ap-vista"></main>
@@ -54,11 +72,12 @@
   <div id="toasts" class="toasts"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js?v=202612190900"></script>
-  <script src="../js/util.js?v=202612190900"></script>
-  <script src="js/formatos.js?v=202612190900"></script>
-  <script src="js/assisprint.js?v=202612190900"></script>
-  <script src="js/relatorios.js?v=202612190900"></script>
-  <script src="js/chamados.js?v=202612190900"></script>
+  <script src="js/config.js?v=202612191100"></script>
+  <script src="../js/util.js?v=202612191100"></script>
+  <script src="js/formatos.js?v=202612191100"></script>
+  <script src="js/assisprint.js?v=202612191100"></script>
+  <script src="js/relatorios.js?v=202612191100"></script>
+  <script src="js/chamados.js?v=202612191100"></script>
+  <script src="js/conta.js?v=202612191100"></script>
 </body>
 </html>

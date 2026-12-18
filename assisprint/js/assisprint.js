@@ -177,6 +177,7 @@ const App = {
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
     if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
+    if (!window.AP_APP) { Conta.iniciar(); const ini = (Est.eu.prefs || {}).inicio; if (ini && !/^#\/[a-z]/.test(location.hash)) history.replaceState(null, '', '#/' + ini); }
     this.tempoReal();
     this.navegar();
   },
@@ -196,8 +197,8 @@ const App = {
       : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')) }
-      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), ...Conta.rotas() }
+      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
     const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
     $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     const rolagem = window.scrollY;
@@ -355,7 +356,7 @@ const Cliente = {
 
   // Impressoras do cliente: agrupadas por setor, com busca, filtros e visão em cartões ou lista
   listaImpressoras(eqs, supPor, cAtual) {
-    const st = { busca: '', setor: '', situacao: '', ordem: 'setor', vis: 'cartoes', fechados: [], ...JSON.parse(sessionStorage.getItem('ap_cl_imp') || '{}') };
+    const st = { busca: '', setor: '', situacao: '', ordem: 'setor', vis: (Est.eu.prefs || {}).visao || 'cartoes', fechados: [], ...JSON.parse(sessionStorage.getItem('ap_cl_imp') || '{}') };
     const guardar = () => sessionStorage.setItem('ap_cl_imp', JSON.stringify(st));
     const semSetor = 'Sem setor definido', setorDe = e => (e.setor || '').trim() || semSetor;
     const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
