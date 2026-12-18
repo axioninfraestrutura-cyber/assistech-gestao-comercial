@@ -62,7 +62,6 @@ const Chamados = {
       chs.length = 0; chs.push(...achados);
     }
     const toner = f.tipo === 'Toner' ? this.resumoToner(chs, cliMap, eqMap) : '';
-    if (window.AP_APP) return this.listaApp({ f, chs, eqMap, cliMap, clis, termo, numBusca, toner });
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
@@ -115,56 +114,6 @@ const Chamados = {
       if (ev.key === 'Escape') { busca.value = ''; buscar(); }
     };
     busca.oninput = debounce(buscar, 500);
-    if ($('#ch-limpar')) $('#ch-limpar').onclick = () => this.mudar({ busca: '' });
-    if (f.foco) { busca.focus(); busca.setSelectionRange(busca.value.length, busca.value.length); }
-  },
-
-  // ---------- lista do app dos técnicos: cartões, abas e leitura limpa ----------
-  listaApp({ f, chs, eqMap, cliMap, clis, termo, numBusca, toner }) {
-    const abas = [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
-    const rotStatus = s => s === 'Concluído' ? 'Finalizado' : s === 'Aberto' ? 'Aguardando' : s;
-    const resumo = c => { const t = tonersDo(c); if (!t) return esc(c.tipo);
-      return `Toner · ${Object.entries(t.porCor).map(([k, n]) => `${n} ${k === 'nao_informado' ? 'sem cor informada' : nomeCor(k).toLowerCase()}`).join(', ')}`; };
-    const quando = d => { const x = new Date(d), hoje = new Date(); const h = x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      return x.toDateString() === hoje.toDateString() ? 'Hoje, ' + h : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + h; };
-    const maisFiltros = !!(f.tipo || f.cli);
-    vista().innerHTML = `
-      <div class="app-cab"><h1>Chamados</h1><button class="btn btn-primario" id="ch-novo">Abrir chamado</button></div>
-      <input id="ch-busca" class="app-busca" type="search" value="${esc(termo)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
-      ${termo ? `<div class="app-aviso">Resultado da busca em todos os chamados · <button class="btn-link" id="ch-limpar">limpar</button></div>`
-        : `<div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${f.status === v ? 'ativa' : ''}">${t}</button>`).join('')}</div>`}
-      <details class="app-filtros"${maisFiltros ? ' open' : ''}><summary>Filtros${maisFiltros ? ' (ativos)' : ''}</summary>
-        <div class="app-filtros-campos">
-          <label class="campo">Tipo<select id="ch-f-tipo">${opcoes([{ v: '', t: 'Todos os tipos' }, ...TIPOS_CHAMADO.map(t => ({ v: t, t: t === 'Toner' ? 'Solicitação de toner' : t }))], f.tipo)}</select></label>
-          <label class="campo">Empresa<select id="ch-f-cli">${opcoes([{ v: '', t: 'Todas as empresas' }, ...clis.map(c => ({ v: String(c.id), t: c.nome }))], String(f.cli || ''))}</select></label>
-        </div></details>
-      ${toner}
-      <div class="app-contagem">${chs.length} chamado${chs.length === 1 ? '' : 's'}</div>
-      <div class="app-cartoes">${chs.map(c => { const e = eqMap[c.equipamento_id];
-        return `<article class="app-card st-${STATUS_CHAMADO.indexOf(c.status)}${c.id === numBusca ? ' achado' : ''}" data-ch="${c.id}">
-          <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
-          <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
-          <div class="app-tipo">${resumo(c)}</div>
-          ${e ? `<div class="app-info">${esc([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}
-          ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
-          <div class="app-info">${quando(c.created_at)}${c.contato_nome || c.solicitante ? ' · ' + esc(c.contato_nome || c.solicitante) : ''}${c.fotos?.length ? ` · ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}` : ''}</div>
-          ${c.atendente_nome && c.status !== 'Aberto' ? `<div class="app-info">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
-          ${c.status !== 'Concluído' || c.contato_whatsapp ? `<div class="app-botoes">
-            ${c.status === 'Aberto' ? `<button class="btn btn-primario" data-atender="${c.id}">Atender</button>` : c.status === 'Em atendimento' ? `<button class="btn btn-sucesso" data-finalizar="${c.id}">Finalizar</button>` : ''}
-            ${c.contato_whatsapp ? `<a class="btn" href="${whatsChamado(c.contato_whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>` : c.contato_telefone ? `<a class="btn" href="tel:${digitosFmt(c.contato_telefone)}">Ligar</a>` : ''}
-          </div>` : ''}
-        </article>`; }).join('') || `<div class="app-vazio">${termo ? `Nada encontrado para "${esc(termo)}".` : f.status === 'meus' ? 'Você não tem chamados em atendimento.' : 'Nenhum chamado aqui.'}</div>`}</div>`;
-    const achar = id => chs.find(c => c.id === +id);
-    $$('[data-aba]').forEach(b => b.onclick = () => this.mudar({ status: b.dataset.aba }));
-    $('#ch-f-tipo').onchange = ev => this.mudar({ tipo: ev.target.value });
-    $('#ch-f-cli').onchange = ev => this.mudar({ cli: ev.target.value });
-    $('#ch-novo').onclick = () => Equipe.modalChamadoEquipe(clis);
-    $$('[data-atender]').forEach(b => b.onclick = () => this.atender(achar(b.dataset.atender)));
-    $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(achar(b.dataset.finalizar)));
-    $$('.app-card').forEach(a => a.onclick = ev => { if (!ev.target.closest('a, button')) location.hash = '#/chamado?id=' + a.dataset.ch; });
-    const busca = $('#ch-busca'), buscar = () => this.mudar({ busca: busca.value.trim() });
-    busca.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); busca.blur(); if (termo && termo === busca.value.trim() && chs.length === 1) location.hash = '#/chamado?id=' + chs[0].id; else buscar(); } };
-    busca.oninput = debounce(buscar, 700);
     if ($('#ch-limpar')) $('#ch-limpar').onclick = () => this.mudar({ busca: '' });
     if (f.foco) { busca.focus(); busca.setSelectionRange(busca.value.length, busca.value.length); }
   },
@@ -513,8 +462,9 @@ Chamados.detalhe = async function (id) {
   const [ch, eventos] = await Promise.all([sb.from('chamados').select('*').eq('id', id).maybeSingle().then(chk),
     sb.from('chamado_eventos').select('*').eq('chamado_id', id).order('created_at').order('id').then(chk)]);
   if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado. <a class="link" href="#/chamados">Voltar aos chamados</a></div>`; return; }
-  const [e, cli] = await Promise.all([ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null,
-    equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null]);
+  const ac = window.AP_APP && AppTec.dados, eqC = ac && ac.eqs.find(x => x.id === ch.equipamento_id), cliC = ac && ac.clis.find(x => x.id === ch.cliente_id);
+  const [e, cli] = await Promise.all([eqC || (ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null),
+    cliC || (equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null)]);
   const t = tonersDo(ch), item = (rot, v) => v ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
   const todasFotos = [...new Set(eventos.flatMap(ev => ev.fotos || []).concat(ch.fotos || []))];
   vista().innerHTML = `

@@ -328,7 +328,7 @@ a.ch-foto img { display: block; }
 }
 
 /* ---------- App dos técnicos ---------- */
-.ap-app a[href^="#/cliente"], .ap-app a[href^="#/equip"] { pointer-events: none; color: inherit; text-decoration: none; font-weight: 600; }
+.ap-app a[href^="#/cliente"] { pointer-events: none; color: inherit; text-decoration: none; font-weight: 600; }
 .ap-app .ap-topo { position: sticky; top: 0; z-index: 50; }
 @media (max-width: 720px) {
   .ap-app .ap-topo { padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
@@ -439,3 +439,60 @@ body.ap-app {
 .ap-app .ap-marca span { display: none; }
 .ap-app .ap-menu { order: 2; }
 .ap-app .ap-usuario { order: 3; margin-left: auto; flex: none; }
+
+/* ---------- App: toques sem atraso, carregamento discreto ---------- */
+body.ap-app { touch-action: manipulation; }
+.ap-app button, .ap-app a, .ap-app summary, .ap-app .app-card { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.ap-app .app-card .app-desc, .ap-app .ch-ev-texto, .ap-app dd { user-select: text; -webkit-user-select: text; }
+.app-cartoes .app-card { animation: none; }
+.app-cartoes.entrando .app-card { animation: app-entra .18s ease-out both; }
+.app-cartoes.entrando .app-card:nth-child(n+8) { animation: none; }
+.app-card { contain: layout paint; }
+/* barrinha no topo enquanto atualiza por trás */
+.ap-app .ap-topo::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--ciano), transparent); background-size: 50% 100%; background-repeat: no-repeat; opacity: 0; transition: opacity .2s; }
+body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s linear infinite; }
+@keyframes app-barra { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+.app-esqueleto { display: grid; gap: 10px; padding-top: 8px; }
+.app-esqueleto i { display: block; height: 110px; border-radius: 16px; background: linear-gradient(90deg, var(--superficie) 0%, var(--hover) 50%, var(--superficie) 100%); background-size: 200% 100%; animation: app-brilho 1.1s ease-in-out infinite; border: 1px solid var(--borda); }
+@keyframes app-brilho { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.app-abas button { position: relative; }
+.app-qtd { display: inline-block; min-width: 18px; margin-left: 4px; font-size: .75rem; opacity: .8; }
+.app-qtd:empty { display: none; }
+.ap-app .app-cab .btn { text-decoration: none; display: inline-flex; align-items: center; }
+.ap-app .app-botoes a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* ---------- Equipamentos no app ---------- */
+.app-eq .ap-status { font-size: .75rem; }
+.app-eq-toner { margin: 8px 0 2px; }
+.app-eq-toner .ap-toners-mini { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
+
+/* ---------- Abrir chamado em tela cheia ---------- */
+.app-novo { padding-bottom: 90px; }
+.app-novo h1 { font-size: 1.5rem; margin: 4px 0 14px; color: var(--titulo); }
+.app-voltar .btn-link { font-size: 1rem; font-weight: 600; color: var(--roxo); padding: 6px 0; min-height: 40px; }
+.app-bloco { background: var(--superficie); border: 1px solid var(--borda); border-radius: 16px; padding: 16px; margin-bottom: 12px; display: grid; gap: 12px; box-shadow: var(--sombra); }
+.app-bloco h3 { margin: 0; font-size: 1.02rem; color: var(--titulo); }
+.app-bloco .campo { margin: 0; }
+.app-bloco select, .app-bloco input:not([type=checkbox]), .app-bloco textarea { width: 100%; min-height: 48px; border-radius: 12px; }
+.app-opcoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.app-opcoes button { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); font: 600 .95rem var(--fonte); transition: background-color .15s, color .15s, border-color .15s; }
+.app-opcoes button.ativa { background: var(--roxo); border-color: var(--roxo); color: #fff; }
+.app-qtds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.app-qtd { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; border: 1px solid var(--borda); }
+.app-qtd > span { font-weight: 700; font-size: .9rem; }
+.app-qtd.ct-preto > span { color: var(--texto); }
+.app-qtd.ct-ciano > span { color: #0891b2; }
+.app-qtd.ct-magenta > span { color: #c026d3; }
+.app-qtd.ct-amarelo > span { color: #b48600; }
+.app-passo { display: flex; align-items: center; justify-content: space-between; }
+.app-passo button { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); font-size: 1.4rem; line-height: 1; }
+.app-passo button:active { background: var(--roxo-claro); }
+.app-passo output { font-size: 1.25rem; font-weight: 700; min-width: 28px; text-align: center; }
+.app-check { display: flex; align-items: center; gap: 10px; font-size: .95rem; min-height: 40px; }
+.app-check input { width: 22px; height: 22px; }
+.app-rodape-fixo { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: var(--superficie); border-top: 1px solid var(--borda); box-shadow: 0 -4px 16px rgba(20,18,90,.08); z-index: 40; }
+.app-rodape-fixo .btn { width: 100%; max-width: 692px; margin: 0 auto; display: block; min-height: 52px; font-size: 1.05rem; }
+.app-qtd.ct-preto, .app-qtd.ct-ciano, .app-qtd.ct-magenta, .app-qtd.ct-amarelo { background: var(--fundo); color: var(--texto); border: 1px solid var(--borda); }
+.app-qtd.ct-preto { border-left: 4px solid #1c1b33; } .app-qtd.ct-ciano { border-left: 4px solid #06b6d4; }
+.app-qtd.ct-magenta { border-left: 4px solid #d946ef; } .app-qtd.ct-amarelo { border-left: 4px solid #eab308; }
+[data-tema="escuro"] .app-qtd.ct-preto { border-left-color: #9d9cb8; }

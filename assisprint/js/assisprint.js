@@ -152,7 +152,7 @@ const App = {
     $('#tela-login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
-    const menu = window.AP_APP ? [['chamados', 'Chamados'], ['chamados-relatorio', 'Relatório']] : ehEquipe()
+    const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
       ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
       : [['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
@@ -171,17 +171,21 @@ const App = {
     if (!Est.eu) return;
     const h = location.hash.replace(/^#\/?/, '');
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
-    const rotas = window.AP_APP ? { chamados: () => Chamados.lista(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamados-relatorio': () => Chamados.relatorio() }
+    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')) }
       : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')) }
       : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
     const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
-    if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     const rolagem = window.scrollY;
-    try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); }
+    // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
+    const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;
+    Est.hashAtual = location.hash;
+    // no app, telas com dados guardados aparecem na hora (sem tela de "Carregando")
+    if (!silencioso && !(window.AP_APP && AppTec.dados && ['chamados', 'equipamentos', 'novo'].includes(rota))) vista().innerHTML = window.AP_APP ? '<div class="app-esqueleto"><i></i><i></i><i></i></div>' : '<div class="vazio">Carregando…</div>';
+    try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); else if (window.AP_APP) window.scrollTo(0, rol[location.hash] || 0); }
     catch (e) { erro(e); if (!silencioso) vista().innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(e.message)}</div>`; }
   },
 };
