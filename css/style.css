@@ -707,3 +707,13 @@ td .sub { font-size: 12px; color: var(--muted); }
 @keyframes cnpj-gira { to { transform: rotate(360deg); } }
 input.cnpj-preenchido { background: var(--verde-claro) !important; transition: background-color .3s; }
 [data-tema="escuro"] .cnpj-status.alerta { color: var(--amarelo); }
+
+/* Outros contatos do lead (Novo lead / Editar dados) */
+.oc-bloco { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--borda); }
+.oc-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.oc-topo strong { color: var(--titulo); font-size: 14px; }
+.oc-item { position: relative; border: 1px solid var(--borda); border-radius: 12px; padding: 34px 14px 10px; margin-bottom: 10px; background: var(--superficie-2, var(--fundo)); }
+.oc-item .grid-form { margin: 0; }
+.oc-remover { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--vermelho); font: 600 12px inherit; font-family: inherit; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.oc-remover:hover { background: var(--vermelho-claro, rgba(220,38,38,.08)); }
+.oc-vazio { padding: 12px; border: 1px dashed var(--borda); border-radius: 10px; text-align: center; }

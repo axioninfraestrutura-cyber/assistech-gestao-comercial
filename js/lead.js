@@ -215,11 +215,13 @@ const Lead = {
   modalEditar() {
     const l = this.atual.lead;
     if (this.aba === 'dados') $('#painel .aba[data-aba="resumo"]')?.click(); // evita campos repetidos na tela
-    abrirModal('Editar dados · ' + l.empresa, this.formDados(l) +
+    const extras = this.atual.contatos || [];
+    abrirModal('Editar dados · ' + l.empresa, this.formDados(l) + this.blocoContatos(extras) +
       '<p class="small muted" style="margin:12px 0 0">Se trocar o CNPJ, o sistema busca os dados da Receita do novo número e recalcula a nota.</p>', {
       salvar: 'Salvar alterações',
       onSalvar: async () => {
         const campos = this.lerDados();
+        const contatos = this.lerContatos();
         const novo = (campos.cnpj || '').replace(/\D/g, ''), antigo = (l.cnpj || '').replace(/\D/g, '');
         if (novo && novo.length !== 14) throw new Error('O CNPJ precisa ter 14 dígitos');
         if (novo) campos.cnpj = novo.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
@@ -233,11 +235,12 @@ const Lead = {
           }
         }
         const r = await Dados.salvarLead(l.id, campos);
+        await this.salvarContatos(l.id, contatos, extras);
         toast('Dados salvos · nota ' + r.qualificacao + ' · ' + r.score);
         this.recarregar();
       }
     });
-    this.ligarCnpj();
+    this.ligarCnpj(); this.ligarContatos();
   },
   formDados(l = {}) {
     return `<div class="grid-form">
@@ -260,6 +263,56 @@ const Lead = {
       <label class="campo full">Resumo / observações gerais<textarea id="dd-obs">${esc(l.observacoes || '')}</textarea></label>
     </div>`;
   },
+  // ---------- Outros contatos (além do principal), dentro de "Novo lead" e "Editar dados" ----------
+  blocoContatos(lista = []) {
+    return `<div class="oc-bloco">
+      <div class="oc-topo"><div><strong>Outros contatos</strong><span class="small muted"> · quem mais fala pela empresa (compras, TI, financeiro…)</span></div>
+        <button type="button" class="btn btn-sm" id="oc-add">+ Adicionar contato</button></div>
+      <div id="oc-lista">${lista.map(c => this.linhaContato(c)).join('')}</div>
+      <div class="oc-vazio small muted" id="oc-vazio"${lista.length ? ' hidden' : ''}>Nenhum outro contato. Clique em “+ Adicionar contato” para incluir outro e-mail, celular ou WhatsApp.</div>
+    </div>`;
+  },
+  linhaContato(c = {}) {
+    return `<div class="oc-item" data-id="${c.id || ''}">
+      <div class="grid-form">
+        <label class="campo">Nome *<input class="oc-nome" value="${esc(c.nome || '')}" placeholder="Nome do contato"></label>
+        <label class="campo">Cargo / setor<input class="oc-cargo" value="${esc(c.cargo || '')}" placeholder="Compras, TI, Financeiro…"></label>
+        <label class="campo">Celular / telefone<input class="oc-tel" value="${esc(c.telefone || '')}" inputmode="tel" placeholder="(92) 90000-0000"></label>
+        <label class="campo">WhatsApp<input class="oc-whats" value="${esc(c.whatsapp || '')}" inputmode="tel" placeholder="Se for outro número"></label>
+        <label class="campo full">E-mail<input class="oc-email" type="email" value="${esc(c.email || '')}" placeholder="nome@empresa.com.br"></label>
+      </div>
+      <button type="button" class="oc-remover" title="Remover este contato" aria-label="Remover contato">Remover</button>
+    </div>`;
+  },
+  ligarContatos() {
+    const lista = $('#oc-lista'); if (!lista) return;
+    const vazio = () => { $('#oc-vazio').hidden = !!lista.children.length; };
+    $('#oc-add').onclick = () => { lista.insertAdjacentHTML('beforeend', this.linhaContato()); vazio(); const n = lista.lastElementChild; n.querySelector('.oc-nome').focus(); n.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+    lista.onclick = ev => { const b = ev.target.closest('.oc-remover'); if (b) { b.closest('.oc-item').remove(); vazio(); } };
+    lista.addEventListener('input', ev => {   // máscara simples de telefone
+      if (!ev.target.matches('.oc-tel, .oc-whats')) return;
+      const d = ev.target.value.replace(/\D/g, '').slice(0, 11);
+      ev.target.value = d.length > 10 ? d.replace(/^(\d{2})(\d{5})(\d{0,4})/, '($1) $2-$3') : d.length > 6 ? d.replace(/^(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3') : d.length > 2 ? d.replace(/^(\d{2})(\d*)/, '($1) $2') : d;
+    });
+  },
+  lerContatos() {
+    return $$('#oc-lista .oc-item').map((el, i) => {
+      const v = s => el.querySelector(s).value.trim() || null;
+      const c = { id: el.dataset.id ? Number(el.dataset.id) : null, nome: v('.oc-nome'), cargo: v('.oc-cargo'), telefone: v('.oc-tel'), whatsapp: v('.oc-whats'), email: v('.oc-email') };
+      if (!c.nome && !c.telefone && !c.whatsapp && !c.email && !c.cargo) return null;   // linha em branco: ignora
+      if (!c.nome) { el.querySelector('.oc-nome').focus(); throw new Error(`Informe o nome do ${i + 1}º contato extra`); }
+      if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) { el.querySelector('.oc-email').focus(); throw new Error(`E-mail inválido em "${c.nome}"`); }
+      return c;
+    }).filter(Boolean);
+  },
+  async salvarContatos(leadId, novos, antigos = []) {
+    const ficam = new Set(novos.filter(c => c.id).map(c => c.id));
+    await Promise.all([
+      ...antigos.filter(c => !ficam.has(c.id)).map(c => Dados.excluirContato(c.id)),
+      ...novos.map(({ id, ...c }) => Dados.salvarContato(id ? { id, ...c } : { ...c, lead_id: leadId })),
+    ]);
+  },
+
   lerDados() {
     const v = id => { const x = $('#' + id).value.trim(); return x || null; };
     const r = { empresa: v('dd-empresa'), nome_fantasia: v('dd-fantasia'), cnpj: v('dd-cnpj'), segmento: v('dd-segmento'), categoria: v('dd-categoria'),
@@ -475,7 +528,7 @@ const Lead = {
   },
 
   novo() {
-    abrirModal('Novo lead', this.formDados({}) + `
+    abrirModal('Novo lead', this.formDados({}) + this.blocoContatos() + `
       <div class="grid-form" style="margin-top:12px">
         <label class="campo">Etapa<select id="nv-etapa">${opcoes(ETAPAS, 'Novo Lead')}</select></label>
         <label class="campo">Prioridade<select id="nv-prio">${opcoes(['A', 'B', 'C'], 'B')}</select></label>
@@ -483,6 +536,7 @@ const Lead = {
       salvar: 'Cadastrar lead',
       onSalvar: async () => {
         const r = this.lerDados();
+        const contatos = this.lerContatos();
         const dg = (r.cnpj || '').replace(/\D/g, '');
         if (dg && dg.length !== 14) throw new Error('O CNPJ precisa ter 14 dígitos');
         if (dg) r.cnpj = dg.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
@@ -492,10 +546,11 @@ const Lead = {
         const { count } = await sb.from('leads').select('id', { count: 'exact', head: true }).ilike('empresa', r.empresa);
         if (count && !await confirmar(`Já existe ${count} lead com o nome "${r.empresa}". Cadastrar mesmo assim?`, { titulo: 'Lead com o mesmo nome', botao: 'Cadastrar mesmo assim' })) return false;
         const l = await Dados.criarLead(r);
-        toast('Lead cadastrado'); fecharModal(); App.recarregar && App.recarregar(); this.abrir(l.id);
+        if (contatos.length) await this.salvarContatos(l.id, contatos).catch(e => toast('Lead salvo, mas não consegui salvar os contatos extras: ' + e.message, 'erro'));
+        { const t = contatos.length + (r.contato_nome ? 1 : 0); toast('Lead cadastrado' + (contatos.length ? ` com ${t} contato${t > 1 ? 's' : ''}` : '')); } fecharModal(); App.recarregar && App.recarregar(); this.abrir(l.id);
         return false;
       }
     });
-    this.ligarCnpj(); $('#dd-cnpj').focus();
+    this.ligarCnpj(); this.ligarContatos(); $('#dd-cnpj').focus();
   }
 };
