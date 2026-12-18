@@ -169,7 +169,7 @@ const Relatorios = {
         <div><span class="rf-rot2">Nº de série</span>${esc(e.serie || '—')}</div><div><span class="rf-rot2">Nº do ativo</span>${esc(e.numero_ativo || '—')}</div><div><span class="rf-rot2">Departamento</span>${esc(e.setor || '—')}</div></div>
       <table class="rf-cont"><thead><tr><th></th><th>Inicial</th><th>Final</th><th>Total</th><th>Data inicial</th><th>Data final</th><th class="rf-esq">Custo</th><th class="rf-fixo"><span class="rf-rot2">Custo fixo</span></th></tr></thead>
       <tbody>${linhas.map(([rot, i, f, pag, preco], n) => `<tr><th>${rot}</th><td>${numRel(i)}</td><td>${numRel(f)}</td><td>${fmtNum(pag || 0)}</td><td>${dt(x.ini)}</td><td>${dt(x.fim)}</td><td class="rf-esq">${custo(pag || 0, preco)}</td>
-        ${n ? '' : `<td class="rf-fixo" rowspan="${linhas.length}">${moedaRel(custos.fixo)}<span class="rf-rot2">Custo total</span>${modoFranquia && (custos.ppb === null || custos.pcor === null) ? moedaRel(custos.total) + '<small>+ franquia</small>' : moedaRel(custos.total)}</td>`}</tr>`).join('')}</tbody></table>
+        ${n ? '' : `<td class="rf-fixo" rowspan="${linhas.length}">${moedaRel(custos.fixo)}<span class="rf-rot2">Custo impressões</span>${moedaRel(custos.paginas)}<span class="rf-rot2">Custo total</span>${modoFranquia && (custos.ppb === null || custos.pcor === null) ? moedaRel(custos.total) + '<small>+ franquia</small>' : moedaRel(custos.total)}</td>`}</tr>`).join('')}</tbody></table>
     </div>`;
   },
 
@@ -202,11 +202,12 @@ const Relatorios = {
   // ---------- 2. Impressão por impressora (sem franquia) ----------
   impressao(c, eqs, porEq, per, doc) {
     const blocos = eqs.map(e => ({ e, x: porEq[e.id] || {}, k: custosImpressora(c, e, porEq[e.id]) }));
-    const totImp = blocos.reduce((s, b) => s + b.k.total, 0), fixoContrato = Number(c.valor_mensal || 0), total = totImp + fixoContrato;
+    const totFixo = blocos.reduce((s, b) => s + b.k.fixo, 0), totPag = blocos.reduce((s, b) => s + b.k.paginas, 0), totImp = totFixo + totPag, fixoContrato = Number(c.valor_mensal || 0), total = totImp + fixoContrato;
     const html = `${this.cabecalho(`<b>Fatura de Locação:</b> ${fmtData(per.de)} a ${fmtData(per.ate)}`)}
       ${this.blocoCliente(c, total, doc, eqs.length)}
       ${blocos.map(b => this.blocoImpressora(c, b.e, b.x, b.k, false)).join('') || '<div class="rf-vazio">Nenhuma impressora selecionada.</div>'}
-      <div class="rf-total-linha">TOTAL CUSTOS IMPRESSORAS: <b>${moedaRel(totImp)}</b></div>
+      <div class="rf-total-linha">TOTAL CUSTOS IMPRESSORAS: <b>${moedaRel(totFixo)}</b></div>
+      <div class="rf-total-linha">TOTAL CUSTOS DE IMPRESSÕES: <b>${moedaRel(totPag)}</b></div>
       ${fixoContrato ? `<div class="rf-linha"><b>Valor fixo do contrato</b><span>${moedaRel(fixoContrato)}</span></div><div class="rf-total-linha">TOTAL DE CUSTOS FIXOS DO CONTRATO: <b>${moedaRel(fixoContrato)}</b></div>` : ''}
       <div class="rf-total">Total: <b>${moedaRel(total)}</b></div>
       ${this.rodape(doc, TEXTO_ISS)}`;
@@ -217,7 +218,7 @@ const Relatorios = {
   franquia(c, eqs, porEq, per, doc) {
     const cons = somarCons(porEq, eqs), fat = calcularFatura(c, cons, eqs);
     const blocos = eqs.map(e => ({ e, x: porEq[e.id] || {}, k: custosImpressora(c, e, porEq[e.id]) }));
-    const totImp = blocos.reduce((s, b) => s + b.k.total, 0);
+    const totFixo = blocos.reduce((s, b) => s + b.k.fixo, 0), totPag = blocos.reduce((s, b) => s + b.k.paginas, 0);
     const temCor = fat.poolCor || c.franquia_cor || Number(c.valor_franquia_cor);
     const linhaFr = (rot, franq, precoFr, precoExc, impressas, exc) => `<tr><th>${rot}</th>
       <td class="rf-esq">até ${fmtNum(franq || 0)} páginas ao custo de ${moedaRel((franq || 0) * Number(precoFr || 0))} + ${fmtPreco(precoExc)} por página excedente</td>
@@ -227,7 +228,8 @@ const Relatorios = {
     const html = `${this.cabecalho(`<b>Fatura de Locação:</b> ${fmtData(per.de)} a ${fmtData(per.ate)}`)}
       ${this.blocoCliente(c, fat.total, doc, eqs.length)}
       ${blocos.map(b => this.blocoImpressora(c, b.e, b.x, b.k, true)).join('') || '<div class="rf-vazio">Nenhuma impressora selecionada.</div>'}
-      <div class="rf-total-linha">TOTAL CUSTOS IMPRESSORAS: <b>${moedaRel(totImp)}</b></div>
+      <div class="rf-total-linha">TOTAL CUSTOS IMPRESSORAS: <b>${moedaRel(totFixo)}</b></div>
+      ${totPag ? `<div class="rf-total-linha">TOTAL CUSTOS DE IMPRESSÕES: <b>${moedaRel(totPag)}</b> <small>(páginas com preço próprio)</small></div>` : ''}
       <div class="rf-sub">Franquia do contrato</div>
       <table class="rf-tabela rf-franquia"><thead><tr><th></th><th class="rf-esq">Franquia</th><th>Impressas</th><th>Excedente</th><th>Franquia</th><th>Excedente</th><th>Total</th></tr></thead><tbody>
         ${linhaFr('P&B', c.franquia_pb, c.valor_franquia_pb, c.valor_excedente_pb, fat.poolPb, fat.excPb)}
