@@ -224,3 +224,7 @@ tr.inativo { opacity: .5; }
 .rel-folha th, .rel-folha td { text-transform: none; letter-spacing: 0; color: #111; background: none; font-family: inherit; }
 .rel-folha .rf-tabela thead th { background: #f3f2fb; }
 .rf-logo > div { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+
+/* campos com formato errado */
+input.invalido { border-color: #E5484D !important; box-shadow: 0 0 0 3px rgba(229, 72, 77, .15) !important; }
+.campo-erro { display: block; margin-top: 4px; color: #E5484D; font-size: 12px; font-weight: 600; line-height: 1.35; }

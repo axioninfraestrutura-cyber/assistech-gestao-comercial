@@ -558,10 +558,10 @@ const Equipe = {
   modalCliente(c = {}) {
     abrirModal(c.id ? 'Editar cliente' : 'Novo cliente', `<div class="grid-form">
         <label class="campo full">Nome da empresa *<input id="mc-nome" value="${esc(c.nome || '')}"></label>
-        <label class="campo">CNPJ<input id="mc-cnpj" value="${esc(c.cnpj || '')}"></label>
+        <label class="campo">CNPJ / CPF<input id="mc-cnpj" data-fmt="cnpj" inputmode="numeric" placeholder="00.000.000/0000-00" value="${esc(c.cnpj || '')}"></label>
         <label class="campo">Contato<input id="mc-contato" value="${esc(c.contato || '')}"></label>
-        <label class="campo">E-mail<input id="mc-email" type="email" value="${esc(c.email || '')}"></label>
-        <label class="campo">Telefone<input id="mc-tel" value="${esc(c.telefone || '')}"></label>
+        <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
+        <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000" value="${esc(c.telefone || '')}"></label>
         <label class="campo full">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
         <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
@@ -583,7 +583,7 @@ const Equipe = {
         ${c.id ? `<label class="opcao-radio full"><input type="checkbox" id="mc-ativo" ${c.ativo ? 'checked' : ''}> Cliente ativo (inativo: o agente para de enviar e o portal fica bloqueado)</label>` : ''}
       </div>`, {
       extraRodape: c.id ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
-      onSalvar: async () => {
+      onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
           email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, endereco: $('#mc-end').value.trim() || null,
           valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
@@ -713,7 +713,7 @@ const Equipe = {
         <label class="campo">Fabricante<input id="me-fab" value="${esc(e.fabricante || '')}"></label>
         <label class="campo">Modelo<input id="me-modelo" value="${esc(e.modelo || '')}"></label>
         <label class="campo">Número de série<input id="me-serie" value="${esc(e.serie || '')}"></label>
-        <label class="campo">IP<input id="me-ip" value="${esc(e.ip || '')}"></label>
+        <label class="campo">IP<input id="me-ip" data-fmt="ip" inputmode="decimal" placeholder="192.168.0.46" value="${esc(e.ip || '')}"></label>
         <label class="campo">Instalada em<input id="me-inst" type="date" value="${esc(e.instalada_em || '')}"></label>
         <label class="campo">Tipo<select id="me-cor">${opcoes([{ v: '0', t: 'Monocromática (P&B)' }, { v: '1', t: 'Colorida' }], e.colorida ? '1' : '0')}</select></label>
         <h4 class="full ap-sub">Valores desta impressora</h4>
@@ -727,7 +727,7 @@ const Equipe = {
       </div>
       <p class="small muted" style="margin:10px 0 0">O agente coletor preenche modelo, série, IP e contadores sozinho. O nome e o setor que você digitar aqui são mantidos.</p>`, {
       extraRodape: e.id ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
-      onSalvar: async () => {
+      onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { apelido: $('#me-apelido').value.trim() || null, setor: $('#me-setor').value.trim() || null, fabricante: $('#me-fab').value.trim() || null,
           modelo: $('#me-modelo').value.trim() || null, serie: $('#me-serie').value.trim() || null, ip: $('#me-ip').value.trim() || null,
           instalada_em: $('#me-inst').value || null, colorida: $('#me-cor').value === '1', observacoes: $('#me-obs').value.trim() || null,
@@ -870,7 +870,7 @@ const Equipe = {
     const novo = !u.user_id, eu = u.user_id === Est.usuario.id;
     abrirModal(novo ? 'Criar acesso' : 'Editar acesso', `<div class="grid-form">
         <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
-        <label class="campo">E-mail de login *<input id="ma-email" type="email" value="${esc(u.email || '')}"></label>
+        <label class="campo">E-mail de login *<input id="ma-email" type="email" data-fmt="email" required placeholder="nome@empresa.com.br" value="${esc(u.email || '')}"></label>
         <label class="campo">Papel<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes([{ v: 'cliente', t: 'Cliente (vê só as próprias impressoras)' }, { v: 'tecnico', t: 'Técnico da Assistech' }, { v: 'admin', t: 'Administrador da Assistech' }], u.papel)}</select></label>
         <label class="campo" id="ma-cli-campo">Cliente<select id="ma-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), u.cliente_id || '', 'Escolha o cliente')}</select></label>
         ${novo ? `<div class="campo full">Como a pessoa vai entrar
@@ -882,7 +882,7 @@ const Equipe = {
       </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>`, {
       salvar: novo ? 'Criar acesso' : 'Salvar',
       extraRodape: !novo && !eu ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
-      onSalvar: async () => {
+      onSalvar: async () => { validarFormatos($('#modal'));
         const modo = novo ? $('input[name="ma-modo"]:checked').value : null;
         const s1 = $('#ma-senha').value, s2 = $('#ma-senha2').value;
         if (s1 !== s2) throw new Error('As senhas não conferem');
