@@ -73,7 +73,7 @@ const Chamados = {
         <span class="muted small" style="margin-left:auto">${chs.length} chamado(s)${termo ? ' encontrado(s)' : ''}</span>
       </div>
       ${toner}
-      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nº</th><th>Aberto</th>${equipe ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
+      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta ch-tabela"><thead><tr><th>Nº</th><th>Aberto</th>${equipe ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
         ${chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return `<tr data-ch="${c.id}" class="ch-linha-click${c.id === numBusca ? ' ch-achado' : ''}" title="Clique para abrir o histórico do chamado">
           <td><a class="link ch-num" href="#/chamado?id=${c.id}"><b>${numCh(c.id)}</b></a></td>
           <td>${fmtDataHora(c.created_at)}<div class="sub">${esc(c.contato_nome || c.solicitante || '')}</div>

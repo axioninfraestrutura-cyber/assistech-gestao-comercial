@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>AssisPrint Técnicos · Chamados</title>
+  <meta name="theme-color" content="#1e1a78">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icones/icone-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icones/apple-touch.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AssisPrint">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../css/style.css?v=202612182300">
+  <link rel="stylesheet" href="../css/assisprint.css?v=202612182300">
+  <script>document.documentElement.dataset.tema = localStorage.getItem("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "escuro" : "claro"); window.AP_APP = true;</script>
+</head>
+<body class="ap-app">
+  <!-- Login -->
+  <section id="tela-login" class="login hidden">
+    <div class="login-arte ap-arte">
+      <div class="login-marca"><img src="../../assets/logo-branco.png" alt="Assistech Outsourcing de TI" class="login-logo"></div>
+      <h1>AssisPrint Técnicos</h1>
+      <p>Chamados dos clientes na palma da mão: atenda, registre o andamento com fotos e finalize.</p>
+      <div class="login-rodape">CONFIANÇA • DESEMPENHO • CONTINUIDADE</div>
+    </div>
+    <div class="login-form-wrap">
+      <button type="button" class="btn-icone btn-tema btn-tema-login" title="Alternar modo claro / escuro">◐</button>
+      <form id="form-login" class="login-form">
+        <h2 id="login-titulo">Entrar</h2>
+        <p class="muted" id="login-sub">Acesse com o e-mail e a senha de técnico da Assistech.</p>
+        <label class="campo hidden" id="campo-nome">Seu nome<input type="text" id="login-nome" autocomplete="name"></label>
+        <label class="campo">E-mail<input type="email" id="login-email" autocomplete="email" required></label>
+        <label class="campo">Senha<input type="password" id="login-senha" autocomplete="current-password" required minlength="8"></label>
+        <div id="login-msg" class="msg hidden"></div>
+        <button class="btn btn-primario btn-bloco" type="submit" id="login-btn">Entrar</button>
+        <p class="login-alterna"><a href="#" id="link-esqueci">Esqueci minha senha</a></p>
+        <p class="login-alterna hidden" id="alterna-primeiro"><a href="#" id="link-primeiro">Criar o primeiro acesso de administrador</a></p>
+        <a class="app-baixar small hidden" id="app-baixar" href="https://github.com/axioninfraestrutura-cyber/assistech-gestao-comercial/releases/latest/download/AssisPrint-Tecnicos.apk">📱 Baixar o app para Android (APK)</a>
+      </form>
+    </div>
+  </section>
+
+  <!-- Aplicativo -->
+  <div id="app" class="ap hidden">
+    <header class="ap-topo">
+      <a href="#/chamados" class="ap-marca"><img src="../../assets/simbolo-branco.png" alt=""><span>Assis<b>Print</b></span></a>
+      <nav class="ap-menu" id="ap-menu"></nav>
+      <div class="ap-usuario">
+        <button class="btn-icone btn-tema" title="Alternar modo claro / escuro">◐</button>
+        <div class="ap-quem"><strong id="ap-nome"></strong><small id="ap-papel"></small></div>
+        <button class="btn btn-sm ap-sair" id="ap-sair">Sair</button>
+      </div>
+    </header>
+    <main id="vista" class="ap-vista"></main>
+  </div>
+
+  <div id="modal-fundo" class="modal-fundo hidden"><div class="modal" id="modal"></div></div>
+  <div id="toasts" class="toasts"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="../js/config.js?v=202612182300"></script>
+  <script src="../../js/util.js?v=202612182300"></script>
+  <script src="../js/formatos.js?v=202612182300"></script>
+  <script src="../js/assisprint.js?v=202612182300"></script>
+  <script src="../js/relatorios.js?v=202612182300"></script>
+  <script src="../js/chamados.js?v=202612182300"></script>
+  <script>
+    // instalável: registra o service worker; no Android pelo navegador mostra o link do APK
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (/Android/i.test(navigator.userAgent) && !/AssisPrintApp/.test(navigator.userAgent)) document.getElementById('app-baixar').classList.remove('hidden');
+  </script>
+</body>
+</html>

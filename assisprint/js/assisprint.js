@@ -147,11 +147,12 @@ const App = {
     Est.usuario = sessao.user;
     const eu = chk(await sb.from('usuarios').select('*').eq('user_id', sessao.user.id).maybeSingle());
     if (!eu || !eu.ativo) { await sb.auth.signOut(); Login.mostrar('Este login não tem acesso ao AssisPrint. Fale com a Assistech.'); return; }
+    if (window.AP_APP && !['admin', 'tecnico'].includes(eu.papel)) { await sb.auth.signOut(); Login.mostrar('Este aplicativo é só para os técnicos da Assistech. Clientes acessam pelo site do AssisPrint.'); return; }
     Est.eu = eu;
     $('#tela-login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
-    const menu = ehEquipe()
+    const menu = window.AP_APP ? [['chamados', 'Chamados'], ['chamados-relatorio', 'Relatório']] : ehEquipe()
       ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
       : [['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
@@ -170,12 +171,13 @@ const App = {
     if (!Est.eu) return;
     const h = location.hash.replace(/^#\/?/, '');
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
-    const rotas = ehEquipe()
+    const rotas = window.AP_APP ? { chamados: () => Chamados.lista(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamados-relatorio': () => Chamados.relatorio() }
+      : ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')) }
       : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
-    const rota = rotas[nome] ? nome : (ehEquipe() ? 'painel' : 'inicio');
+    const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
     $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
     const rolagem = window.scrollY;
