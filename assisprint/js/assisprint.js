@@ -2,7 +2,7 @@
 // Equipe (admin/técnico): clientes, equipamentos, leituras, consumo, faturamento, chamados, agente coletor e acessos.
 // Cliente: as impressoras dele, páginas impressas, nível de toner e chamados.
 const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
-const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
+const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
 const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
 const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
 const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Suporte', 'Outro'];
@@ -152,8 +152,8 @@ const App = {
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = ehEquipe()
-      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
-      : [['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['chamados', 'Chamados']];
+      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      : [['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     this.tempoReal();
     this.navegar();
@@ -173,8 +173,8 @@ const App = {
     const rotas = ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel() }
-      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela() }
+      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
     const rota = rotas[nome] ? nome : (ehEquipe() ? 'painel' : 'inicio');
     $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
@@ -564,6 +564,7 @@ const Equipe = {
         <label class="campo">Telefone<input id="mc-tel" value="${esc(c.telefone || '')}"></label>
         <label class="campo full">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
+        <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
         <div class="campo full">Tipo de cobrança
           <div class="ap-seg" id="mc-modo">
             <button type="button" data-modo="franquia" class="${c.modalidade !== 'pagina' ? 'ativo' : ''}"><b>Com franquia</b><small>paga a franquia + o que passar dela</small></button>
@@ -586,7 +587,7 @@ const Equipe = {
         const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
           email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, endereco: $('#mc-end').value.trim() || null,
           valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
-          observacoes: $('#mc-obs').value.trim() || null };
+          contrato: $('#mc-contrato').value.trim() || null, observacoes: $('#mc-obs').value.trim() || null };
         if (!campos.nome) throw new Error('Informe o nome da empresa');
         if (c.id) { campos.ativo = $('#mc-ativo').checked; chk(await sb.from('clientes').update(campos).eq('id', c.id)); toast('Cliente salvo'); App.navegar(true); }
         else { const n = chk(await sb.from('clientes').insert(campos).select('id').single()); toast('Cliente cadastrado. Agora instale o agente coletor.'); location.hash = `#/cliente?id=${n.id}&aba=agente`; }

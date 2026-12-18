@@ -159,3 +159,68 @@ tr.inativo { opacity: .5; }
 .ap-chip-num { font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--fundo); color: var(--muted); }
 .ap-sel-resumo { margin-top: 10px; color: var(--muted); }
 .ap-sel-resumo b { color: var(--texto); }
+
+/* ===== Relatórios ===== */
+.rel-controles { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.rel-controles .ap-filtro-campos { flex: none; }
+.rel-tipos { margin: 0; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.rel-tipos button:disabled { opacity: .45; cursor: not-allowed; }
+.rel-imp { border-top: 1px solid var(--borda); padding-top: 12px; }
+.rel-folha { background: #fff; color: #111; max-width: 920px; margin: 0 auto 30px; padding: 26px 28px; border-radius: 8px;
+  box-shadow: 0 6px 28px rgba(20, 18, 90, .14); font-family: 'Segoe UI', Arial, sans-serif; font-size: 12px; line-height: 1.45; }
+.rel-folha table { width: 100%; border-collapse: collapse; }
+.rel-folha i { color: #444; }
+.rf-cab { display: flex; gap: 18px; align-items: center; margin-bottom: 16px; }
+.rf-logo { display: flex; flex-direction: column; align-items: center; color: #4A1FE0; padding-right: 18px; border-right: 2px solid #222; }
+.rf-logo svg { width: 92px; height: 60px; }
+.rf-logo b { font-family: Orbitron, 'Segoe UI', sans-serif; font-size: 21px; letter-spacing: 3px; color: #4A1FE0; }
+.rf-logo small { font-size: 8.5px; letter-spacing: 3px; color: #4A1FE0; font-weight: 700; }
+.rf-emp { font-size: 12px; line-height: 1.6; }
+.rf-titulo { border: 1px solid #ccc; padding: 12px; text-align: center; font-size: 17px; margin-bottom: 4px; }
+.rf-cliente { display: flex; gap: 20px; border: 1px solid #ccc; padding: 10px 14px; margin-bottom: 10px; font-size: 11.5px; }
+.rf-cli-esq { flex: 1.4; display: flex; gap: 12px; }
+.rf-cli-dir { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.rf-rot { font-weight: 700; min-width: 48px; text-align: right; }
+.rf-rot2 { display: block; font-weight: 700; font-size: 11px; color: #222; }
+.rf-imp { border: 1px solid #ccc; margin-bottom: 8px; break-inside: avoid; }
+.rf-imp-topo { display: grid; grid-template-columns: 2fr 1.3fr 1fr 1.5fr; gap: 10px; padding: 8px 10px; border-bottom: 1px solid #e3e3e3; font-size: 11.5px; }
+.rf-mod { font-weight: 700; font-size: 14px; }
+.rf-mod small { display: block; font-weight: 500; font-size: 11px; color: #555; }
+.rf-cont th, .rf-cont td { padding: 4px 8px; text-align: right; white-space: nowrap; font-size: 11.5px; }
+.rf-cont thead th { font-weight: 700; padding-top: 8px; }
+.rf-cont tbody th { text-align: left; }
+.rf-cont .rf-esq { text-align: left; }
+.rf-fixo { text-align: left !important; vertical-align: top; width: 120px; border-left: 1px solid #eee; font-weight: 500 !important; }
+.rf-fixo .rf-rot2 { margin-top: 2px; }
+.rf-fixo small { display: block; color: #666; font-size: 10px; }
+.rf-tabela { margin: 8px 0; }
+.rf-tabela th, .rf-tabela td { border: 1px solid #ccc; padding: 5px 8px; text-align: right; font-size: 11.5px; }
+.rf-tabela thead th { background: #f3f2fb; }
+.rf-tabela .rf-esq { text-align: left; }
+.rf-tabela td:first-child { text-align: center; }
+.rf-geral td:first-child, .rf-franquia td:first-child { text-align: left; }
+.rf-tot td { font-weight: 700; background: #f7f7f7; }
+.rf-clicavel { cursor: pointer; } .rf-clicavel:hover td { background: #f5f3ff; }
+.rf-vazio { text-align: center !important; color: #666; padding: 14px !important; }
+.rf-total-linha { border: 1px solid #ccc; padding: 7px 10px; text-align: right; margin: 8px 0; font-size: 12.5px; }
+.rf-linha { display: flex; justify-content: space-between; border: 1px solid #ccc; padding: 6px 10px; font-size: 11.5px; }
+.rf-sub { font-weight: 700; font-size: 13px; margin: 14px 0 0; }
+.rf-obs { margin: 8px 0; }
+.rf-total { text-align: right; font-size: 17px; margin: 6px 10px 18px; }
+.rf-legal { font-size: 12px; margin: 10px 0; }
+.rf-gerado { display: flex; justify-content: space-between; font-size: 11px; color: #333; margin-top: 4px; }
+.rf-resumo { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 10px 0; }
+.rf-resumo div { border: 1px solid #ccc; padding: 8px 10px; display: flex; flex-direction: column; }
+.rf-resumo span { font-size: 10.5px; color: #555; } .rf-resumo b { font-size: 15px; } .rf-resumo small { font-size: 10px; color: #666; }
+.rf-resumo .rf-destaque { background: #f3f2fb; border-color: #4A1FE0; }
+@media (max-width: 760px) { .rel-folha { padding: 14px; overflow-x: auto; } .rf-resumo { grid-template-columns: repeat(2, 1fr); } .rf-imp-topo { grid-template-columns: 1fr 1fr; } }
+@media print {
+  @page { size: A4; margin: 10mm; }
+  html, body { background: #fff !important; }
+  .ap-topo, .no-print, .toasts, .modal-fundo { display: none !important; }
+  .ap-vista { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .rel-folha { box-shadow: none; border-radius: 0; margin: 0; padding: 0; max-width: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+.rel-folha th, .rel-folha td { text-transform: none; letter-spacing: 0; color: #111; background: none; font-family: inherit; }
+.rel-folha .rf-tabela thead th { background: #f3f2fb; }
+.rf-logo > div { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
