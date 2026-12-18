@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+
+// versão = número da execução no GitHub (cada APK novo instala por cima do anterior)
+def numero = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'br.com.assistech.assisprint'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'br.com.assistech.assisprint'
+        minSdk 24
+        targetSdk 34
+        versionCode numero
+        versionName "1.0.${numero}"
+    }
+    signingConfigs {
+        release {
+            // chave de assinatura guardada nos segredos do GitHub (sempre a mesma, para as atualizações instalarem por cima)
+            storeFile file(System.getenv('ANDROID_KEYSTORE') ?: 'chave.p12')
+            storeType 'pkcs12'
+            storePassword System.getenv('ANDROID_KEYSTORE_PASS') ?: ''
+            keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: ''
+            keyPassword System.getenv('ANDROID_KEYSTORE_PASS') ?: ''
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

@@ -1,0 +1,163 @@
+package br.com.assistech.assisprint;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+/**
+ * App dos técnicos da Assistech: abre a área de chamados do AssisPrint (assisprint/app).
+ * Câmera (com a marca de data/hora e logo feita pelo próprio site), galeria, WhatsApp e telefone.
+ * As telas vêm do site: toda melhoria publicada chega no app sem reinstalar.
+ */
+public class MainActivity extends Activity {
+    private static final String URL_APP = "https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/app/";
+    private static final String HOST = "axioninfraestrutura-cyber.github.io";
+    private static final int PEDIR_CAMERA = 10, ESCOLHER_ARQUIVO = 11;
+
+    private WebView web;
+    private PermissionRequest pedidoCamera;
+    private ValueCallback<Uri[]> retornoArquivo;
+    private boolean erroCarregando;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle salvo) {
+        super.onCreate(salvo);
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " AssisPrintApp/" + BuildConfigVersao());
+        CookieManager.getInstance().setAcceptCookie(true);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                String esquema = u.getScheme() == null ? "" : u.getScheme();
+                // páginas do próprio app ficam dentro do app; WhatsApp, telefone, fotos e links de fora abrem no aparelho
+                if (esquema.startsWith("http") && HOST.equals(u.getHost()) && u.getPath() != null && u.getPath().contains("/assisprint/app")) return false;
+                abrirFora(u);
+                return true;
+            }
+            @Override
+            public void onPageStarted(WebView v, String url, Bitmap icone) { erroCarregando = false; }
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError e) {
+                if (req.isForMainFrame() && !erroCarregando) { erroCarregando = true; mostrarSemInternet(); }
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest req) {
+                runOnUiThread(() -> {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } else {
+                        pedidoCamera = req;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, PEDIR_CAMERA);
+                    }
+                });
+            }
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> retorno, FileChooserParams params) {
+                if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
+                retornoArquivo = retorno;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                try { startActivityForResult(Intent.createChooser(i, "Escolher foto"), ESCOLHER_ARQUIVO); }
+                catch (ActivityNotFoundException e) { retornoArquivo = null; return false; }
+                return true;
+            }
+        });
+
+        if (salvo != null) web.restoreState(salvo); else web.loadUrl(URL_APP);
+    }
+
+    private String BuildConfigVersao() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "1"; }
+    }
+
+    private void abrirFora(Uri u) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, u)); }
+        catch (ActivityNotFoundException e) { Toast.makeText(this, "Nenhum app para abrir este link", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void mostrarSemInternet() {
+        String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+            + "<body style='font-family:sans-serif;background:#1E1A78;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'>"
+            + "<div><h2>Sem internet</h2><p>Verifique a conexão e toque para tentar de novo.</p>"
+            + "<button onclick=\"location.href='" + URL_APP + "'\" style='padding:14px 28px;border-radius:12px;border:0;font-size:17px'>Tentar de novo</button></div></body></html>";
+        web.loadDataWithBaseURL(URL_APP, html, "text/html", "utf-8", null);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int codigo, String[] perms, int[] resultados) {
+        if (codigo == PEDIR_CAMERA && pedidoCamera != null) {
+            if (resultados.length > 0 && resultados[0] == PackageManager.PERMISSION_GRANTED)
+                pedidoCamera.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            else {
+                pedidoCamera.deny();
+                Toast.makeText(this, "Sem permissão da câmera. Libere em Configurações > Apps > AssisPrint Técnicos.", Toast.LENGTH_LONG).show();
+            }
+            pedidoCamera = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int codigo, int resultado, Intent dados) {
+        if (codigo == ESCOLHER_ARQUIVO && retornoArquivo != null) {
+            Uri[] uris = null;
+            if (resultado == RESULT_OK && dados != null) {
+                if (dados.getClipData() != null) {
+                    int n = dados.getClipData().getItemCount();
+                    uris = new Uri[n];
+                    for (int k = 0; k < n; k++) uris[k] = dados.getClipData().getItemAt(k).getUri();
+                } else if (dados.getData() != null) uris = new Uri[]{dados.getData()};
+            }
+            retornoArquivo.onReceiveValue(uris);
+            retornoArquivo = null;
+            return;
+        }
+        super.onActivityResult(codigo, resultado, dados);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle estado) { super.onSaveInstanceState(estado); web.saveState(estado); }
+
+    @Override
+    protected void onResume() { super.onResume(); web.onResume(); }
+
+    @Override
+    protected void onPause() { web.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+}
