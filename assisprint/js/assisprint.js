@@ -173,10 +173,10 @@ const App = {
     const rotas = ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela() }
-      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio() }
+      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
     const rota = rotas[nome] ? nome : (ehEquipe() ? 'painel' : 'inicio');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'chamados-relatorio' && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
     const rolagem = window.scrollY;
     try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); }
@@ -273,48 +273,9 @@ const Telas = {
     }
   },
 
-  async chamados() {
-    const filtro = sessionStorage.getItem('ap_ch_filtro') || 'abertos';
-    let q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(300);
-    if (filtro === 'abertos') q = q.neq('status', 'Concluído');
-    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo').then(chk),
-      ehEquipe() ? sb.from('clientes').select('id,nome').then(chk) : Promise.resolve([])]);
-    const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x]));
-    vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${ehEquipe() ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
-        <div class="ap-acoes"><select id="ch-filtro" style="width:auto">${opcoes([{ v: 'abertos', t: 'Em aberto' }, { v: 'todos', t: 'Todos' }], filtro)}</select>
-        <button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
-      <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>#</th><th>Aberto</th>${ehEquipe() ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
-        ${chs.map(c => { const e = eqMap[c.equipamento_id]; return `<tr>
-          <td>${c.id}</td><td>${fmtDataHora(c.created_at)}<div class="sub">${esc(c.solicitante || '')}</div></td>
-          ${ehEquipe() ? `<td><a class="link" href="#/cliente?id=${c.cliente_id}&aba=chamados">${esc(cliMap[c.cliente_id]?.nome || '')}</a></td>` : ''}
-          <td>${esc(c.tipo)}</td><td>${e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a>${e.numero_ativo || e.setor ? `<div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}` : '—'}</td>
-          <td class="ap-desc">${esc(c.descricao)}${c.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(c.resposta)}</div>` : ''}</td>
-          <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${esc(c.status)}</span></td>
-          <td>${ehEquipe() ? `<button class="btn btn-sm" data-atender="${c.id}">Atender</button>` : ''}</td></tr>`; }).join('')}
-      </tbody></table></div>` : '<div class="vazio">Nenhum chamado ' + (filtro === 'abertos' ? 'em aberto.' : 'ainda.') + '</div>'}</div>`;
-    $('#ch-filtro').onchange = ev => { sessionStorage.setItem('ap_ch_filtro', ev.target.value); App.navegar(); };
-    $('#ch-novo').onclick = async () => {
-      if (ehEquipe()) Equipe.modalChamadoEquipe(clis); else Telas.modalChamado({ cliente_id: Est.eu.cliente_id }, eqs);
-    };
-    $$('[data-atender]').forEach(b => b.onclick = () => Equipe.modalAtender(chs.find(c => c.id === +b.dataset.atender)));
-  },
-
-  modalChamado(base, equips) {
-    abrirModal('Abrir chamado', `<div class="grid-form">
-        <label class="campo">Tipo<select id="ch-tipo">${opcoes(TIPOS_CHAMADO, base.tipo || 'Toner')}</select></label>
-        <label class="campo">Impressora<select id="ch-eq">${opcoes([{ v: '', t: 'Geral / não sei' }, ...equips.map(e => ({ v: e.id, t: (e.numero_ativo ? 'Ativo ' + e.numero_ativo + ' · ' : '') + nomeEquip(e) + (e.setor ? ' — ' + e.setor : '') }))], base.equipamento_id || '')}</select></label>
-        <label class="campo full">O que está acontecendo? *<textarea id="ch-desc" rows="4" placeholder="Ex.: toner preto acabando, papel atolando na bandeja 2…"></textarea></label>
-        <label class="campo full">Seu nome e telefone<input id="ch-sol" value="${esc(Est.eu.nome + (Est.eu.telefone ? ' · ' + Est.eu.telefone : ''))}"></label></div>`, {
-      salvar: 'Abrir chamado',
-      onSalvar: async () => {
-        const descricao = $('#ch-desc').value.trim(); if (!descricao) throw new Error('Descreva o problema');
-        chk(await sb.from('chamados').insert({ cliente_id: base.cliente_id, equipamento_id: +$('#ch-eq').value || null, tipo: $('#ch-tipo').value,
-          descricao, solicitante: $('#ch-sol').value.trim() || null, aberto_por: Est.usuario.id, status: 'Aberto' }));
-        toast('Chamado aberto. A Assistech já foi avisada.'); App.navegar(true);
-      }
-    });
-  },
+  // Chamados: lista, abrir, atender, finalizar e relatório ficam em js/chamados.js
+  chamados() { return Chamados.lista(); },
+  modalChamado(base, equips) { return Chamados.abrir(base, equips); },
 };
 
 // ============================== Portal do cliente ==============================
@@ -770,32 +731,13 @@ const Equipe = {
       salvar: 'Continuar',
       onSalvar: async () => {
         const id = +$('#ce-cli').value; if (!id) throw new Error('Escolha o cliente');
-        const eqs = chk(await sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo').eq('cliente_id', id));
+        const eqs = chk(await sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,colorida').eq('cliente_id', id));
         setTimeout(() => Telas.modalChamado({ cliente_id: id }, eqs), 0);
       }
     });
   },
 
-  modalAtender(ch) {
-    abrirModal(`Chamado #${ch.id} · ${ch.tipo}`, `<p style="margin:0 0 4px">${esc(ch.descricao)}</p>
-      <p class="small muted" style="margin:0 0 14px">${esc(ch.solicitante || '')} · aberto ${relativo(ch.created_at)}</p>
-      <div class="grid-form">
-        <label class="campo">Status<select id="at-status">${opcoes(STATUS_CHAMADO, ch.status)}</select></label>
-        <label class="campo">Tipo<select id="at-tipo">${opcoes(TIPOS_CHAMADO, ch.tipo)}</select></label>
-        <label class="campo full">Resposta para o cliente<textarea id="at-resp" rows="3" placeholder="Ex.: toner enviado hoje pelo técnico.">${esc(ch.resposta || '')}</textarea></label></div>`, {
-      extraRodape: '<button class="btn btn-perigo" id="at-excluir" style="margin-right:auto">Excluir</button>',
-      onSalvar: async () => {
-        const status = $('#at-status').value;
-        chk(await sb.from('chamados').update({ status, tipo: $('#at-tipo').value, resposta: $('#at-resp').value.trim() || null,
-          concluido_em: status === 'Concluído' ? (ch.concluido_em || new Date().toISOString()) : null }).eq('id', ch.id));
-        toast('Chamado atualizado'); App.navegar(true);
-      }
-    });
-    $('#at-excluir').onclick = async () => {
-      if (!await confirmar('Excluir este chamado?')) return;
-      try { chk(await sb.from('chamados').delete().eq('id', ch.id)); fecharModal(); toast('Chamado excluído'); App.navegar(true); } catch (e) { erro(e); }
-    };
-  },
+  modalAtender(ch) { return Chamados.editar(ch); },
 
   async equipamentos() {
     const [eqs, clis, sups] = await Promise.all([sb.from('equipamentos').select('*').order('cliente_id').then(chk), sb.from('clientes').select('id,nome').then(chk), sb.from('suprimentos').select('*').then(chk)]);
