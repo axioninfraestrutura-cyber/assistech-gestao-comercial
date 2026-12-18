@@ -276,7 +276,7 @@ if (window.AP_APP) {
       if (!empilhada) { history.pushState({ apTela: 1 }, ''); empilhada = true; }
     } else if (empilhada) { empilhada = false; if (history.state?.apTela) history.back(); }
   }).observe(fundo, { attributes: true, attributeFilter: ['class'], childList: true, subtree: false });
-  window.addEventListener('popstate', () => { if (empilhada && !fundo.classList.contains('hidden')) { empilhada = false; fecharModal(); } });
+  window.addEventListener('popstate', () => { if (empilhada && !fundo.classList.contains('hidden') && !history.state?.apTela) { empilhada = false; fecharModal(); } });
   // confirmação: o voltar do Android cancela
   new MutationObserver(() => {
     const c = document.querySelector('.conf-fundo');

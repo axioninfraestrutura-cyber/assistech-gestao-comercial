@@ -320,7 +320,7 @@ const Chamados = {
   async carregarFotos(ch, alvo) {
     const r = await sb.storage.from('chamados').createSignedUrls(ch.fotos, 3600);
     if (r.error) { alvo.innerHTML = `<span class="texto-perigo small">Não consegui abrir as fotos: ${esc(r.error.message)}</span>`; return; }
-    alvo.innerHTML = r.data.filter(x => x.signedUrl).map(x => `<a class="ch-foto" href="${x.signedUrl}" target="_blank" rel="noopener" title="Abrir em tamanho real"><img src="${x.signedUrl}" alt="Foto do chamado"></a>`).join('');
+    alvo.innerHTML = r.data.filter(x => x.signedUrl).map(x => `<a class="ch-foto" href="${x.signedUrl}" target="_blank" rel="noopener" title="Ver foto"><img src="${x.signedUrl}" alt="Foto do chamado"></a>`).join('');
   },
   verFotos(ch) {
     abrirModal(`Fotos do chamado ${numCh(ch.id)}`, '<div class="ch-fotos ch-fotos-grandes" id="vf-fotos"><span class="muted small">Carregando…</span></div><p class="small muted">Clique na foto para abrir em tamanho real.</p>');
@@ -584,7 +584,7 @@ Chamados.detalhe = async function (id) {
   if (todasFotos.length) {
     const r = await sb.storage.from('chamados').createSignedUrls(todasFotos, 3600);
     const url = Object.fromEntries((r.data || []).map(x => [x.path, x.signedUrl]));
-    const mini = p => url[p] ? `<a class="ch-foto" href="${url[p]}" target="_blank" rel="noopener" title="Abrir em tamanho real"><img src="${url[p]}" alt="Foto do chamado" loading="lazy"></a>` : '';
+    const mini = p => url[p] ? `<a class="ch-foto" href="${url[p]}" target="_blank" rel="noopener" title="Ver foto"><img src="${url[p]}" alt="Foto do chamado" loading="lazy"></a>` : '';
     $('#cd-galeria').innerHTML = todasFotos.map(mini).join('');
     eventos.forEach(ev => { const alvo = $(`[data-fotos-ev="${ev.id}"]`); if (alvo) alvo.innerHTML = ev.fotos.map(mini).join(''); });
   }
@@ -604,3 +604,69 @@ Chamados.detalhe = async function (id) {
   if ($('#cd-transferir')) $('#cd-transferir').onclick = () => Chamados.transferir(ch);
   if ($('#cd-editar')) $('#cd-editar').onclick = () => Chamados.editar(ch);
 };
+
+// ---------- Visualizador de fotos: abre por cima da tela (sem mostrar o link do arquivo), com X, setas e baixar ----------
+const VerFoto = {
+  abrir(lista, i = 0) {
+    this.fechar(true);
+    const fundo = document.createElement('div');
+    fundo.className = 'vf-fundo'; fundo.setAttribute('role', 'dialog'); fundo.setAttribute('aria-modal', 'true'); fundo.setAttribute('aria-label', 'Foto do chamado');
+    fundo.innerHTML = `
+      <div class="vf-topo"><span class="vf-cont"></span>
+        <div class="vf-acoes"><button type="button" class="vf-bt vf-baixar" title="Baixar foto">Baixar</button>
+        <button type="button" class="vf-bt vf-x" title="Fechar (Esc)" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+      <div class="vf-palco"><img class="vf-img" alt="Foto do chamado"></div>
+      ${lista.length > 1 ? `<button type="button" class="vf-nav vf-ant" aria-label="Foto anterior"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button type="button" class="vf-nav vf-prox" aria-label="Próxima foto"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>` : ''}`;
+    document.body.appendChild(fundo);
+    document.body.classList.add('vf-aberto');
+    const img = fundo.querySelector('.vf-img');
+    const mostrar = n => {
+      i = (n + lista.length) % lista.length;
+      img.classList.add('carregando'); img.onload = () => img.classList.remove('carregando'); img.src = lista[i];
+      fundo.querySelector('.vf-cont').textContent = lista.length > 1 ? `Foto ${i + 1} de ${lista.length}` : 'Foto';
+    };
+    this.tecla = ev => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.fechar(); }
+      else if (ev.key === 'ArrowLeft' && lista.length > 1) mostrar(i - 1);
+      else if (ev.key === 'ArrowRight' && lista.length > 1) mostrar(i + 1);
+    };
+    document.addEventListener('keydown', this.tecla, true);
+    fundo.onclick = ev => {
+      if (ev.target.closest('.vf-x') || ev.target === fundo || ev.target.classList.contains('vf-palco')) return this.fechar();
+      if (ev.target.closest('.vf-ant')) return mostrar(i - 1);
+      if (ev.target.closest('.vf-prox')) return mostrar(i + 1);
+      if (ev.target.closest('.vf-baixar')) return this.baixar(lista[i], i);
+    };
+    // deslizar o dedo para trocar de foto (celular)
+    let x0 = null;
+    fundo.addEventListener('touchstart', ev => { x0 = ev.touches[0].clientX; }, { passive: true });
+    fundo.addEventListener('touchend', ev => { if (x0 === null || lista.length < 2) return; const dx = ev.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) mostrar(i + (dx < 0 ? 1 : -1)); x0 = null; });
+    // botão voltar do celular/navegador fecha a foto
+    history.pushState({ vfFoto: 1 }, ''); this.voltar = () => this.fechar(true);
+    window.addEventListener('popstate', this.voltar);
+    this.fundo = fundo; mostrar(i);
+    fundo.querySelector('.vf-x').focus();
+  },
+  fechar(peloVoltar = false) {
+    if (!this.fundo) return;
+    this.fundo.remove(); this.fundo = null; document.body.classList.remove('vf-aberto');
+    document.removeEventListener('keydown', this.tecla, true);
+    window.removeEventListener('popstate', this.voltar);
+    if (!peloVoltar && history.state?.vfFoto) history.back();
+  },
+  async baixar(url, i) {
+    try {
+      const blob = await (await fetch(url)).blob(), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = `foto-chamado-${i + 1}.jpg`; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    } catch (e) { erro(new Error('Não consegui baixar a foto.')); }
+  },
+};
+// qualquer miniatura de foto (lista, histórico, editar) abre no visualizador, com as outras fotos do mesmo grupo
+document.addEventListener('click', ev => {
+  const a = ev.target.closest('a.ch-foto'); if (!a || ev.ctrlKey || ev.metaKey) return;
+  ev.preventDefault();
+  const grupo = a.parentElement ? [...a.parentElement.querySelectorAll(':scope > a.ch-foto')] : [a];
+  VerFoto.abrir(grupo.map(x => x.getAttribute('href')), Math.max(0, grupo.indexOf(a)));
+}, true);
