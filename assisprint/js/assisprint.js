@@ -13,6 +13,20 @@ async function erroFn(error, data) {
   if (error) { let m = error.message; try { m = (await error.context.json()).erro || m; } catch { /* mensagem padrão */ } throw new Error(m); }
   if (data?.erro) throw new Error(data.erro);
 }
+// Cadastro de acessos (função no servidor). Se a sessão deste navegador foi encerrada em outro lugar,
+// renova uma vez; se não der, pede para entrar de novo (em vez de repetir "Faça login novamente").
+async function chamarUsuarios(corpo) {
+  let r = await sb.functions.invoke('usuarios', { body: corpo });
+  if (r.error?.context?.status === 401) {
+    const { error } = await sb.auth.refreshSession();
+    if (error) {
+      fecharModal(); await sb.auth.signOut({ scope: 'local' });
+      throw new Error('Sua sessão foi encerrada. Entre de novo com seu e-mail e senha e tente outra vez.');
+    }
+    r = await sb.functions.invoke('usuarios', { body: corpo });
+  }
+  return r;
+}
 const Est = { usuario: null, eu: null, canal: null };
 const ehEquipe = () => ['admin', 'tecnico'].includes(Est.eu?.papel);
 const ehAdmin = () => Est.eu?.papel === 'admin';
@@ -146,8 +160,8 @@ const App = {
   async entrar(sessao) {
     Est.usuario = sessao.user;
     const eu = chk(await sb.from('usuarios').select('*').eq('user_id', sessao.user.id).maybeSingle());
-    if (!eu || !eu.ativo) { await sb.auth.signOut(); Login.mostrar('Este login não tem acesso ao AssisPrint. Fale com a Assistech.'); return; }
-    if (window.AP_APP && !['admin', 'tecnico'].includes(eu.papel)) { await sb.auth.signOut(); Login.mostrar('Este aplicativo é só para os técnicos da Assistech. Clientes acessam pelo site do AssisPrint.'); return; }
+    if (!eu || !eu.ativo) { await sb.auth.signOut({ scope: 'local' }); Login.mostrar('Este login não tem acesso ao AssisPrint. Fale com a Assistech.'); return; }
+    if (window.AP_APP && !['admin', 'tecnico'].includes(eu.papel)) { await sb.auth.signOut({ scope: 'local' }); Login.mostrar('Este aplicativo é só para os técnicos da Assistech. Clientes acessam pelo site do AssisPrint.'); return; }
     Est.eu = eu;
     $('#tela-login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#ap-nome').textContent = eu.nome;
@@ -837,7 +851,7 @@ const Equipe = {
         const corpo = { acao: novo ? 'criar' : 'editar', user_id: u.user_id, nome: $('#ma-nome').value.trim(), email: $('#ma-email').value.trim(),
           papel: eu ? u.papel : $('#ma-papel').value, cliente_id: +$('#ma-cli').value || null, modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
           ativo: novo ? true : $('#ma-ativo').checked, site: location.origin + location.pathname };
-        const { data, error } = await sb.functions.invoke('usuarios', { body: corpo }); await erroFn(error, data);
+        const { data, error } = await chamarUsuarios(corpo); await erroFn(error, data);
         toast(novo ? (modo === 'convite' ? 'Convite enviado por e-mail' : 'Acesso criado') : 'Acesso salvo'); App.navegar(true);
       }
     });
@@ -849,7 +863,7 @@ const Equipe = {
     $('#ma-papel').onchange = ajustar; $$('input[name="ma-modo"]').forEach(r => r.onchange = ajustar); ajustar();
     if ($('#ma-excluir')) $('#ma-excluir').onclick = async () => {
       if (!await confirmar(`Remover o acesso de ${u.nome}? O login é apagado.`)) return;
-      try { const { data, error } = await sb.functions.invoke('usuarios', { body: { acao: 'excluir', user_id: u.user_id } }); await erroFn(error, data); fecharModal(); toast('Acesso removido'); App.navegar(true); } catch (e) { erro(e); }
+      try { const { data, error } = await chamarUsuarios({ acao: 'excluir', user_id: u.user_id }); await erroFn(error, data); fecharModal(); toast('Acesso removido'); App.navegar(true); } catch (e) { erro(e); }
     };
   },
 };
@@ -991,7 +1005,7 @@ const Tema = {
 };
 (async function iniciar() {
   Tema.ligar(); Login.ligar();
-  $('#ap-sair').onclick = async () => { await sb.auth.signOut(); };
+  $('#ap-sair').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); };
   window.addEventListener('hashchange', () => App.navegar());
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('#modal-fundo').classList.contains('hidden')) fecharModal(); });
   let iniciou = false;
