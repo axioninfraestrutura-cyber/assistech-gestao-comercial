@@ -55,12 +55,46 @@ $cfg = [ordered]@{
 }
 [IO.File]::WriteAllText($cfgArq, ($cfg | ConvertTo-Json -Depth 4), $utf8)
 
-# Tarefa agendada: a cada 15 minutos, como SYSTEM, sem janela
-$acao = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PASTA\agente.ps1`""
-schtasks.exe /Create /TN $TAREFA /TR $acao /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST /F | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Não consegui criar a tarefa agendada.' }
+# Tarefa agendada: a cada 15 minutos, como SYSTEM, sem janela.
+# Roda também na bateria (notebook), 2 min depois de ligar o computador e logo que ele acorda se perdeu um horário;
+# uma coleta travada é encerrada em 30 min para não bloquear as próximas.
+$argsAgente = [Security.SecurityElement]::Escape("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PASTA\agente.ps1`"")
+$inicio = (Get-Date).AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss")
+$xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>Assistech</Author><Description>AssisPrint: lê contadores e toner das impressoras da rede e envia ao AssisPrint a cada 15 minutos.</Description></RegistrationInfo>
+  <Triggers>
+    <TimeTrigger><Repetition><Interval>PT15M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>$inicio</StartBoundary><Enabled>true</Enabled></TimeTrigger>
+    <BootTrigger><Delay>PT2M</Delay><Enabled>true</Enabled></BootTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$argsAgente</Arguments></Exec></Actions>
+</Task>
+"@
+$xmlArq = Join-Path $env:TEMP 'assisprint-tarefa.xml'
+[IO.File]::WriteAllText($xmlArq, $xml, [Text.Encoding]::Unicode)
+schtasks.exe /Create /TN $TAREFA /XML $xmlArq /F | Out-Null
+$rc = $LASTEXITCODE; Remove-Item $xmlArq -Force -ErrorAction SilentlyContinue
+if ($rc -ne 0) { throw 'Não consegui criar a tarefa agendada.' }
 Write-Host '  Agente instalado em ' -NoNewline; Write-Host $PASTA -ForegroundColor Yellow
-Write-Host '  Tarefa agendada "AssisPrint Agente" criada (a cada 15 minutos).'
+Write-Host '  Tarefa agendada "AssisPrint Agente" criada (a cada 15 minutos, também na bateria e ao ligar o computador).'
 Write-Host ''
 Write-Host '  Fazendo a primeira coleta (leva uns 30 segundos)...' -ForegroundColor Cyan
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PASTA\agente.ps1"

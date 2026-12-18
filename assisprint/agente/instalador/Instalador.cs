@@ -19,8 +19,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyCompany("Assistech")]
 [assembly: AssemblyProduct("AssisPrint")]
 [assembly: AssemblyCopyright("Assistech")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 class Instalador
 {
@@ -101,10 +101,14 @@ class Instalador
 
         // Tarefa agendada: a cada 15 minutos, como SYSTEM, sem janela, mesmo sem ninguém logado
         string ps1 = Path.Combine(Pasta, "agente.ps1");
-        string acao = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\\"" + ps1 + "\\\"";
-        int rc = Rodar("schtasks.exe", "/Create /TN \"" + TAREFA + "\" /TR \"" + acao + "\" /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST /F", true);
+        string xmlArq = Path.Combine(Path.GetTempPath(), "assisprint-tarefa.xml");
+        File.WriteAllText(xmlArq, XmlTarefa(ps1), Encoding.Unicode);
+        int rc;
+        try { rc = Rodar("schtasks.exe", "/Create /TN \"" + TAREFA + "\" /XML \"" + xmlArq + "\" /F", true); }
+        finally { try { File.Delete(xmlArq); } catch { } }
         if (rc != 0) throw new Exception("Não consegui criar a tarefa agendada (código " + rc + ").");
-        Cor(ConsoleColor.Green, "  Tarefa agendada \"" + TAREFA + "\" criada: coleta a cada 15 minutos.");
+        Cor(ConsoleColor.Green, "  Tarefa agendada \"" + TAREFA + "\" criada: coleta a cada 15 minutos,");
+        Cor(ConsoleColor.Green, "  também na bateria, ao ligar o computador e logo depois que ele acorda.");
         Console.WriteLine();
 
         // Primeira coleta, já enviando ao AssisPrint
@@ -143,6 +147,44 @@ class Instalador
         if (Directory.Exists(Pasta)) Directory.Delete(Pasta, true);
         Cor(ConsoleColor.Green, "  Agente removido deste computador.");
         return 0;
+    }
+
+    // Definição completa da tarefa. Pelo schtasks "simples" o Windows deixa "só executar ligado na tomada",
+    // e num notebook na bateria a coleta parava. Aqui:
+    //  - roda na bateria e não é interrompida ao tirar da tomada;
+    //  - StartWhenAvailable: se o computador estava desligado/suspenso na hora, roda assim que der;
+    //  - também roda 2 minutos depois de ligar o computador;
+    //  - limite de 30 minutos: uma coleta travada não bloqueia as próximas (IgnoreNew).
+    static string XmlTarefa(string ps1)
+    {
+        string inicio = DateTime.Now.AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss");
+        string args = System.Security.SecurityElement.Escape("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\"");
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+"  <RegistrationInfo><Author>Assistech</Author><Description>AssisPrint: lê contadores e toner das impressoras da rede e envia ao AssisPrint a cada 15 minutos.</Description></RegistrationInfo>\r\n" +
+"  <Triggers>\r\n" +
+"    <TimeTrigger><Repetition><Interval>PT15M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>" + inicio + "</StartBoundary><Enabled>true</Enabled></TimeTrigger>\r\n" +
+"    <BootTrigger><Delay>PT2M</Delay><Enabled>true</Enabled></BootTrigger>\r\n" +
+"  </Triggers>\r\n" +
+"  <Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n" +
+"  <Settings>\r\n" +
+"    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+"    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+"    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+"    <AllowHardTerminate>true</AllowHardTerminate>\r\n" +
+"    <StartWhenAvailable>true</StartWhenAvailable>\r\n" +
+"    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+"    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>\r\n" +
+"    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+"    <Enabled>true</Enabled>\r\n" +
+"    <Hidden>false</Hidden>\r\n" +
+"    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n" +
+"    <WakeToRun>false</WakeToRun>\r\n" +
+"    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>\r\n" +
+"    <Priority>7</Priority>\r\n" +
+"  </Settings>\r\n" +
+"  <Actions Context=\"Author\"><Exec><Command>powershell.exe</Command><Arguments>" + args + "</Arguments></Exec></Actions>\r\n" +
+"</Task>\r\n";
     }
 
     // Configuração gravada no final deste .exe pelo AssisPrint: ##ASSISPRINT-CONFIG##{"url":...,"token":...,"cliente":...}
