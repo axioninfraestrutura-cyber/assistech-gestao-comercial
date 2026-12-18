@@ -144,7 +144,7 @@ const Relatorios = {
   },
   blocoCliente(c, total, doc, qtd, extra = '') {
     return `<div class="rf-cliente">
-      <div class="rf-cli-esq"><span class="rf-rot">Cliente</span><div>${esc(c.nome)}<br>${c.cnpj ? esc(c.cnpj) + ' - ' + esc(c.nome) + '<br>' : ''}${c.endereco ? esc(c.endereco) : ''}</div></div>
+      <div class="rf-cli-esq"><span class="rf-rot">Cliente</span><div><b>${esc(c.nome)}</b><br>${c.cnpj ? `<b>${String(c.cnpj).replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'}:</b> ${esc(fmtCnpj(c.cnpj))}<br>` : ''}${c.endereco ? esc(c.endereco) : ''}</div></div>
       <div class="rf-cli-dir">
         <div><b>Total</b> ${moedaRel(total)}</div>
         ${c.contrato ? `<div><b>Contrato</b> ${esc(c.contrato)}</div>` : ''}
@@ -269,7 +269,7 @@ const Relatorios = {
     setTimeout(() => $$('#rel-folha [data-cli]').forEach(tr => tr.onclick = () => {
       const c = clis.find(x => x.id === +tr.dataset.cli); this.mudar({ cli: c.id, tipo: c.modalidade === 'pagina' ? 'impressao' : 'franquia', mes: null });
     }));
-    return { html, csv: { nome: `relatorio-geral-${isoDia(perDatas.de)}.csv`, linhas: linhas.map(l => ({ Empresa: l.c.nome, CNPJ: l.c.cnpj || '', 'Cobrança': l.c.modalidade === 'pagina' ? 'Por página' : 'Franquia',
+    return { html, csv: { nome: `relatorio-geral-${isoDia(perDatas.de)}.csv`, linhas: linhas.map(l => ({ Empresa: l.c.nome, CNPJ: fmtCnpj(l.c.cnpj), 'Cobrança': l.c.modalidade === 'pagina' ? 'Por página' : 'Franquia',
       'Início': fmtData(l.p.de), 'Fim': fmtData(l.p.ate), Impressoras: l.n, 'Páginas P&B': l.pb, 'Páginas cor': l.cor, 'Locação': l.locacao.toFixed(2), 'Impressão': l.impressao.toFixed(2), Total: l.total.toFixed(2) })) } };
   },
 };
@@ -280,3 +280,10 @@ const linhaCSVImp = ({ e, x, k }) => ({ Ativo: e.numero_ativo || '', Impressora:
   'P&B inicial': x.pbIni ?? '', 'P&B final': x.pbFim ?? '', 'Páginas P&B': x.pb || 0, 'Cor inicial': x.corIni ?? '', 'Cor final': x.corFim ?? '', 'Páginas cor': x.cor || 0,
   'Data inicial': x.ini ? fmtDataHora(x.ini) : '', 'Data final': x.fim ? fmtDataHora(x.fim) : '',
   'Custo das páginas': k.paginas.toFixed(2), 'Custo fixo': k.fixo.toFixed(2), 'Custo total': k.total.toFixed(2) });
+// CNPJ/CPF com pontuação (aceita como foi digitado: só números ou já formatado)
+function fmtCnpj(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  return String(v || '');
+}
