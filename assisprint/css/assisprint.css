@@ -337,3 +337,105 @@ a.ch-foto img { display: block; }
   .ap-app .ap-titulo h1 { font-size: 1.35rem; }
 }
 .app-baixar { display: block; text-align: center; margin-top: 14px; }
+
+/* =====================================================================
+   App dos técnicos (APK / instalado): leitura limpa, sem ícones, toque confortável
+   ===================================================================== */
+body.ap-app {
+  --fonte: system-ui, -apple-system, 'Roboto', 'Segoe UI', sans-serif;
+  font-family: var(--fonte); font-size: 16px; line-height: 1.5; letter-spacing: .1px;
+  -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  overscroll-behavior-y: contain; background: var(--fundo);
+}
+.ap-app * { scroll-behavior: smooth; }
+.ap-app input, .ap-app select, .ap-app textarea { font-size: 16px; font-family: var(--fonte); }
+.ap-app .btn { min-height: 44px; border-radius: 12px; font-weight: 600; transition: transform .12s ease, background-color .15s ease, box-shadow .15s ease; }
+.ap-app .btn:active { transform: scale(.97); }
+.ap-app h1, .ap-app h2, .ap-app h3 { font-family: var(--fonte); letter-spacing: -.2px; }
+
+/* topo */
+.ap-app .ap-topo { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 10px; padding: 10px 14px; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: nowrap; }
+.ap-app .ap-marca span { font-size: 1.05rem; }
+.ap-app .ap-marca img { height: 22px; }
+.ap-app .ap-menu { flex: 1; display: flex; gap: 4px; overflow-x: auto; }
+.ap-app .ap-menu a { padding: 8px 12px; border-radius: 10px; font-size: .9rem; white-space: nowrap; }
+.ap-app .ap-quem { display: none; }
+.ap-app .btn-tema { display: none; }
+.ap-app .ap-sair { min-height: 36px; padding: 6px 12px; }
+.ap-app .ap-vista { max-width: 720px; margin: 0 auto; padding: 16px 14px 48px; padding-bottom: max(48px, env(safe-area-inset-bottom)); }
+
+/* cabeçalho, busca e abas */
+.app-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 14px; }
+.app-cab h1 { margin: 0; font-size: 1.6rem; color: var(--titulo); font-weight: 700; }
+.app-busca { width: 100%; height: 48px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--borda); background: var(--superficie); color: var(--texto); box-shadow: var(--sombra); -webkit-appearance: none; }
+.app-busca:focus { outline: none; border-color: var(--roxo); box-shadow: 0 0 0 3px var(--roxo-claro); }
+.app-abas { display: flex; gap: 6px; margin: 14px 0 6px; padding: 4px; background: var(--superficie); border: 1px solid var(--borda); border-radius: 14px; }
+.app-abas button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 600 .92rem var(--fonte); cursor: pointer; transition: background-color .2s ease, color .2s ease; }
+.app-abas button.ativa { background: var(--roxo); color: #fff; box-shadow: 0 2px 8px rgba(74,31,224,.25); }
+.app-aviso { margin: 12px 2px 4px; color: var(--muted); font-size: .92rem; }
+.app-filtros { margin: 8px 2px 0; }
+.app-filtros summary { cursor: pointer; color: var(--muted); font-size: .92rem; padding: 6px 0; list-style: none; }
+.app-filtros summary::-webkit-details-marker { display: none; }
+.app-filtros summary::after { content: ' ›'; display: inline-block; transition: transform .2s ease; }
+.app-filtros[open] summary::after { transform: rotate(90deg); }
+.app-filtros-campos { display: grid; gap: 10px; padding: 6px 0 4px; }
+.app-filtros-campos select { width: 100%; min-height: 44px; }
+.app-contagem { margin: 10px 2px 8px; color: var(--muted); font-size: .85rem; }
+
+/* cartões */
+.app-cartoes { display: grid; gap: 10px; }
+.app-card { position: relative; background: var(--superficie); border: 1px solid var(--borda); border-radius: 16px; padding: 14px 16px 14px 18px; box-shadow: var(--sombra); cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; animation: app-entra .25s ease both; overflow: hidden; }
+.app-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--vermelho); }
+.app-card.st-1::before { background: var(--amarelo); }
+.app-card.st-2::before { background: var(--verde); }
+.app-card:active { transform: scale(.99); }
+.app-card.achado { border-color: var(--ciano); box-shadow: 0 0 0 3px var(--ciano-claro); }
+@keyframes app-entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.app-card-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.app-num { font-weight: 700; color: var(--roxo); font-size: .95rem; letter-spacing: .3px; }
+.app-st { font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--vermelho-claro); color: var(--vermelho); }
+.st-1 .app-st { background: var(--amarelo-claro); color: #9a6a00; }
+.st-2 .app-st { background: var(--verde-claro); color: var(--verde); }
+[data-tema="escuro"] .st-1 .app-st { color: var(--amarelo); }
+.app-empresa { font-size: 1.05rem; font-weight: 700; color: var(--titulo); line-height: 1.35; }
+.app-tipo { font-size: .97rem; color: var(--texto); margin-top: 2px; }
+.app-info { font-size: .88rem; color: var(--muted); margin-top: 2px; }
+.app-info b { color: var(--texto); font-weight: 600; }
+.app-desc { margin: 6px 0 0; font-size: .95rem; color: var(--texto); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.app-botoes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 12px; }
+.app-botoes .btn { width: 100%; justify-content: center; }
+.app-vazio { text-align: center; color: var(--muted); padding: 40px 16px; }
+.ap-app .ch-resumo-toner { border-radius: 16px; margin-top: 10px; }
+
+/* histórico do chamado no app */
+.ap-app .ap-titulo { display: block; margin-bottom: 12px; }
+.ap-app .ap-titulo h1 { font-size: 1.45rem; margin: 6px 0 2px; }
+.ap-app .ap-titulo .muted { font-size: .92rem; }
+.ap-app .ap-titulo .ap-acoes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 12px; }
+.ap-app .ch-detalhe { grid-template-columns: 1fr; gap: 12px; }
+.ap-app .ch-detalhe .card { border-radius: 16px; padding: 16px; }
+.ap-app .ch-detalhe h3 { font-size: 1.05rem; font-weight: 700; }
+.ap-app .ch-dl > div { grid-template-columns: 110px 1fr; padding: 6px 0; border-bottom: 1px solid var(--borda); }
+.ap-app .ch-dl > div:last-child { border-bottom: 0; }
+.ap-app .ch-dl dd { font-size: .95rem; }
+.ap-app .ch-linha::before { left: 5px; }
+.ap-app .ch-linha li { grid-template-columns: 12px 1fr; gap: 12px; padding: 10px 0; }
+.ap-app .ch-ico { width: 12px; height: 12px; margin-top: 6px; border-width: 3px; background: var(--superficie); }
+.ap-app .ch-ev-texto { font-size: .97rem; }
+.ap-app .ch-novo-ev textarea { border-radius: 12px; min-height: 96px; }
+.ap-app .ch-botoes-foto { display: grid; grid-template-columns: 1fr 1fr; }
+.ap-app .ch-botoes-foto .btn { width: 100%; justify-content: center; }
+.ap-app #cd-registrar { width: 100%; }
+.ap-app .ch-foto-cam { display: none; }
+.ap-app .ch-fotos { gap: 8px; }
+
+/* janelas viram "folha" de baixo no celular */
+@media (max-width: 720px) {
+  .ap-app .modal-fundo { align-items: flex-end; padding: 0; }
+  .ap-app .modal { width: 100%; max-width: 100%; max-height: 92vh; border-radius: 20px 20px 0 0; animation: app-folha .25s ease both; padding-bottom: env(safe-area-inset-bottom); }
+}
+@keyframes app-folha { from { transform: translateY(40px); opacity: .6; } to { transform: none; opacity: 1; } }
+.ap-app .ap-marca { order: 1; flex: none; }
+.ap-app .ap-marca span { display: none; }
+.ap-app .ap-menu { order: 2; }
+.ap-app .ap-usuario { order: 3; margin-left: auto; flex: none; }

@@ -4,6 +4,8 @@
 const CORES_TONER = [['preto', 'Preto'], ['ciano', 'Ciano'], ['magenta', 'Magenta'], ['amarelo', 'Amarelo']];
 const MAX_FOTOS = 4;
 const numCh = id => 'Nº ' + String(id).padStart(4, '0');
+// ícones só no site; no app dos técnicos a leitura fica limpa, sem ícones
+const ic = s => window.AP_APP ? '' : s;
 // Toners de um chamado: o que foi pedido por cor; pedido antigo sem cor conta 1 "não informado"
 function tonersDo(ch) {
   if (ch.tipo !== 'Toner') return null;
@@ -40,6 +42,7 @@ const Chamados = {
     const f = this.filtros(), equipe = ehEquipe();
     let q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(500);
     if (f.status === 'abertos') q = q.neq('status', 'Concluído');
+    else if (f.status === 'meus') q = q.eq('atendente_id', Est.usuario.id).neq('status', 'Concluído');
     else if (f.status !== 'todos') q = q.eq('status', f.status);
     if (f.tipo) q = q.eq('tipo', f.tipo);
     if (equipe && f.cli) q = q.eq('cliente_id', +f.cli);
@@ -59,6 +62,7 @@ const Chamados = {
       chs.length = 0; chs.push(...achados);
     }
     const toner = f.tipo === 'Toner' ? this.resumoToner(chs, cliMap, eqMap) : '';
+    if (window.AP_APP) return this.listaApp({ f, chs, eqMap, cliMap, clis, termo, numBusca, toner });
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
@@ -111,6 +115,56 @@ const Chamados = {
       if (ev.key === 'Escape') { busca.value = ''; buscar(); }
     };
     busca.oninput = debounce(buscar, 500);
+    if ($('#ch-limpar')) $('#ch-limpar').onclick = () => this.mudar({ busca: '' });
+    if (f.foco) { busca.focus(); busca.setSelectionRange(busca.value.length, busca.value.length); }
+  },
+
+  // ---------- lista do app dos técnicos: cartões, abas e leitura limpa ----------
+  listaApp({ f, chs, eqMap, cliMap, clis, termo, numBusca, toner }) {
+    const abas = [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
+    const rotStatus = s => s === 'Concluído' ? 'Finalizado' : s === 'Aberto' ? 'Aguardando' : s;
+    const resumo = c => { const t = tonersDo(c); if (!t) return esc(c.tipo);
+      return `Toner · ${Object.entries(t.porCor).map(([k, n]) => `${n} ${k === 'nao_informado' ? 'sem cor informada' : nomeCor(k).toLowerCase()}`).join(', ')}`; };
+    const quando = d => { const x = new Date(d), hoje = new Date(); const h = x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      return x.toDateString() === hoje.toDateString() ? 'Hoje, ' + h : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + h; };
+    const maisFiltros = !!(f.tipo || f.cli);
+    vista().innerHTML = `
+      <div class="app-cab"><h1>Chamados</h1><button class="btn btn-primario" id="ch-novo">Abrir chamado</button></div>
+      <input id="ch-busca" class="app-busca" type="search" value="${esc(termo)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
+      ${termo ? `<div class="app-aviso">Resultado da busca em todos os chamados · <button class="btn-link" id="ch-limpar">limpar</button></div>`
+        : `<div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${f.status === v ? 'ativa' : ''}">${t}</button>`).join('')}</div>`}
+      <details class="app-filtros"${maisFiltros ? ' open' : ''}><summary>Filtros${maisFiltros ? ' (ativos)' : ''}</summary>
+        <div class="app-filtros-campos">
+          <label class="campo">Tipo<select id="ch-f-tipo">${opcoes([{ v: '', t: 'Todos os tipos' }, ...TIPOS_CHAMADO.map(t => ({ v: t, t: t === 'Toner' ? 'Solicitação de toner' : t }))], f.tipo)}</select></label>
+          <label class="campo">Empresa<select id="ch-f-cli">${opcoes([{ v: '', t: 'Todas as empresas' }, ...clis.map(c => ({ v: String(c.id), t: c.nome }))], String(f.cli || ''))}</select></label>
+        </div></details>
+      ${toner}
+      <div class="app-contagem">${chs.length} chamado${chs.length === 1 ? '' : 's'}</div>
+      <div class="app-cartoes">${chs.map(c => { const e = eqMap[c.equipamento_id];
+        return `<article class="app-card st-${STATUS_CHAMADO.indexOf(c.status)}${c.id === numBusca ? ' achado' : ''}" data-ch="${c.id}">
+          <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
+          <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
+          <div class="app-tipo">${resumo(c)}</div>
+          ${e ? `<div class="app-info">${esc([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}
+          ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
+          <div class="app-info">${quando(c.created_at)}${c.contato_nome || c.solicitante ? ' · ' + esc(c.contato_nome || c.solicitante) : ''}${c.fotos?.length ? ` · ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}` : ''}</div>
+          ${c.atendente_nome && c.status !== 'Aberto' ? `<div class="app-info">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
+          ${c.status !== 'Concluído' || c.contato_whatsapp ? `<div class="app-botoes">
+            ${c.status === 'Aberto' ? `<button class="btn btn-primario" data-atender="${c.id}">Atender</button>` : c.status === 'Em atendimento' ? `<button class="btn btn-sucesso" data-finalizar="${c.id}">Finalizar</button>` : ''}
+            ${c.contato_whatsapp ? `<a class="btn" href="${whatsChamado(c.contato_whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>` : c.contato_telefone ? `<a class="btn" href="tel:${digitosFmt(c.contato_telefone)}">Ligar</a>` : ''}
+          </div>` : ''}
+        </article>`; }).join('') || `<div class="app-vazio">${termo ? `Nada encontrado para "${esc(termo)}".` : f.status === 'meus' ? 'Você não tem chamados em atendimento.' : 'Nenhum chamado aqui.'}</div>`}</div>`;
+    const achar = id => chs.find(c => c.id === +id);
+    $$('[data-aba]').forEach(b => b.onclick = () => this.mudar({ status: b.dataset.aba }));
+    $('#ch-f-tipo').onchange = ev => this.mudar({ tipo: ev.target.value });
+    $('#ch-f-cli').onchange = ev => this.mudar({ cli: ev.target.value });
+    $('#ch-novo').onclick = () => Equipe.modalChamadoEquipe(clis);
+    $$('[data-atender]').forEach(b => b.onclick = () => this.atender(achar(b.dataset.atender)));
+    $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(achar(b.dataset.finalizar)));
+    $$('.app-card').forEach(a => a.onclick = ev => { if (!ev.target.closest('a, button')) location.hash = '#/chamado?id=' + a.dataset.ch; });
+    const busca = $('#ch-busca'), buscar = () => this.mudar({ busca: busca.value.trim() });
+    busca.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); busca.blur(); if (termo && termo === busca.value.trim() && chs.length === 1) location.hash = '#/chamado?id=' + chs[0].id; else buscar(); } };
+    busca.oninput = debounce(buscar, 700);
     if ($('#ch-limpar')) $('#ch-limpar').onclick = () => this.mudar({ busca: '' });
     if (f.foco) { busca.focus(); busca.setSelectionRange(busca.value.length, busca.value.length); }
   },
@@ -197,7 +251,7 @@ const Chamados = {
     abrirModal(`Finalizar chamado ${numCh(ch.id)}`, `<p style="margin:0 0 4px"><b>${esc(ch.tipo)}</b> · ${esc(ch.descricao || '')}</p>
       <p class="small muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Atendido por ' + esc(ch.atendente_nome) + ' · ' : ''}aberto ${relativo(ch.created_at)}</p>
       <label class="campo">O que foi feito (o cliente vê esta resposta)<textarea id="fi-resp" rows="3" placeholder="Ex.: toner preto entregue e instalado.">${esc(ch.resposta || '')}</textarea></label>`, {
-      salvar: '✔ Finalizar chamado',
+      salvar: ic('✔ ') + 'Finalizar chamado',
       onSalvar: async () => {
         chk(await sb.from('chamados').update({ status: 'Concluído', concluido_em: new Date().toISOString(), concluido_por: Est.eu.nome,
           atendente_id: ch.atendente_id || Est.usuario.id, atendente_nome: ch.atendente_nome || Est.eu.nome, resposta: $('#fi-resp').value.trim() || null }).eq('id', ch.id));
@@ -207,8 +261,8 @@ const Chamados = {
   },
   editar(ch) {
     abrirModal(`Chamado ${numCh(ch.id)} · ${ch.tipo}`, `<p style="margin:0 0 4px">${esc(ch.descricao || '')}</p>
-      <p class="small muted" style="margin:0 0 6px">${esc(ch.contato_nome || ch.solicitante || '')}${ch.contato_telefone ? ' · ☎ ' + esc(ch.contato_telefone) : ''}${ch.contato_whatsapp ? ` · <a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">WhatsApp ${esc(ch.contato_whatsapp)}</a>` : ''} · aberto ${relativo(ch.created_at)}</p>
-      ${ch.atendente_nome ? `<p class="small" style="margin:0 0 12px">👤 ${ch.status === 'Concluído' ? 'Atendido' : 'Atendendo'}: <b>${esc(ch.atendente_nome)}</b>${ch.concluido_por ? ` · finalizado por ${esc(ch.concluido_por)}` : ''}</p>` : ''}
+      <p class="small muted" style="margin:0 0 6px">${esc(ch.contato_nome || ch.solicitante || '')}${ch.contato_telefone ? ' · ' + ic('☎ ') + esc(ch.contato_telefone) : ''}${ch.contato_whatsapp ? ` · <a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">WhatsApp ${esc(ch.contato_whatsapp)}</a>` : ''} · aberto ${relativo(ch.created_at)}</p>
+      ${ch.atendente_nome ? `<p class="small" style="margin:0 0 12px">${ic("👤 ")}${ch.status === 'Concluído' ? 'Atendido' : 'Atendendo'}: <b>${esc(ch.atendente_nome)}</b>${ch.concluido_por ? ` · finalizado por ${esc(ch.concluido_por)}` : ''}</p>` : ''}
       ${ch.fotos?.length ? '<div class="ch-fotos" id="ed-fotos"><span class="muted small">Carregando fotos…</span></div>' : ''}
       <div class="grid-form">
         <label class="campo">Status<select id="at-status">${opcoes(STATUS_CHAMADO.map(s => ({ v: s, t: s === 'Concluído' ? 'Finalizado' : s })), ch.status)}</select></label>
@@ -292,7 +346,7 @@ const Chamados = {
       ${Relatorios.rodape({}, '')}`;
     vista().innerHTML = `
       <div class="ap-titulo no-print"><div><h1>Relatório de chamados</h1><p class="muted">Escolha o período e o tipo. Para o total de toners, deixe em "Solicitação de toner".</p></div>
-        <div class="ap-acoes"><a class="btn" href="#/chamados">← Chamados</a><button class="btn" id="cr-csv">⇩ Exportar CSV</button><button class="btn btn-primario" id="cr-imprimir">🖨 Imprimir / Salvar PDF</button></div></div>
+        <div class="ap-acoes"><a class="btn" href="#/chamados">← Chamados</a><button class="btn" id="cr-csv">${ic("⇩ ")}Exportar CSV</button><button class="btn btn-primario" id="cr-imprimir">${ic("🖨 ")}Imprimir / Salvar PDF</button></div></div>
       <div class="card card-pad ch-filtros no-print">
         <label class="campo">De<input type="date" id="cr-de" value="${de}" max="${isoDia(hoje)}"></label>
         <label class="campo">Até<input type="date" id="cr-ate" value="${ate}" max="${isoDia(hoje)}"></label>
@@ -326,8 +380,8 @@ const Chamados = {
 function seletorFotos(el, { marca = '', max = MAX_FOTOS } = {}) {
   const fotos = [];   // { blob, url, camera }
   el.innerHTML = `<div class="ch-fotos"></div>
-    <div class="ch-botoes-foto"><label class="btn">🖼 Escolher da galeria<input type="file" accept="image/*" multiple hidden></label>
-    <button type="button" class="btn">📷 Tirar foto com a câmera</button></div>`;
+    <div class="ch-botoes-foto"><label class="btn">${ic("🖼 ")}Escolher da galeria<input type="file" accept="image/*" multiple hidden></label>
+    <button type="button" class="btn btn-primario">${ic("📷 ")}Tirar foto com a câmera</button></div>`;
   const [rotGaleria, btCamera] = el.querySelectorAll('.ch-botoes-foto > *'), entrada = rotGaleria.querySelector('input');
   const desenhar = () => {
     el.querySelector('.ch-fotos').innerHTML = fotos.map((f, i) => `<div class="ch-foto"><img src="${f.url}" alt="">${f.camera ? '<span class="ch-foto-cam" title="Foto da câmera com marca">📷</span>' : ''}<button type="button" data-tirar="${i}" title="Tirar foto">✕</button></div>`).join('');
@@ -367,8 +421,10 @@ function seletorFotos(el, { marca = '', max = MAX_FOTOS } = {}) {
 
 // Marca no canto superior direito: logo Assistech (versão branca), data e hora da foto e o número do chamado
 let _logoMarca = null;
+// caminho do logo a partir deste arquivo (js/chamados.js → /assets), funciona no site e no app
+const URL_LOGO_MARCA = new URL('../../assets/logo-branco.png', document.currentScript?.src || location.href).href;
 function logoMarca() {
-  return _logoMarca ||= new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = '../assets/logo-branco.png'; });
+  return _logoMarca ||= new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = URL_LOGO_MARCA; });
 }
 function carimbar(cv, texto, logo) {
   const g = cv.getContext('2d'), W = cv.width, u = Math.max(0.55, Math.min(W, cv.height) / 900);
@@ -400,7 +456,7 @@ const Camera = {
       fundo.innerHTML = `<div class="cam-caixa"><video playsinline autoplay muted></video><div class="cam-msg">Abrindo a câmera…</div>
         <div class="cam-barra"><button type="button" class="btn" data-a="cancelar">Cancelar</button>
         <button type="button" class="cam-disparo" data-a="foto" title="Tirar foto" disabled></button>
-        <button type="button" class="btn" data-a="virar" title="Trocar câmera">⟲ Virar</button></div></div>`;
+        <button type="button" class="btn" data-a="virar" title="Trocar câmera">${ic("⟲ ")}Virar</button></div></div>`;
       document.body.appendChild(fundo);
       const video = fundo.querySelector('video'), msg = fundo.querySelector('.cam-msg');
       let stream = null, frente = false;
@@ -466,7 +522,7 @@ Chamados.detalhe = async function (id) {
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
       <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? '<button class="btn btn-primario" id="cd-atender">Atender</button>'
-        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">✔ Finalizar</button>' : '') + '<button class="btn" id="cd-editar">✎ Editar</button>' : ''}</div></div>
+        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : ''}</div></div>
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
@@ -474,12 +530,12 @@ Chamados.detalhe = async function (id) {
         ${item('Impressora', e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
         ${item('Contato', esc(ch.contato_nome || ch.solicitante || '—'))}${item('Telefone', esc(ch.contato_telefone || ''))}
         ${item('WhatsApp', ch.contato_whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">${esc(ch.contato_whatsapp)}</a>` : '')}
-        ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? '👤 ' + esc(ch.atendente_nome) : '')}
+        ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? ic('👤 ') + esc(ch.atendente_nome) : '')}
         ${item('Finalizado em', ch.concluido_em ? fmtDataHora(ch.concluido_em) + (ch.concluido_por ? ' por ' + esc(ch.concluido_por) : '') : '')}
       </dl>${ch.resposta ? `<div class="ap-resposta"><b>Resposta da Assistech:</b> ${esc(ch.resposta)}</div>` : ''}
       ${todasFotos.length ? `<h3 style="margin-top:16px">Fotos (${todasFotos.length})</h3><div class="ch-fotos" id="cd-galeria"></div>` : ''}</div>
       <div class="card card-pad"><h3>Histórico</h3>
-        <ol class="ch-linha">${eventos.map(ev => `<li class="ev-${ev.tipo}"><span class="ch-ico">${ICONE_EVENTO[ev.tipo] || '•'}</span><div>
+        <ol class="ch-linha">${eventos.map(ev => `<li class="ev-${ev.tipo}"><span class="ch-ico">${window.AP_APP ? '' : ICONE_EVENTO[ev.tipo] || '•'}</span><div>
           <div class="ch-ev-topo"><b>${esc(ev.autor_nome || (ev.tipo === 'abertura' ? 'Cliente' : 'Sistema'))}</b>${ev.autor_papel ? ` <span class="muted small">${ev.autor_papel === 'cliente' ? 'cliente' : 'Assistech'}</span>` : ''}<span class="muted small">${fmtDataHora(ev.created_at)}</span></div>
           ${ev.tipo === 'abertura' ? '<div class="small muted">Abriu o chamado</div>' : ''}${ev.texto ? `<div class="ch-ev-texto">${esc(ev.texto)}</div>` : ''}
           ${ev.fotos?.length ? `<div class="ch-fotos" data-fotos-ev="${ev.id}"></div>` : ''}</div></li>`).join('') || '<li class="muted">Sem registros ainda.</li>'}</ol>
