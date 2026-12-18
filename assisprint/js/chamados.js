@@ -65,14 +65,14 @@ const Chamados = {
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
-        <div class="ap-acoes"><button class="btn" id="ch-rel">📄 Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
+        <div class="ap-acoes"><button class="btn" id="ch-rel">Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
       <div class="card card-pad ch-filtros">
-        <div class="ch-busca"><span class="ch-lupa">🔍</span><input id="ch-busca" type="search" value="${esc(termo)}" placeholder="Pesquisar: nº do chamado (ex.: 2 ou 0002), empresa, contato, telefone, impressora, ativo ou série…" autocomplete="off">
-          ${termo ? '<button class="btn btn-sm" id="ch-limpar">Limpar pesquisa</button><span class="muted small">procurando em todos os chamados</span>' : ''}</div>
+        <div class="ch-busca">${campoBusca({ id: 'ch-busca', valor: termo, placeholder: 'Buscar por nº do chamado, empresa, contato, telefone ou impressora' })}
+          ${termo ? '<span class="ch-busca-info">Pesquisando em todos os chamados</span>' : '<span class="ch-busca-info">Dica: digite só o número, ex.: 4 ou 0004</span>'}</div>
         <label class="campo">Status<select id="ch-f-status">${opcoes(statusOps, f.status)}</select></label>
         <label class="campo">Tipo<select id="ch-f-tipo">${opcoes([{ v: '', t: 'Todos os tipos' }, ...TIPOS_CHAMADO.map(t => ({ v: t, t: t === 'Toner' ? 'Solicitação de toner' : t }))], f.tipo)}</select></label>
         ${equipe ? `<label class="campo">Empresa<select id="ch-f-cli">${opcoes([{ v: '', t: 'Todas as empresas' }, ...clis.map(c => ({ v: String(c.id), t: c.nome }))], String(f.cli || ''))}</select></label>` : ''}
-        <button class="btn btn-sm ch-so-toner ${f.tipo === 'Toner' ? 'ativo' : ''}" id="ch-toner">🖨 Só solicitações de toner</button>
+        <button class="btn btn-sm ch-so-toner ${f.tipo === 'Toner' ? 'ativo' : ''}" id="ch-toner">Só pedidos de toner</button>
         <span class="muted small" style="margin-left:auto">${chs.length} chamado(s)${termo ? ' encontrado(s)' : ''}</span>
       </div>
       ${toner}

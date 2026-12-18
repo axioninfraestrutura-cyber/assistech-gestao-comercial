@@ -42,6 +42,11 @@ function seloStatus(e) { const s = statusReal(e); return `<span class="ap-status
 // No AssisPrint os valores são cobrança: sempre com centavos (R$ 130,00). Substitui o fmtMoeda arredondado do util.js só nesta página.
 function fmtMoeda(v) { return (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function nomeEquip(e) { return e.apelido || e.modelo || 'Impressora'; }
+// Campo de pesquisa padrão: lupa, botão de limpar (aparece só com texto) e foco suave
+function campoBusca({ id, valor = '', placeholder = 'Buscar', classe = '' }) {
+  return `<div class="ap-busca ${classe}"><svg class="ap-busca-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="${id}" value="${esc(valor)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="${esc(placeholder)}"><button type="button" class="ap-busca-x" aria-label="Limpar pesquisa" tabindex="-1">×</button></div>`;
+}
+document.addEventListener('click', ev => { const x = ev.target.closest('.ap-busca-x'); if (!x) return; const i = x.parentElement.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); });
 // Número do ativo (patrimônio) da impressora
 const seloAtivo = e => e.numero_ativo ? `<span class="ap-ativo" title="Número do ativo (patrimônio)">Ativo ${esc(e.numero_ativo)}</span>` : '';
 function barraToner(s, compacta = false) {
@@ -329,7 +334,7 @@ const Cliente = {
         <div class="card kpi ${baixos ? 'amarelo cl-kpi-clica' : ''}"${baixos ? ' data-kpi="toner" title="Mostrar só as com toner baixo"' : ''}><small>Toner baixo</small><strong>${baixos}</strong><span>${baixos ? (baixos > 1 ? 'impressoras' : 'impressora') + ' · a Assistech já foi avisada' : 'nenhum toner acabando'}</span></div>
       </div>
       ${eqs.length ? `<div class="card cl-barra">
-        <input type="search" id="cl-busca" placeholder="Buscar impressora, modelo, nº do ativo, série ou IP" autocomplete="off">
+        ${campoBusca({ id: 'cl-busca', placeholder: 'Buscar por impressora, modelo, nº do ativo, série ou IP' })}
         <label class="cl-campo">Setor<select id="cl-setor"></select></label>
         <label class="cl-campo">Ordenar<select id="cl-ordem">${opcoes([{ v: 'setor', t: 'Por setor' }, { v: 'uso', t: 'Mais impressões no período' }, { v: 'toner', t: 'Menos toner primeiro' }, { v: 'nome', t: 'Nome da impressora' }], 'setor')}</select></label>
         <div class="cl-vis" role="group" aria-label="Forma de exibir"><button type="button" data-vis="cartoes">Cartões</button><button type="button" data-vis="lista">Lista</button></div>
@@ -612,7 +617,7 @@ const Equipe = {
     const consumos = Object.fromEntries(await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r]))));
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Clientes</h1><p class="muted">Empresas com contrato de outsourcing de impressão.</p></div>
-        <div class="ap-acoes"><input type="search" id="cl-busca" placeholder="Buscar cliente…" style="width:220px"><button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
+        <div class="ap-acoes">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente', classe: 'ap-busca-curta' })}<button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
       <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Impressoras</th><th>Páginas este mês</th><th>Franquia P&B</th><th>Agente</th><th>Situação</th></tr></thead><tbody id="cl-corpo">
         ${clis.map(c => { const meus = eqs.filter(e => e.cliente_id === c.id && e.ativo); const prob = meus.filter(e => statusReal(e) !== 'ok').length; const cons = consumos[c.id];
           return `<tr class="clicavel" data-ir="#/cliente?id=${c.id}" data-busca="${esc((c.nome + ' ' + (c.cnpj || '')).toLowerCase())}">
@@ -858,7 +863,7 @@ const Equipe = {
     const lista = eqs.filter(e => e.ativo && (!filtro || (filtro === 'problema' ? statusReal(e) !== 'ok' : filtro === 'toner' ? (supPor[e.id] || []).some(s => s.percentual !== null && s.percentual < 10) : true)));
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Equipamentos</h1><p class="muted">Todas as impressoras em contrato.</p></div>
-        <div class="ap-acoes"><input type="search" id="eq-busca" placeholder="Buscar ativo, modelo, série, IP, setor…" style="width:240px">
+        <div class="ap-acoes">${campoBusca({ id: 'eq-busca', placeholder: 'Buscar ativo, modelo, série, IP ou setor', classe: 'ap-busca-curta' })}
           <select id="eq-filtro" style="width:auto">${opcoes([{ v: '', t: 'Todas' }, { v: 'problema', t: 'Com problema' }, { v: 'toner', t: 'Toner baixo' }], filtro)}</select></div></div>
       <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Cliente</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th></tr></thead><tbody id="eq-corpo">
         ${lista.map(e => `<tr class="clicavel" data-ir="#/equip?id=${e.id}" data-busca="${esc([e.numero_ativo, cliMap[e.cliente_id]?.nome, e.apelido, e.modelo, e.serie, e.ip, e.setor].join(' ').toLowerCase())}">
