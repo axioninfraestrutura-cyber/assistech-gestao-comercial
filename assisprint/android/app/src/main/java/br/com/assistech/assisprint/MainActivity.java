@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         Avisos.criarCanal(this);
 
         String ch = chamadoDo(getIntent());
-        if (ch != null) web.loadUrl(URL_APP + "#/chamado?id=" + ch);
+        if (ch != null) web.loadUrl(URL_APP + "#/chamado?id=" + ch + "&aviso=1");
         else if (salvo != null) web.restoreState(salvo);
         else web.loadUrl(URL_APP);
     }
