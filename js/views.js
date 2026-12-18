@@ -241,7 +241,7 @@ Views.funil = async function (params) {
       <select id="fun-qualif">${opcoes(['A', 'B', 'C', 'D'].map(x => ({ v: x, t: 'Qualificação ' + x })), f.qualificacao, 'Toda qualificação')}</select>
       ${filtroPontuacao('fun', f)}
       <select id="fun-unid">${opcoes(['Matriz', 'Filial'], f.unidade, 'Matriz e filial')}</select>
-      <select id="fun-ord">${opcoes([{ v: 'score', t: 'Ordenar: maior pontuação' }, { v: 'data_proxima_acao', t: 'Ordenar: próxima ação' }, { v: 'updated_at', t: 'Ordenar: atualizados' }], f.ordemFunil)}</select>
+      <select id="fun-ord">${opcoes([{ v: 'score', t: 'Ordenar: maior pontuação' }, { v: 'data_proxima_acao', t: 'Ordenar: próxima ação' }, { v: 'updated_at', t: 'Ordenar: atualizados' }, { v: 'qtd_filiais', t: 'Ordenar: mais filiais' }], f.ordemFunil)}</select>
       <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="fun-prosp" style="width:auto" ${f.prosp ? 'checked' : ''}> Mostrar Prospecção</label>
       <span class="espaco"></span><span class="muted small">Arraste os cards para mudar a etapa</span>
     </div>
