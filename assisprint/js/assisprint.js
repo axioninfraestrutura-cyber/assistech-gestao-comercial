@@ -173,10 +173,10 @@ const App = {
     const rotas = ehEquipe()
       ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio() }
-      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')) }
+      : { inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados() };
     const rota = rotas[nome] ? nome : (ehEquipe() ? 'painel' : 'inicio');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'chamados-relatorio' && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['chamados-relatorio', 'chamado'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     if (!silencioso) vista().innerHTML = '<div class="vazio">Carregando…</div>';
     const rolagem = window.scrollY;
     try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); }

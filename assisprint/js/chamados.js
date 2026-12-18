@@ -33,7 +33,7 @@ function reduzirFoto(arq) {
 
 const Chamados = {
   filtros() { try { return { status: 'abertos', tipo: '', cli: '', ...JSON.parse(sessionStorage.getItem('ap_ch_f') || '{}') }; } catch { return { status: 'abertos', tipo: '', cli: '' }; } },
-  mudar(alt) { sessionStorage.setItem('ap_ch_f', JSON.stringify({ ...this.filtros(), ...alt })); App.navegar(true); },
+  mudar(alt) { sessionStorage.setItem('ap_ch_f', JSON.stringify({ ...this.filtros(), ...alt, foco: 'busca' in alt })); App.navegar(true); },
 
   // ---------- lista ----------
   async lista() {
@@ -43,25 +43,39 @@ const Chamados = {
     else if (f.status !== 'todos') q = q.eq('status', f.status);
     if (f.tipo) q = q.eq('tipo', f.tipo);
     if (equipe && f.cli) q = q.eq('cliente_id', +f.cli);
-    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo,colorida').then(chk),
+    // pesquisa: nº do chamado, empresa, contato, telefone, impressora, ativo, série ou descrição (procura em todos os status)
+    const termo = (f.busca || '').trim(), numBusca = +(termo.replace(/^n[º°o.]*\s*/i, '').replace(/\D/g, '') || 0);
+    if (termo) q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(1000);
+    const [chs, eqs, clis] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo,serie,colorida').then(chk),
       equipe ? sb.from('clientes').select('id,nome').order('nome').then(chk) : Promise.resolve([])]);
     const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x]));
+    if (termo) {
+      const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), alvo = norm(termo), dig = termo.replace(/\D/g, '');
+      const casa = c => { const e = eqMap[c.equipamento_id] || {};
+        if (numBusca && c.id === numBusca) return true;
+        const txt = norm([numCh(c.id), cliMap[c.cliente_id]?.nome, c.contato_nome, c.solicitante, c.descricao, c.tipo, c.atendente_nome, e.apelido, e.modelo, e.setor, e.numero_ativo && 'ativo ' + e.numero_ativo, e.serie].join(' | '));
+        return txt.includes(alvo) || (dig.length >= 4 && [c.contato_telefone, c.contato_whatsapp].some(t => String(t || '').replace(/\D/g, '').includes(dig))); };
+      const achados = chs.filter(casa).sort((a, b) => (b.id === numBusca) - (a.id === numBusca));
+      chs.length = 0; chs.push(...achados);
+    }
     const toner = f.tipo === 'Toner' ? this.resumoToner(chs, cliMap, eqMap) : '';
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
         <div class="ap-acoes"><button class="btn" id="ch-rel">📄 Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
       <div class="card card-pad ch-filtros">
+        <div class="ch-busca"><span class="ch-lupa">🔍</span><input id="ch-busca" type="search" value="${esc(termo)}" placeholder="Pesquisar: nº do chamado (ex.: 2 ou 0002), empresa, contato, telefone, impressora, ativo ou série…" autocomplete="off">
+          ${termo ? '<button class="btn btn-sm" id="ch-limpar">Limpar pesquisa</button><span class="muted small">procurando em todos os chamados</span>' : ''}</div>
         <label class="campo">Status<select id="ch-f-status">${opcoes(statusOps, f.status)}</select></label>
         <label class="campo">Tipo<select id="ch-f-tipo">${opcoes([{ v: '', t: 'Todos os tipos' }, ...TIPOS_CHAMADO.map(t => ({ v: t, t: t === 'Toner' ? 'Solicitação de toner' : t }))], f.tipo)}</select></label>
         ${equipe ? `<label class="campo">Empresa<select id="ch-f-cli">${opcoes([{ v: '', t: 'Todas as empresas' }, ...clis.map(c => ({ v: String(c.id), t: c.nome }))], String(f.cli || ''))}</select></label>` : ''}
         <button class="btn btn-sm ch-so-toner ${f.tipo === 'Toner' ? 'ativo' : ''}" id="ch-toner">🖨 Só solicitações de toner</button>
-        <span class="muted small" style="margin-left:auto">${chs.length} chamado(s)</span>
+        <span class="muted small" style="margin-left:auto">${chs.length} chamado(s)${termo ? ' encontrado(s)' : ''}</span>
       </div>
       ${toner}
       <div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nº</th><th>Aberto</th>${equipe ? '<th>Cliente</th>' : ''}<th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
-        ${chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return `<tr>
-          <td><b>${numCh(c.id)}</b></td>
+        ${chs.map(c => { const e = eqMap[c.equipamento_id], t = tonersDo(c); return `<tr data-ch="${c.id}" class="ch-linha-click${c.id === numBusca ? ' ch-achado' : ''}" title="Clique para abrir o histórico do chamado">
+          <td><a class="link ch-num" href="#/chamado?id=${c.id}"><b>${numCh(c.id)}</b></a></td>
           <td>${fmtDataHora(c.created_at)}<div class="sub">${esc(c.contato_nome || c.solicitante || '')}</div>
             ${c.contato_telefone ? `<div class="sub">☎ ${esc(c.contato_telefone)}</div>` : ''}${c.contato_whatsapp ? `<div class="sub"><a class="link" target="_blank" rel="noopener" href="${whatsChamado(c.contato_whatsapp)}">WhatsApp ${esc(c.contato_whatsapp)}</a></div>` : ''}</td>
           ${equipe ? `<td><a class="link" href="#/cliente?id=${c.cliente_id}&aba=chamados">${esc(cliMap[c.cliente_id]?.nome || '')}</a></td>` : ''}
@@ -76,7 +90,7 @@ const Chamados = {
           <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">Atender</button>`
               : c.status === 'Em atendimento' ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
             + `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>` : ''}</td></tr>`; }).join('')}
-      </tbody></table></div>` : `<div class="vazio">Nenhum chamado ${f.status === 'abertos' ? 'em aberto' : 'com esses filtros'}.</div>`}</div>`;
+      </tbody></table></div>` : `<div class="vazio">${termo ? `Nenhum chamado encontrado para "<b>${esc(termo)}</b>".` : `Nenhum chamado ${f.status === 'abertos' ? 'em aberto' : 'com esses filtros'}.`}</div>`}</div>`;
 
     $('#ch-f-status').onchange = ev => this.mudar({ status: ev.target.value });
     $('#ch-f-tipo').onchange = ev => this.mudar({ tipo: ev.target.value });
@@ -89,6 +103,16 @@ const Chamados = {
     $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(achar(b.dataset.finalizar)));
     $$('[data-editar]').forEach(b => b.onclick = () => this.editar(achar(b.dataset.editar)));
     $$('[data-fotos]').forEach(b => b.onclick = () => this.verFotos(achar(b.dataset.fotos)));
+    // clicar na linha abre o histórico do chamado (menos em links e botões)
+    $$('tr[data-ch]').forEach(tr => tr.onclick = ev => { if (!ev.target.closest('a, button')) location.hash = '#/chamado?id=' + tr.dataset.ch; });
+    const busca = $('#ch-busca'), buscar = () => this.mudar({ busca: busca.value.trim() });
+    busca.onkeydown = ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); if (termo && termo === busca.value.trim() && chs.length === 1) location.hash = '#/chamado?id=' + chs[0].id; else buscar(); }
+      if (ev.key === 'Escape') { busca.value = ''; buscar(); }
+    };
+    busca.oninput = debounce(buscar, 500);
+    if ($('#ch-limpar')) $('#ch-limpar').onclick = () => this.mudar({ busca: '' });
+    if (f.foco) { busca.focus(); busca.setSelectionRange(busca.value.length, busca.value.length); }
   },
 
   // Quadro do filtro de toner: total de toners, por cor e as empresas que pediram
@@ -111,7 +135,7 @@ const Chamados = {
 
   // ---------- abrir chamado ----------
   abrir(base, equips) {
-    const fotos = [];   // { arq, url }
+    let fotos;   // seletor de fotos (galeria ou câmera com marca)
     abrirModal('Abrir chamado', `<div class="grid-form">
         <label class="campo">Tipo<select id="ch-tipo">${opcoes(TIPOS_CHAMADO, base.tipo || 'Toner')}</select></label>
         <label class="campo">Impressora <span id="ch-eq-obr">*</span><select id="ch-eq">${opcoes([{ v: '', t: 'Escolha a impressora' }, ...equips.map(e => ({ v: e.id, t: (e.numero_ativo ? 'Ativo ' + e.numero_ativo + ' · ' : '') + nomeEquip(e) + (e.setor ? ' — ' + e.setor : '') }))], base.equipamento_id || (equips.length === 1 ? equips[0].id : ''))}</select></label>
@@ -123,9 +147,7 @@ const Chamados = {
         <label class="campo">Telefone de contato<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.telefone || '' : '')}"></label>
         <label class="campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
         <label class="opcao-radio full"><input type="checkbox" id="ch-mesmo"> O WhatsApp é o mesmo número do telefone</label>
-        <div class="campo full"><span>Fotos (opcional, até ${MAX_FOTOS})</span>
-          <div class="ch-fotos" id="ch-fotos"></div>
-          <label class="btn ch-anexar">📷 Anexar foto<input type="file" id="ch-arq" accept="image/*" multiple hidden></label>
+        <div class="campo full"><span>Fotos (opcional, até ${MAX_FOTOS})</span><div id="ch-seletor"></div>
           <small class="muted">Tire uma foto do defeito, da mensagem no visor ou da etiqueta do toner.</small></div>
       </div>`, {
       salvar: 'Abrir chamado',
@@ -140,13 +162,7 @@ const Chamados = {
         const nome = $('#ch-nome').value.trim(); if (!nome) { $('#ch-nome').focus(); throw new Error('Informe o nome de quem está pedindo.'); }
         const tel = $('#ch-tel').value.trim(), whats = $('#ch-mesmo').checked ? tel : $('#ch-whats').value.trim();
         if (!tel && !whats) { $('#ch-tel').focus(); throw new Error('Informe um telefone ou WhatsApp para a Assistech falar com você.'); }
-        const caminhos = [];
-        for (const f of fotos) {
-          const blob = await reduzirFoto(f.arq), caminho = `${base.cliente_id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-          const r = await sb.storage.from('chamados').upload(caminho, blob, { contentType: 'image/jpeg' });
-          if (r.error) throw new Error('Não consegui enviar a foto: ' + r.error.message);
-          caminhos.push(caminho);
-        }
+        const caminhos = await fotos.enviar(`${base.cliente_id}`);
         const ch = chk(await sb.from('chamados').insert({ cliente_id: base.cliente_id, equipamento_id: eqId, tipo, descricao, toner,
           solicitante: [nome, tel || whats].filter(Boolean).join(' · '), contato_nome: nome, contato_telefone: tel || null, contato_whatsapp: whats || null,
           fotos: caminhos, aberto_por: Est.usuario.id, status: 'Aberto' }).select('id').single());
@@ -163,22 +179,10 @@ const Chamados = {
       // impressora preto e branco: só toner preto
       $$('.ch-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
     };
-    const desenharFotos = () => {
-      $('#ch-fotos').innerHTML = fotos.map((f, i) => `<div class="ch-foto"><img src="${f.url}" alt=""><button type="button" data-tirar="${i}" title="Tirar foto">✕</button></div>`).join('');
-      $$('[data-tirar]').forEach(b => b.onclick = () => { URL.revokeObjectURL(fotos[+b.dataset.tirar].url); fotos.splice(+b.dataset.tirar, 1); desenharFotos(); });
-      $('.ch-anexar').style.display = fotos.length >= MAX_FOTOS ? 'none' : '';
-    };
-    $('#ch-arq').onchange = ev => {
-      for (const arq of ev.target.files) {
-        if (!arq.type.startsWith('image/')) { toast(`"${arq.name}" não é uma foto`, 'erro'); continue; }
-        if (fotos.length >= MAX_FOTOS) { toast(`No máximo ${MAX_FOTOS} fotos por chamado`, 'erro'); break; }
-        fotos.push({ arq, url: URL.createObjectURL(arq) });
-      }
-      ev.target.value = ''; desenharFotos();
-    };
     $('#ch-mesmo').onchange = ev => { $('#ch-whats').disabled = ev.target.checked; if (ev.target.checked) { $('#ch-whats').value = $('#ch-tel').value; } };
     $('#ch-tel').addEventListener('input', () => { if ($('#ch-mesmo').checked) $('#ch-whats').value = $('#ch-tel').value; });
     $('#ch-tipo').onchange = atualizar; $('#ch-eq').onchange = atualizar;
+    fotos = seletorFotos($('#ch-seletor'), { marca: 'Novo chamado' });
     atualizar();
   },
 
@@ -225,8 +229,9 @@ const Chamados = {
     $('#at-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o chamado ${numCh(ch.id)}?`)) return;
       try {
-        if (ch.fotos?.length) await sb.storage.from('chamados').remove(ch.fotos);
-        chk(await sb.from('chamados').delete().eq('id', ch.id)); fecharModal(); toast('Chamado excluído'); App.navegar(true);
+        const evFotos = (await sb.from('chamado_eventos').select('fotos').eq('chamado_id', ch.id)).data?.flatMap(e => e.fotos || []) || [];
+        const todas = [...new Set([...(ch.fotos || []), ...evFotos])]; if (todas.length) await sb.storage.from('chamados').remove(todas);
+        chk(await sb.from('chamados').delete().eq('id', ch.id)); fecharModal(); toast('Chamado excluído'); if (location.hash.startsWith('#/chamado?')) location.hash = '#/chamados'; else App.navegar(true);
       } catch (e) { erro(e); }
     };
   },
@@ -313,4 +318,197 @@ const Chamados = {
       'Descrição': c.descricao || '', Contato: c.contato_nome || c.solicitante || '', Telefone: c.contato_telefone || '', WhatsApp: c.contato_whatsapp || '',
       Status: c.status === 'Concluído' ? 'Finalizado' : c.status, Atendente: c.atendente_nome || '', 'Finalizado em': c.concluido_em ? fmtDataHora(c.concluido_em) : '' }; }));
   },
+};
+
+// ============================== Fotos: galeria ou câmera ==============================
+// Seletor de fotos com miniaturas. Fotos da câmera recebem a marca (data, hora, logo Assistech e nº do chamado).
+// enviar(pasta) reduz, sobe para o armazenamento privado e devolve os caminhos.
+function seletorFotos(el, { marca = '', max = MAX_FOTOS } = {}) {
+  const fotos = [];   // { blob, url, camera }
+  el.innerHTML = `<div class="ch-fotos"></div>
+    <div class="ch-botoes-foto"><label class="btn">🖼 Escolher da galeria<input type="file" accept="image/*" multiple hidden></label>
+    <button type="button" class="btn">📷 Tirar foto com a câmera</button></div>`;
+  const [rotGaleria, btCamera] = el.querySelectorAll('.ch-botoes-foto > *'), entrada = rotGaleria.querySelector('input');
+  const desenhar = () => {
+    el.querySelector('.ch-fotos').innerHTML = fotos.map((f, i) => `<div class="ch-foto"><img src="${f.url}" alt="">${f.camera ? '<span class="ch-foto-cam" title="Foto da câmera com marca">📷</span>' : ''}<button type="button" data-tirar="${i}" title="Tirar foto">✕</button></div>`).join('');
+    el.querySelectorAll('[data-tirar]').forEach(b => b.onclick = () => { URL.revokeObjectURL(fotos[+b.dataset.tirar].url); fotos.splice(+b.dataset.tirar, 1); desenhar(); });
+    el.querySelector('.ch-botoes-foto').style.display = fotos.length >= max ? 'none' : '';
+  };
+  const cabe = () => { if (fotos.length >= max) { toast(`No máximo ${max} fotos de cada vez`, 'erro'); return false; } return true; };
+  entrada.onchange = async ev => {
+    for (const arq of ev.target.files) {
+      if (!arq.type.startsWith('image/')) { toast(`"${arq.name}" não é uma foto`, 'erro'); continue; }
+      if (!cabe()) break;
+      try { const blob = await reduzirFoto(arq); fotos.push({ blob, url: URL.createObjectURL(blob) }); } catch (e) { erro(e); }
+    }
+    ev.target.value = ''; desenhar();
+  };
+  btCamera.onclick = async () => {
+    if (!cabe()) return;
+    try { const blob = await Camera.tirar(typeof marca === 'function' ? marca() : marca); if (blob) { fotos.push({ blob, url: URL.createObjectURL(blob), camera: true }); desenhar(); } }
+    catch (e) { erro(e); }
+  };
+  desenhar();
+  return {
+    get quantidade() { return fotos.length; },
+    async enviar(pasta) {
+      const caminhos = [];
+      for (const f of fotos) {
+        const caminho = `${pasta}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+        const r = await sb.storage.from('chamados').upload(caminho, f.blob, { contentType: 'image/jpeg' });
+        if (r.error) throw new Error('Não consegui enviar a foto: ' + r.error.message);
+        caminhos.push(caminho);
+      }
+      return caminhos;
+    },
+    limpar() { fotos.splice(0).forEach(f => URL.revokeObjectURL(f.url)); desenhar(); },
+  };
+}
+
+// Marca no canto superior direito: logo Assistech (versão branca), data e hora da foto e o número do chamado
+let _logoMarca = null;
+function logoMarca() {
+  return _logoMarca ||= new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = '../assets/logo-branco.png'; });
+}
+function carimbar(cv, texto, logo) {
+  const g = cv.getContext('2d'), W = cv.width, u = Math.max(0.55, Math.min(W, cv.height) / 900);
+  const agora = new Date(), data = agora.toLocaleDateString('pt-BR'), hora = agora.toLocaleTimeString('pt-BR');
+  const linhas = [`${data}  ${hora}`, texto].filter(Boolean);
+  const fonte = `600 ${Math.round(22 * u)}px Montserrat, 'Segoe UI', Arial, sans-serif`;
+  g.font = fonte;
+  const largTexto = Math.max(...linhas.map(l => g.measureText(l).width));
+  const logoH = 40 * u, logoW = logo ? logo.width * logoH / logo.height : 0;
+  const pad = 14 * u, w = Math.max(largTexto, logoW) + pad * 2, h = pad * 2 + (logo ? logoH + 10 * u : 0) + linhas.length * 30 * u;
+  const x = W - w - 16 * u, y = 16 * u;
+  g.save();
+  g.fillStyle = 'rgba(20, 18, 90, .70)'; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, 12 * u); else g.rect(x, y, w, h); g.fill();
+  g.strokeStyle = 'rgba(0, 174, 239, .9)'; g.lineWidth = 2 * u; g.stroke();
+  let yy = y + pad;
+  if (logo) { g.drawImage(logo, x + w - pad - logoW, yy, logoW, logoH); yy += logoH + 10 * u; }
+  g.fillStyle = '#fff'; g.textBaseline = 'top'; g.textAlign = 'right'; g.font = fonte;
+  g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 3 * u;
+  linhas.forEach((l, i) => g.fillText(l, x + w - pad, yy + i * 30 * u));
+  g.restore();
+}
+
+// Câmera dentro do navegador (celular ou computador). Sem acesso à câmera, abre a câmera nativa do celular.
+const Camera = {
+  tirar(marca) { logoMarca();
+    if (!navigator.mediaDevices?.getUserMedia) return this.nativa(marca);
+    return new Promise(resolve => {
+      const fundo = document.createElement('div'); fundo.className = 'cam-fundo';
+      fundo.innerHTML = `<div class="cam-caixa"><video playsinline autoplay muted></video><div class="cam-msg">Abrindo a câmera…</div>
+        <div class="cam-barra"><button type="button" class="btn" data-a="cancelar">Cancelar</button>
+        <button type="button" class="cam-disparo" data-a="foto" title="Tirar foto" disabled></button>
+        <button type="button" class="btn" data-a="virar" title="Trocar câmera">⟲ Virar</button></div></div>`;
+      document.body.appendChild(fundo);
+      const video = fundo.querySelector('video'), msg = fundo.querySelector('.cam-msg');
+      let stream = null, frente = false;
+      const parar = () => stream?.getTracks().forEach(t => t.stop());
+      const fechar = v => { parar(); fundo.remove(); resolve(v); };
+      const abrir = async () => {
+        parar();
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: frente ? 'user' : 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+          video.srcObject = stream; await video.play(); msg.textContent = ''; fundo.querySelector('[data-a="foto"]').disabled = false;
+        } catch (e) {
+          fechar(null);
+          if (e.name === 'NotAllowedError') toast('A câmera foi bloqueada. Libere o acesso à câmera no navegador ou escolha a foto da galeria.', 'erro');
+          else this.nativa(marca).then(b => b && toast('Foto pronta'));   // sem câmera no navegador: tenta a do aparelho
+        }
+      };
+      fundo.querySelector('[data-a="cancelar"]').onclick = () => fechar(null);
+      fundo.querySelector('[data-a="virar"]').onclick = () => { frente = !frente; abrir(); };
+      fundo.querySelector('[data-a="foto"]').onclick = async () => { const logo = await logoMarca();
+        const esc = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)), cv = document.createElement('canvas');
+        cv.width = Math.round(video.videoWidth * esc); cv.height = Math.round(video.videoHeight * esc);
+        cv.getContext("2d").drawImage(video, 0, 0, cv.width, cv.height); carimbar(cv, marca, logo);
+        cv.toBlob(b => fechar(b), 'image/jpeg', 0.86);
+      };
+      abrir();
+    });
+  },
+  // câmera do próprio celular (input com capture); a marca é aplicada depois
+  nativa(marca) {
+    return new Promise(resolve => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
+      inp.onchange = async () => { const logo = await logoMarca();
+        const arq = inp.files[0]; if (!arq) return resolve(null);
+        const img = new Image(), url = URL.createObjectURL(arq);
+        img.onload = () => {
+          const esc = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+          cv.width = Math.round(img.width * esc); cv.height = Math.round(img.height * esc);
+          cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url); carimbar(cv, marca, logo);
+          cv.toBlob(b => resolve(b), 'image/jpeg', 0.86);
+        };
+        img.onerror = () => resolve(null);
+        img.src = url;
+      };
+      inp.click();
+    });
+  },
+};
+
+// ============================== Histórico do chamado ==============================
+const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤' };
+Chamados.detalhe = async function (id) {
+  if (!id) { location.hash = '#/chamados'; return; }
+  const equipe = ehEquipe();
+  const [ch, eventos] = await Promise.all([sb.from('chamados').select('*').eq('id', id).maybeSingle().then(chk),
+    sb.from('chamado_eventos').select('*').eq('chamado_id', id).order('created_at').order('id').then(chk)]);
+  if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado. <a class="link" href="#/chamados">Voltar aos chamados</a></div>`; return; }
+  const [e, cli] = await Promise.all([ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null,
+    equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null]);
+  const t = tonersDo(ch), item = (rot, v) => v ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
+  const todasFotos = [...new Set(eventos.flatMap(ev => ev.fotos || []).concat(ch.fotos || []))];
+  vista().innerHTML = `
+    <div class="ap-titulo"><div><a class="link small" href="#/chamados">← Chamados</a>
+        <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
+        <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
+      <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? '<button class="btn btn-primario" id="cd-atender">Atender</button>'
+        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">✔ Finalizar</button>' : '') + '<button class="btn" id="cd-editar">✎ Editar</button>' : ''}</div></div>
+    <div class="ch-detalhe">
+      <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
+        ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
+        ${item('Tipo', esc(ch.tipo))}${t ? item('Toner', pilulasToner(t)) : ''}
+        ${item('Impressora', e ? `<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
+        ${item('Contato', esc(ch.contato_nome || ch.solicitante || '—'))}${item('Telefone', esc(ch.contato_telefone || ''))}
+        ${item('WhatsApp', ch.contato_whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">${esc(ch.contato_whatsapp)}</a>` : '')}
+        ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? '👤 ' + esc(ch.atendente_nome) : '')}
+        ${item('Finalizado em', ch.concluido_em ? fmtDataHora(ch.concluido_em) + (ch.concluido_por ? ' por ' + esc(ch.concluido_por) : '') : '')}
+      </dl>${ch.resposta ? `<div class="ap-resposta"><b>Resposta da Assistech:</b> ${esc(ch.resposta)}</div>` : ''}
+      ${todasFotos.length ? `<h3 style="margin-top:16px">Fotos (${todasFotos.length})</h3><div class="ch-fotos" id="cd-galeria"></div>` : ''}</div>
+      <div class="card card-pad"><h3>Histórico</h3>
+        <ol class="ch-linha">${eventos.map(ev => `<li class="ev-${ev.tipo}"><span class="ch-ico">${ICONE_EVENTO[ev.tipo] || '•'}</span><div>
+          <div class="ch-ev-topo"><b>${esc(ev.autor_nome || (ev.tipo === 'abertura' ? 'Cliente' : 'Sistema'))}</b>${ev.autor_papel ? ` <span class="muted small">${ev.autor_papel === 'cliente' ? 'cliente' : 'Assistech'}</span>` : ''}<span class="muted small">${fmtDataHora(ev.created_at)}</span></div>
+          ${ev.tipo === 'abertura' ? '<div class="small muted">Abriu o chamado</div>' : ''}${ev.texto ? `<div class="ch-ev-texto">${esc(ev.texto)}</div>` : ''}
+          ${ev.fotos?.length ? `<div class="ch-fotos" data-fotos-ev="${ev.id}"></div>` : ''}</div></li>`).join('') || '<li class="muted">Sem registros ainda.</li>'}</ol>
+        <div class="ch-novo-ev">
+          <label class="campo">${equipe ? 'Registrar andamento (o cliente também vê)' : 'Enviar uma informação para a Assistech'}<textarea id="cd-texto" rows="3" placeholder="${equipe ? 'Ex.: técnico a caminho; peça trocada; toner instalado…' : 'Ex.: a impressora voltou a apresentar o erro…'}"></textarea></label>
+          <div id="cd-seletor"></div>
+          <div style="text-align:right;margin-top:8px"><button class="btn btn-primario" id="cd-registrar">Adicionar ao histórico</button></div>
+        </div></div>
+    </div>`;
+  // fotos com link temporário (armazenamento privado)
+  if (todasFotos.length) {
+    const r = await sb.storage.from('chamados').createSignedUrls(todasFotos, 3600);
+    const url = Object.fromEntries((r.data || []).map(x => [x.path, x.signedUrl]));
+    const mini = p => url[p] ? `<a class="ch-foto" href="${url[p]}" target="_blank" rel="noopener" title="Abrir em tamanho real"><img src="${url[p]}" alt="Foto do chamado" loading="lazy"></a>` : '';
+    $('#cd-galeria').innerHTML = todasFotos.map(mini).join('');
+    eventos.forEach(ev => { const alvo = $(`[data-fotos-ev="${ev.id}"]`); if (alvo) alvo.innerHTML = ev.fotos.map(mini).join(''); });
+  }
+  const fotos = seletorFotos($('#cd-seletor'), { marca: `Chamado ${numCh(ch.id)}` });
+  $('#cd-registrar').onclick = async ev => {
+    const texto = $('#cd-texto').value.trim();
+    if (!texto && !fotos.quantidade) return toast('Escreva o andamento ou anexe uma foto', 'erro');
+    ev.target.disabled = true;
+    try {
+      const caminhos = await fotos.enviar(`${ch.cliente_id}/${ch.id}`);
+      chk(await sb.from('chamado_eventos').insert({ chamado_id: ch.id, tipo: 'nota', texto: texto || null, fotos: caminhos, autor_id: Est.usuario.id }));
+      toast('Registrado no histórico'); App.navegar(true);
+    } catch (e) { erro(e); ev.target.disabled = false; }
+  };
+  if ($('#cd-atender')) $('#cd-atender').onclick = () => Chamados.atender(ch);
+  if ($('#cd-finalizar')) $('#cd-finalizar').onclick = () => Chamados.finalizar(ch);
+  if ($('#cd-editar')) $('#cd-editar').onclick = () => Chamados.editar(ch);
 };
