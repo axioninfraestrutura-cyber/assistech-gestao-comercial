@@ -61,6 +61,7 @@ const Relatorios = {
     if (tipo === 'geral' && !admin) tipo = 'locacao';
     if (tipo !== 'geral' && !tiposDoCliente(cli).includes(tipo)) tipo = 'locacao';
     const modo = st.modo === 'datas' ? 'datas' : 'mes', hoje = new Date();
+    const ordem = st.ordem === 'ativo' ? 'ativo' : 'tipo';
     const dia = tipo === 'geral' ? 1 : (cli.dia_fechamento || 1);
     const mesSel = st.mes || ultimoMesFechado(dia), [ano, mes] = lerMes(mesSel);
     const deTxt = st.de || isoDia(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ateTxt = st.ate || isoDia(hoje);
@@ -80,11 +81,16 @@ const Relatorios = {
       folha = r.html; csv = r.csv;
     } else {
       const per = periodoDe(cli);
-      const [eqs, porEq] = await Promise.all([sb.from('equipamentos').select('*').eq('cliente_id', cli.id).order('apelido').then(chk), contadoresPeriodo(cli.id, per)]);
+      const [eqs, porEq, ativosLoc] = await Promise.all([
+        sb.from('equipamentos').select('*').eq('cliente_id', cli.id).order('apelido').then(chk),
+        contadoresPeriodo(cli.id, per),
+        // só a locação precisa dos equipamentos de TI (computadores, notebooks, monitores) que são da Assistech
+        tipo === 'locacao' ? sb.from('ativos').select('id,tipo,marca,modelo,serie,patrimonio,vinculo,valor_locacao,situacao').eq('cliente_id', cli.id).eq('vinculo', 'locacao').neq('situacao', 'devolvido').then(chk) : Promise.resolve([]),
+      ]);
       eqsVis = eqs.filter(e => e.ativo || porEq[e.id]?.total);
       excl = new Set(((st.excl || {})[cli.id] || []).filter(id => eqsVis.some(e => e.id === id)));
       const incl = eqsVis.filter(e => !excl.has(e.id));
-      const r = this[tipo](cli, incl, porEq, per, doc);
+      const r = this[tipo](cli, incl, porEq, per, doc, ativosLoc, ordem);
       folha = r.html; csv = r.csv;
     }
 
@@ -104,6 +110,7 @@ const Relatorios = {
             : `<label class="campo">De<input type="date" id="rel-de" value="${deTxt}" max="${isoDia(hoje)}"></label><label class="campo">Até<input type="date" id="rel-ate" value="${ateTxt}" max="${isoDia(hoje)}"></label><button class="btn" id="rel-aplicar">Aplicar datas</button>`}
           ${equipe && tipo !== 'geral' ? `<label class="campo">Nº do documento<input id="rel-doc" value="${esc(doc.numero)}" placeholder="opcional" size="10"></label>` : ''}
           ${equipe && tipo === 'locacao' ? `<label class="campo">Vencimento<input type="date" id="rel-venc" value="${esc(doc.venc)}"></label>` : ''}
+          ${tipo === 'locacao' ? `<label class="campo">Ordem<select id="rel-ordem"><option value="tipo" ${ordem === 'tipo' ? 'selected' : ''}>Por tipo (monitor, desktop, notebook…)</option><option value="ativo" ${ordem === 'ativo' ? 'selected' : ''}>Por nº do ativo</option></select></label>` : ''}
         </div>
         ${tipo !== 'geral' ? `<div class="rel-imp">
           <div class="ap-sel-topo"><b>Impressoras no relatório</b><span class="small muted">Desmarque para tirar uma impressora do relatório.</span></div>
@@ -121,6 +128,7 @@ const Relatorios = {
     if ($('#rel-aplicar')) $('#rel-aplicar').onclick = () => { if (!$('#rel-de').value || !$('#rel-ate').value) return toast('Informe as duas datas'); this.mudar({ de: $('#rel-de').value, ate: $('#rel-ate').value }); };
     if ($('#rel-doc')) $('#rel-doc').onchange = ev => this.mudar({ doc: ev.target.value.trim() });
     if ($('#rel-venc')) $('#rel-venc').onchange = ev => this.mudar({ venc: ev.target.value });
+    if ($('#rel-ordem')) $('#rel-ordem').onchange = ev => this.mudar({ ordem: ev.target.value });
     const gravarExcl = ids => this.mudar({ cli: cli.id, excl: { ...(st.excl || {}), [cli.id]: ids } });
     $$('.rel-imp input[type=checkbox]').forEach(cb => cb.onchange = () => {
       const s = new Set(excl); if (cb.checked) s.delete(+cb.value); else s.add(+cb.value);
@@ -142,14 +150,14 @@ const Relatorios = {
     </div>
     <div class="rf-titulo">${titulo}</div>`;
   },
-  blocoCliente(c, total, doc, qtd, extra = '') {
+  blocoCliente(c, total, doc, qtd, extra = '', rotuloQtd = 'impressoras') {
     return `<div class="rf-cliente">
       <div class="rf-cli-esq"><span class="rf-rot">Cliente</span><div><b>${esc(c.nome)}</b><br>${c.cnpj ? `<b>${String(c.cnpj).replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'}:</b> ${esc(fmtCnpj(c.cnpj))}<br>` : ''}${c.endereco ? esc(c.endereco) : ''}</div></div>
       <div class="rf-cli-dir">
         <div><b>Total</b> ${moedaRel(total)}</div>
         ${c.contrato ? `<div><b>Contrato</b> ${esc(c.contrato)}</div>` : ''}
         ${doc.numero ? `<div><b>Nº do documento:</b> ${esc(doc.numero)}</div>` : ''}
-        ${qtd !== null ? `<div><b>Quantidade de impressoras:</b> ${qtd}</div>` : ''}${extra}
+        ${qtd !== null ? `<div><b>Quantidade de ${rotuloQtd}:</b> ${qtd}</div>` : ''}${extra}
       </div></div>`;
   },
   rodape(doc, texto) {
@@ -174,29 +182,53 @@ const Relatorios = {
   },
 
   // ---------- 1. Locação ----------
-  locacao(c, eqs, porEq, per, doc) {
-    const grupos = [];
-    for (const e of eqs.filter(e => e.ativo !== false && Number(e.valor_mensal))) {
-      const nome = e.modelo || nomeEquip(e), v = Number(e.valor_mensal);
-      const g = grupos.find(g => g.nome === nome && g.valor === v);
-      if (g) g.eqs.push(e); else grupos.push({ nome, valor: v, eqs: [e] });
-    }
-    const itens = grupos.map(g => ({ desc: g.nome + (g.eqs.length === 1 && g.eqs[0].serie ? ` Nº ${g.eqs[0].serie}` : '') +
-        (g.eqs.some(e => e.numero_ativo) ? ` · Ativo${g.eqs.length > 1 ? 's' : ''} ${g.eqs.map(e => e.numero_ativo).filter(Boolean).join(', ')}` : ''), qtd: g.eqs.length, valor: g.valor }));
+  // Inclui as impressoras com valor mensal E os equipamentos de TI da Assistech (locação).
+  // ordem: 'tipo' (monitor, desktop, notebook…) ou 'ativo' (pelo nº do ativo).
+  locacao(c, eqs, porEq, per, doc, ativos = [], ordem = 'tipo') {
+    const ORDEM_TIPO = { monitor: 0, desktop: 1, notebook: 2, all_in_one: 3, tablet: 4, servidor: 5, impressora: 6, outro: 7 };
+    const ROTULO = { ...TIPOS_ATIVO, impressora: 'Impressora' };
+    const itens = [];
+    // agrupa itens iguais (mesmo tipo, modelo e valor) numa linha com a quantidade
+    const agrupar = (lista, tipoDe, nomeDe, valorDe, serieDe, ativoDe) => {
+      const grupos = [];
+      for (const x of lista) {
+        const tipo = tipoDe(x), nome = nomeDe(x), valor = valorDe(x);
+        const g = grupos.find(g => g.tipo === tipo && g.nome === nome && g.valor === valor);
+        if (g) g.itens.push(x); else grupos.push({ tipo, nome, valor, itens: [x] });
+      }
+      for (const g of grupos) {
+        const nums = g.itens.map(ativoDe).filter(Boolean);
+        itens.push({ tipo: g.tipo, nome: g.nome, valor: g.valor, qtd: g.itens.length, ativo: nums[0] || '',
+          desc: (ROTULO[g.tipo] || 'Equipamento') + ' ' + g.nome + (g.itens.length === 1 && serieDe(g.itens[0]) ? ` Nº ${serieDe(g.itens[0])}` : '') +
+            (nums.length ? ` · Ativo${nums.length > 1 ? 's' : ''} ${nums.join(', ')}` : '') });
+      }
+    };
+    agrupar(eqs.filter(e => e.ativo !== false && Number(e.valor_mensal)),
+      () => 'impressora', e => e.modelo || nomeEquip(e), e => Number(e.valor_mensal), e => e.serie, e => e.numero_ativo);
+    agrupar(ativos.filter(a => a.vinculo === 'locacao' && Number(a.valor_locacao) && a.situacao !== 'devolvido'),
+      a => a.tipo, a => nomeAtivo(a), a => Number(a.valor_locacao), a => a.serie, a => a.patrimonio);
+
+    const chaveAtivo = s => { const m = String(s || '').match(/\d+/); return m ? +m[0] : Number.MAX_SAFE_INTEGER; };
+    itens.sort((a, b) => ordem === 'ativo'
+      ? (chaveAtivo(a.ativo) - chaveAtivo(b.ativo)) || a.desc.localeCompare(b.desc, 'pt-BR')
+      : ((ORDEM_TIPO[a.tipo] ?? 9) - (ORDEM_TIPO[b.tipo] ?? 9)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+    const bens = itens.reduce((s, i) => s + i.qtd, 0);
+    // o valor fixo do contrato entra sempre por último
     if (Number(c.valor_mensal)) itens.push({ desc: 'Valor fixo do contrato', qtd: 1, valor: Number(c.valor_mensal) });
+
     const total = itens.reduce((s, i) => s + i.qtd * i.valor, 0);
     const html = `${this.cabecalho(`<b>Fatura de Locação de Bens Móveis:</b> ${fmtData(per.de)} a ${fmtData(per.ate)}`)}
-      ${this.blocoCliente(c, total, doc, eqs.filter(e => e.ativo !== false).length, doc.venc ? `<div><b>Vencimento:</b> ${fmtData(new Date(doc.venc + 'T12:00:00'))}</div>` : '')}
+      ${this.blocoCliente(c, total, doc, bens, doc.venc ? `<div><b>Vencimento:</b> ${fmtData(new Date(doc.venc + 'T12:00:00'))}</div>` : '', 'itens em locação')}
       <table class="rf-tabela"><thead><tr><th>Item</th><th class="rf-esq">Descrição</th><th>Qtde</th><th>Valor</th><th>SubTotal</th></tr></thead><tbody>
         ${itens.map((i, n) => `<tr><td>${n + 1}</td><td class="rf-esq">${esc(i.desc)}</td><td>${i.qtd}</td><td>${moedaRel(i.valor)}</td><td>${moedaRel(i.qtd * i.valor)}</td></tr>`).join('') ||
-          '<tr><td colspan="5" class="rf-vazio">Nenhuma impressora com valor de locação. Informe o valor mensal em ✎ Editar impressora.</td></tr>'}
+          '<tr><td colspan="5" class="rf-vazio">Nenhum item em locação. Informe o valor mensal da impressora (✎ Editar impressora) ou do equipamento de TI (em Meus equipamentos).</td></tr>'}
       </tbody></table>
       <div class="rf-obs"><b>Obs:</b> O período da cobrança refere-se aos dias ${fmtData(per.de)} a ${fmtData(per.ate)}.</div>
       <div class="rf-total-linha">VALOR TOTAL DA LOCAÇÃO: <b>${moedaRel(total)}</b></div>
       <div class="rf-total">Total: <b>${moedaRel(total)}</b></div>
       ${this.rodape(doc, 'Este recibo foi emitido com respaldo na Lei nº 1.008/2006 - Locação de Bens Móveis - Em virtude da não incidência de ISS/QN, conforme Decreto 0043 de 04.03.2009.')}`;
     return { html, csv: { nome: `locacao-${slug(c.nome)}-${isoDia(per.de)}.csv`,
-      linhas: itens.map((i, n) => ({ Item: n + 1, 'Descrição': i.desc, Qtde: i.qtd, Valor: i.valor.toFixed(2), SubTotal: (i.qtd * i.valor).toFixed(2) })) } };
+      linhas: itens.map((i, n) => ({ Item: n + 1, Tipo: ROTULO[i.tipo] || '—', 'Descrição': i.desc, Qtde: i.qtd, Valor: i.valor.toFixed(2), SubTotal: (i.qtd * i.valor).toFixed(2) })) } };
   },
 
   // ---------- 2. Impressão por impressora (sem franquia) ----------
