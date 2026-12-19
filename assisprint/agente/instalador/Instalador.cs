@@ -149,8 +149,8 @@ static class Instalador
         var corpo = new Dictionary<string, object> { { "acao", "instalar" }, { "chave", chave }, { "maquina", Environment.MachineName }, { "maquina_id", IdMaquina() } };
         if (termo != null) corpo["termo"] = termo;
         Dictionary<string, object> resp = Postar(url + "/functions/v1/agente-chave", corpo, null, out status);
-        Guid g;
-        if (status == 200 && !Guid.TryParse(Texto(resp, "token") ?? "", out g)) { status = 500; resp["erro"] = "O AssisPrint não devolveu a configuração do cliente."; }
+        // token deste computador: 64 caracteres hexadecimais (a partir da 1.5)
+        if (status == 200 && !System.Text.RegularExpressions.Regex.IsMatch(Texto(resp, "token") ?? "", "^[0-9a-fA-F]{64}$")) { status = 500; resp["erro"] = "O AssisPrint não devolveu a configuração do cliente."; }
         return resp;
     }
 
