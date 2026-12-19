@@ -9,9 +9,12 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.4.0'
+$VERSAO = '1.4.1'
+# programa (agente.ps1) em Program Files; dados (config.json, log, estado) na pasta do config.json, em ProgramData.
+# Instalações até a 1.4 guardam tudo junto, em ProgramData: lá as duas pastas são a mesma.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
-$LOG = Join-Path $PASTA 'agente.log'
+$DADOS = Split-Path -Parent $Config; if (-not $DADOS) { $DADOS = $PASTA }
+$LOG = Join-Path $DADOS 'agente.log'
 
 function Escrever-Log([string]$msg) {
   $linha = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $msg
@@ -292,7 +295,7 @@ function Ler-Impressora([string]$ip) {
 # ============================== Inventário deste computador ==============================
 # Enviado a cada coleta: quem está usando, há quanto tempo sem mexer, rede, navegadores e uso agora (CPU, memória, disco).
 # A cada 6 horas (ou quando algo muda): hardware completo, sistema, segurança, programas e monitores ligados.
-$ARQ_ESTADO = Join-Path $PASTA 'inventario-estado.json'
+$ARQ_ESTADO = Join-Path $DADOS 'inventario-estado.json'
 $HORAS_COMPLETO = 6
 
 function Cim([string]$classe, [string]$ns = 'root\cimv2', [string]$filtro) {
@@ -632,7 +635,7 @@ function Enviar-Inventario {
 $URL_ATUALIZACAO = 'https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/agente/atualizacao/'
 $CHAVE_PUBLICA = '<RSAKeyValue><Modulus>6FdcxOvOOx2Fx1akHIrQUslC8Fy9mbpeCt5CxY5MyJ6gfmfz6YCEOhKMFGmD8bT5PNExNg3BDNZoGMysQ3We99lcwqzlXBZ2K96ZirSl2dYovkpUkv6KuJWDqEDWowMBZXsluU8hlyjXGuzRH5kwyJhNAeHawjkdOF3N74eLqjyISo71Jc8r80p07j00SnUSYwNtPBc7lmYF3K1i9Tcrsh9FrvIaeoL0aVw7iOEoV1BehkSSm4FZMilANBtDY6++1pRqtSdkI+lM7tc4FCiKBr29wKA9GxCGjaliT1LuJmBMoCnr3sLoO9pdqxgSsMNCRv5HOLguYe5ytUyyi0YrlbdYHCSgZux9To+A30abRGu2uHICiOh+PgVfS07pdt+aNAFtWRtVQH4DVWc+rxdCkMgNKUgAqJOcbtDJHXr3ARdRg6MmNogUjvStDemrwD51xPv6s1j/FZd0KiycBlx6DoYpNc6HvNuKVHgEPh74Sp9g7rBukGA+PYYmDOVCgnUR</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 function Verificar-Atualizacao {
-  $arqEst = Join-Path $PASTA 'atualizacao.json'
+  $arqEst = Join-Path $DADOS 'atualizacao.json'
   $est = $null; if (Test-Path $arqEst) { try { $est = Get-Content -Raw $arqEst | ConvertFrom-Json } catch { } }
   if ($est -and $est.conferido_em) { try { if (((Get-Date) - [datetime]$est.conferido_em).TotalMinutes -lt 55) { return } } catch { } }
   [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o') } | ConvertTo-Json))
@@ -703,6 +706,9 @@ if ($script:cfg.impressoras -ne $false) {
 if ($script:cfg.inventario -ne $false) {
   try { Enviar-Inventario } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
 }
+# versão mostrada em "Aplicativos instalados" acompanha a do agente (também depois de se atualizar sozinho)
+if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente'; if ((Test-Path $reg) -and (Get-ItemProperty $reg).DisplayVersion -ne $VERSAO) { Set-ItemProperty $reg DisplayVersion $VERSAO } } catch { } }
+
 # 3) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
 if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
 if ($falhou) { exit 1 }

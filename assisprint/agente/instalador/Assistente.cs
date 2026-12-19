@@ -192,8 +192,8 @@ class Assistente : Form
         lbCliente = Rotulo(c, "", 126, 8, LARG - 140, 24, 11f, FontStyle.Bold, Titulo);
         Rotulo(c, "Computador", 16, 38, 110, 22, 9f, FontStyle.Regular, Cinza);
         Rotulo(c, Environment.MachineName, 126, 37, LARG - 140, 22, 9.75f, FontStyle.Regular, Titulo);
-        Rotulo(c, "Pasta", 16, 64, 110, 22, 9f, FontStyle.Regular, Cinza);
-        Rotulo(c, Instalador.Pasta, 126, 63, LARG - 140, 22, 9.75f, FontStyle.Regular, Titulo);
+        Rotulo(c, "Instalar em", 16, 64, 110, 22, 9f, FontStyle.Regular, Cinza);
+        Rotulo(c, Instalador.PastaProg, 126, 63, LARG - 140, 22, 9.75f, FontStyle.Regular, Titulo);
         ckImpressoras = new CheckBox { Text = "Este computador também procura as impressoras da rede", Bounds = new Rectangle(M, 236, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo };
         pgOpcoes.Controls.Add(ckImpressoras);
         lbOutro = Rotulo(pgOpcoes, "", M + 20, 264, LARG - 20, 64, 9.25f, FontStyle.Regular, Cinza);
@@ -489,7 +489,7 @@ class Assistente : Form
             Ir(2); txChave.Text = "ap7y44"; StatusChave("Chave de instalação incorreta. Confira com a Assistech.", Vermelho); foto("3-chave");
             resp = new Dictionary<string, object> { { "cliente", "Clínica Exemplo" }, { "coletor_impressoras", "RECEPCAO-01" } }; PrepararOpcoes(); Ir(3); foto("4-opcoes");
             Ir(4); ocupado = true; Botoes();
-            Relatar("Copiando arquivos", 4); Relatar("Pasta: " + Instalador.Pasta, 0); Relatar("Arquivos e configuração gravados.", 1);
+            Relatar("Copiando arquivos", 4); Relatar("Programa: " + Instalador.PastaProg, 0); Relatar("Dados: " + Instalador.Pasta, 0); Relatar("Arquivos e configuração gravados.", 1);
             Relatar("Lendo este computador e enviando ao AssisPrint", 4); Relatar("Isso leva cerca de 40 segundos.", 0); foto("5-instalando");
             ocupado = false; Concluir(0); foto("6-concluido"); Concluir(2); foto("6b-aviso");
         }

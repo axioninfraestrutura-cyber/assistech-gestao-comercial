@@ -30,20 +30,23 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Assistech")]
 [assembly: AssemblyProduct("AssisPrint")]
 [assembly: AssemblyCopyright("Assistech")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+// AssemblyVersion e a versão vêm de Versao.cs, gerado pelo compilar.ps1 a partir do $VERSAO do agente.ps1
 
 // texto, tipo: 0 normal, 1 deu certo, 2 aviso, 3 erro, 4 etapa (vira o título da tela de progresso)
 delegate void Relato(string texto, int tipo);
 
 static class Instalador
 {
-    public const string VERSAO = "1.3.0";
+    public const string VERSAO = VersaoAgente.V;
     const string MARCA = "##ASSISPRINT-CONFIG##";
     const string TAREFA = "AssisPrint Agente";
     const string CHAVE_REG = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente";
     const string URL_PADRAO = "https://oixkzrwjpxxlhuymethx.supabase.co";
+    // dados (configuração, log, estado): C:\ProgramData\AssisPrint, só administradores e o sistema
     public static readonly string Pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AssisPrint");
+    // programa (agente, instalador, termo): C:\Program Files\AssisPrint, como qualquer programa instalado
+    public static readonly string PastaProg = Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "AssisPrint");
+    static readonly string[] ArquivosAntigos = { "agente.ps1", "agente.anterior.ps1", "agente.novo.ps1", "AssisPrint-Agente.exe", "Termo de uso e privacidade.txt" };
     public static string Log { get { return Path.Combine(Pasta, "agente.log"); } }
     static readonly JavaScriptSerializer Ser = new JavaScriptSerializer();
     static bool limparPastaAoSair;
@@ -175,14 +178,23 @@ static class Instalador
         Dictionary<string, object> cfg = LerJson(cfgArq);   // reinstalação: mantém redes e IPs configurados
 
         rel("Copiando arquivos", 4);
-        rel("Pasta: " + Pasta, 0);
+        rel("Programa: " + PastaProg, 0);
+        rel("Dados: " + Pasta, 0);
         Directory.CreateDirectory(Pasta);
+        Directory.CreateDirectory(PastaProg);
+        string ps1 = Path.Combine(PastaProg, "agente.ps1");
         using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("agente.ps1"))
-        using (FileStream f = File.Create(Path.Combine(Pasta, "agente.ps1"))) s.CopyTo(f);
-        string exeDestino = Path.Combine(Pasta, "AssisPrint-Agente.exe");
+        using (FileStream f = File.Create(ps1)) s.CopyTo(f);
+        string exeDestino = Path.Combine(PastaProg, "AssisPrint-Agente.exe");
         string exeAtual = Process.GetCurrentProcess().MainModule.FileName;
         if (!string.Equals(Path.GetFullPath(exeAtual), Path.GetFullPath(exeDestino), StringComparison.OrdinalIgnoreCase))
             File.Copy(exeAtual, exeDestino, true);
+        // versões até a 1.4 guardavam o programa junto com os dados: sai de lá, a configuração fica
+        foreach (string antigo in ArquivosAntigos)
+        {
+            string a = Path.Combine(Pasta, antigo);
+            if (File.Exists(a) && !string.Equals(Path.GetFullPath(a), Path.GetFullPath(exeAtual), StringComparison.OrdinalIgnoreCase)) { try { File.Delete(a); } catch { } }
+        }
 
         cfg["url"] = url;
         cfg["token"] = token;
@@ -197,7 +209,7 @@ static class Instalador
         if (!cfg.ContainsKey("comunidade")) cfg["comunidade"] = "public";
         if (!cfg.ContainsKey("contadores_extras")) cfg["contadores_extras"] = new object[0];
         File.WriteAllText(cfgArq, Ser.Serialize(cfg), new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(Pasta, "Termo de uso e privacidade.txt"), Termo.TextoSimples(), new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(PastaProg, "Termo de uso e privacidade.txt"), Termo.TextoSimples(), new UTF8Encoding(true));
         // pasta só para administradores e o sistema (a configuração tem o código do cliente)
         Rodar("icacls.exe", "\"" + Pasta + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F", true);
         rel("Arquivos e configuração gravados.", 1);
@@ -211,16 +223,18 @@ static class Instalador
             k.SetValue("DisplayVersion", VERSAO);
             k.SetValue("Publisher", "Assistech");
             k.SetValue("DisplayIcon", exeDestino + ",0");
-            k.SetValue("InstallLocation", Pasta);
+            k.SetValue("InstallLocation", PastaProg);
             k.SetValue("UninstallString", "\"" + exeDestino + "\" /remover");
             k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
             k.SetValue("Comments", "Cliente: " + cliente + ". Para desinstalar é preciso a chave de instalação.");
+            k.SetValue("URLInfoAbout", "https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/");
+            long kb = 0; foreach (string f in Directory.GetFiles(PastaProg)) kb += new FileInfo(f).Length / 1024;
+            k.SetValue("EstimatedSize", (int)Math.Max(1, kb), RegistryValueKind.DWord);
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         }
 
         // tarefa agendada: a cada 15 minutos, como SYSTEM, sem janela, mesmo sem ninguém logado
-        string ps1 = Path.Combine(Pasta, "agente.ps1");
         string xmlArq = Path.Combine(Path.GetTempPath(), "assisprint-tarefa.xml");
         File.WriteAllText(xmlArq, XmlTarefa(ps1), Encoding.Unicode);
         int rc;
@@ -233,7 +247,7 @@ static class Instalador
         rel(buscar ? "Lendo este computador e procurando impressoras" : "Lendo este computador e enviando ao AssisPrint", 4);
         rel(buscar ? "Isso leva cerca de 1 minuto." : "Isso leva cerca de 40 segundos.", 0);
         int antes = File.Exists(Log) ? File.ReadAllLines(Log).Length : 0;
-        int r = Rodar("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\"", true);
+        int r = Rodar("powershell.exe", ArgsAgente(ps1), true);
         bool enviou = false;
         if (File.Exists(Log))
         {
@@ -260,12 +274,16 @@ static class Instalador
         rel("Apagando os arquivos", 4);
         // o próprio .exe pode estar rodando de dentro da pasta: apaga o resto agora e a pasta ao fechar
         string exeAtual = Process.GetCurrentProcess().MainModule.FileName;
-        if (exeAtual.StartsWith(Pasta, StringComparison.OrdinalIgnoreCase))
+        foreach (string pasta in new[] { PastaProg, Pasta })
         {
-            foreach (string f in Directory.GetFiles(Pasta)) { try { if (!string.Equals(f, exeAtual, StringComparison.OrdinalIgnoreCase)) File.Delete(f); } catch { } }
-            limparPastaAoSair = true;
+            if (!Directory.Exists(pasta)) continue;
+            if (exeAtual.StartsWith(pasta + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string f in Directory.GetFiles(pasta)) { try { if (!string.Equals(f, exeAtual, StringComparison.OrdinalIgnoreCase)) File.Delete(f); } catch { } }
+                limparPastaAoSair = true;
+            }
+            else { try { Directory.Delete(pasta, true); } catch { limparPastaAoSair = true; } }
         }
-        else if (Directory.Exists(Pasta)) Directory.Delete(Pasta, true);
         rel("Agente removido deste computador.", 1);
         return 0;
     }
@@ -274,7 +292,7 @@ static class Instalador
     {
         try
         {
-            var p = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + Pasta + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+            var p = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + PastaProg + "\" & rmdir /s /q \"" + Pasta + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
             Process.Start(p);
         }
         catch { }
@@ -360,10 +378,16 @@ static class Instalador
     //  - StartWhenAvailable: se o computador estava desligado/suspenso na hora, roda assim que der;
     //  - também roda 2 minutos depois de ligar o computador;
     //  - limite de 30 minutos: uma coleta travada não bloqueia as próximas (IgnoreNew).
+    // o agente roda de Program Files e grava configuração, log e estado em ProgramData
+    static string ArgsAgente(string ps1)
+    {
+        return "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -Config \"" + Path.Combine(Pasta, "config.json") + "\"";
+    }
+
     static string XmlTarefa(string ps1)
     {
         string inicio = DateTime.Now.AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss");
-        string args = System.Security.SecurityElement.Escape("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\"");
+        string args = System.Security.SecurityElement.Escape(ArgsAgente(ps1));
         return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
 "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
 "  <RegistrationInfo><Author>Assistech</Author><Description>AssisPrint: envia ao AssisPrint o inventário deste computador e, se configurado, as impressoras da rede, a cada 15 minutos.</Description></RegistrationInfo>\r\n" +
