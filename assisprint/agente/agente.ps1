@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.3.0'
+$VERSAO = '1.4.0'
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
 $LOG = Join-Path $PASTA 'agente.log'
 
@@ -624,6 +624,43 @@ function Enviar-Inventario {
   if ($completo -or $monMudou) { [IO.File]::WriteAllText($ARQ_ESTADO, ($novo | ConvertTo-Json)) }
 }
 
+# ============================== Atualização automática ==============================
+# Uma vez por hora o agente confere se a Assistech publicou versão nova (pasta atualizacao/ do site) e se atualiza
+# sozinho. Só aceita um agente.ps1 ASSINADO com a chave privada da Assistech, que não fica no site nem no GitHub:
+# se alguém trocar o arquivo no site, a assinatura não confere e o agente ignora.
+# "percentual" no versao.json libera aos poucos (ex.: 10 = só 10% dos computadores; depois 100).
+$URL_ATUALIZACAO = 'https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/agente/atualizacao/'
+$CHAVE_PUBLICA = '<RSAKeyValue><Modulus>6FdcxOvOOx2Fx1akHIrQUslC8Fy9mbpeCt5CxY5MyJ6gfmfz6YCEOhKMFGmD8bT5PNExNg3BDNZoGMysQ3We99lcwqzlXBZ2K96ZirSl2dYovkpUkv6KuJWDqEDWowMBZXsluU8hlyjXGuzRH5kwyJhNAeHawjkdOF3N74eLqjyISo71Jc8r80p07j00SnUSYwNtPBc7lmYF3K1i9Tcrsh9FrvIaeoL0aVw7iOEoV1BehkSSm4FZMilANBtDY6++1pRqtSdkI+lM7tc4FCiKBr29wKA9GxCGjaliT1LuJmBMoCnr3sLoO9pdqxgSsMNCRv5HOLguYe5ytUyyi0YrlbdYHCSgZux9To+A30abRGu2uHICiOh+PgVfS07pdt+aNAFtWRtVQH4DVWc+rxdCkMgNKUgAqJOcbtDJHXr3ARdRg6MmNogUjvStDemrwD51xPv6s1j/FZd0KiycBlx6DoYpNc6HvNuKVHgEPh74Sp9g7rBukGA+PYYmDOVCgnUR</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
+function Verificar-Atualizacao {
+  $arqEst = Join-Path $PASTA 'atualizacao.json'
+  $est = $null; if (Test-Path $arqEst) { try { $est = Get-Content -Raw $arqEst | ConvertFrom-Json } catch { } }
+  if ($est -and $est.conferido_em) { try { if (((Get-Date) - [datetime]$est.conferido_em).TotalMinutes -lt 55) { return } } catch { } }
+  [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o') } | ConvertTo-Json))
+  $base = if ($script:cfg.atualizacao_url) { "$($script:cfg.atualizacao_url)".TrimEnd('/') + '/' } else { $URL_ATUALIZACAO }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = "AssisPrint-Agente/$VERSAO"
+  $q = '?t=' + [DateTime]::UtcNow.Ticks
+  $info = [Text.Encoding]::UTF8.GetString($wc.DownloadData($base + 'versao.json' + $q)).Trim([char]0xFEFF) | ConvertFrom-Json
+  if (-not $info.versao -or [version]$info.versao -le [version]$VERSAO) { return }
+  if ($null -ne $info.percentual -and [int]$info.percentual -lt 100) {
+    $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string](Id-Maquina)))
+    if (($md5[0] % 100) -ge [int]$info.percentual) { return }   # ainda não é a vez deste computador
+  }
+  $codigo = $wc.DownloadData($base + 'agente.ps1' + $q)
+  $assinatura = [Convert]::FromBase64String([Text.Encoding]::ASCII.GetString($wc.DownloadData($base + 'agente.ps1.assinatura' + $q)).Trim())
+  $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider; $rsa.FromXmlString($CHAVE_PUBLICA)
+  if (-not $rsa.VerifyData($codigo, 'SHA256', $assinatura)) { Escrever-Log "Atualização $($info.versao) recusada: assinatura inválida"; return }
+  # a versão escrita dentro do arquivo assinado tem que ser a anunciada (impede voltar para uma versão antiga)
+  if ([Text.Encoding]::UTF8.GetString($codigo) -notmatch ("\`$VERSAO = '" + [regex]::Escape([string]$info.versao) + "'")) { Escrever-Log "Atualização $($info.versao) recusada: versão não confere"; return }
+  $novo = Join-Path $PASTA 'agente.novo.ps1'; [IO.File]::WriteAllBytes($novo, $codigo)
+  $erros = $null; [void][Management.Automation.Language.Parser]::ParseFile($novo, [ref]$null, [ref]$erros)
+  if ($erros.Count) { Remove-Item $novo -Force; Escrever-Log "Atualização $($info.versao) recusada: arquivo com erro"; return }
+  $atual = Join-Path $PASTA 'agente.ps1'
+  if (Test-Path $atual) { Copy-Item $atual (Join-Path $PASTA 'agente.anterior.ps1') -Force }
+  Move-Item $novo $atual -Force
+  Escrever-Log "Agente atualizado de $VERSAO para $($info.versao). A nova versão roda na próxima coleta."
+}
+
 # ============================== Execução ==============================
 try {
   if (-not (Test-Path $Config)) { throw "Arquivo de configuração não encontrado: $Config" }
@@ -666,4 +703,6 @@ if ($script:cfg.impressoras -ne $false) {
 if ($script:cfg.inventario -ne $false) {
   try { Enviar-Inventario } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
 }
+# 3) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
+if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
 if ($falhou) { exit 1 }

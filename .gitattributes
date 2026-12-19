@@ -1,0 +1,2 @@
+# arquivos assinados do agente: o git n?o pode mexer nas quebras de linha (a assinatura deixaria de conferir)
+assisprint/agente/atualizacao/** -text
