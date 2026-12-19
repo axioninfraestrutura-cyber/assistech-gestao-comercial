@@ -757,11 +757,18 @@ const Equipe = {
     } else if (aba === 'parque') {
       await Parque.tela({ clienteId: id, alvo: corpo, titulo: false });
     } else if (aba === 'agente') {
-      const [eventos, pcs] = await Promise.all([
+      const [eventos, ativosAg, tokens] = await Promise.all([
         sb.from('agente_eventos').select('*').eq('cliente_id', id).order('em', { ascending: false }).limit(40).then(chk),
-        sb.from('ativos').select('id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
+        sb.from('ativos').select('id,maquina_id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
+        // token de cada computador (o hash do token nunca é lido pelo navegador)
+        sb.from('agente_tokens').select('id,maquina_id,maquina,criado_em,visto_em,versao,bloqueado_em').eq('cliente_id', id).then(chk),
       ]);
-      const ACAO = { instalado: ['ok', 'Instalado'], removido: ['', 'Desinstalado'], recusado: ['vencido', 'Chave errada'], chave_nova: ['', 'Chave trocada'] };
+      // computadores: os que enviam inventário + os que já receberam token e ainda não enviaram
+      const pcs = ativosAg.map(a => ({ ...a, tk: tokens.find(t => t.maquina_id === a.maquina_id) || null }));
+      tokens.filter(t => !ativosAg.some(a => a.maquina_id === t.maquina_id)).forEach(t => pcs.push({ id: null, hostname: t.maquina, ultimo_contato: t.visto_em, agente_versao: t.versao, tk: t }));
+      const ACAO = { instalado: ['ok', 'Instalado'], removido: ['', 'Desinstalado'], recusado: ['vencido', 'Chave errada'], chave_nova: ['', 'Chave trocada'], bloqueado: ['vencido', 'Bloqueado'], desbloqueado: ['ok', 'Desbloqueado'] };
+      const situacaoPc = p => !p.tk ? '<span class="selo" title="Instalado com uma versão antiga do agente (token do cliente). Instale o agente novo para poder bloquear.">Versão antiga</span>'
+        : p.tk.bloqueado_em ? `<span class="selo vencido" title="Bloqueado em ${fmtDataHora(p.tk.bloqueado_em)}">Bloqueado</span>` : '<span class="selo ok">Liberado</span>';
       corpo.innerHTML = `<div class="grid-2">
         <div class="card card-pad"><h3>Instalar o agente</h3>
           <ol class="ap-passos">
@@ -791,9 +798,11 @@ const Equipe = {
             <dt>Impressoras encontradas</dt><dd>${eqs.length}</dd>
             <dt>Computadores com o agente</dt><dd>${pcs.length} · ${pcs.filter(p => p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) < 35 * 6e4).length} ligados agora</dd>
           </dl>
-          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th></tr></thead><tbody>
-            ${pcs.map(p => `<tr class="clicavel" data-ir="#/ativo?id=${p.id}"><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' '))}</div></td><td>${esc(p.setor || '—')}</td>
-              <td class="${p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) > 3 * 864e5 ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td><td class="small">${esc(p.agente_versao || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th><th>Situação</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+            ${pcs.map(p => `<tr${p.id ? ` class="clicavel" data-ir="#/ativo?id=${p.id}"` : ''}><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' '))}</div></td><td>${esc(p.setor || '—')}</td>
+              <td class="${p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) > 3 * 864e5 ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td><td class="small">${esc(p.agente_versao || '—')}</td>
+              <td>${situacaoPc(p)}</td>${ehAdmin() ? `<td>${p.tk ? `<button class="btn btn-sm" data-bloq="${p.tk.id}" data-bloquear="${p.tk.bloqueado_em ? 0 : 1}">${p.tk.bloqueado_em ? 'Desbloquear' : 'Bloquear'}</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+            <p class="small muted" style="margin:6px 0 0">Cada computador tem um acesso só dele. <b>Bloquear</b> corta na hora: ele para de enviar, não recebe atualizações e não reinstala até ser desbloqueado.</p>` : ''}
           <h4 class="ap-sub">Instalações e desinstalações</h4>
           ${eventos.length ? `<div class="ag-eventos">${eventos.map(ev => { const [cls, t] = ACAO[ev.acao] || ['', ev.acao];
             return `<div class="ag-ev"><span class="selo ${cls}">${t}</span><div><b>${esc(ev.maquina || ev.detalhe || '—')}</b>${ev.maquina && ev.detalhe ? `<div class="small muted">${esc(ev.detalhe)}</div>` : ''}<div class="small muted">${fmtDataHora(ev.em)}${ev.ip ? ' · IP ' + esc(ev.ip) : ''}</div></div></div>`; }).join('')}</div>` : '<div class="muted small">Nada registrado ainda.</div>'}
@@ -804,6 +813,14 @@ const Equipe = {
             <li>Registro do agente: <code>C:\\ProgramData\\AssisPrint\\agente.log</code></li>
           </ul></div></div>`;
       $('#ag-baixar').onclick = () => baixarInstaladorExe().catch(erro);
+      $$('[data-bloq]', corpo).forEach(b => b.onclick = async ev => {
+        ev.stopPropagation();
+        const bloquear = b.dataset.bloquear === '1', nome = b.closest('tr').querySelector('strong').textContent;
+        if (!await confirmar(bloquear
+          ? `Bloquear o agente do computador ${nome}? Ele para de enviar dados, não recebe atualizações e não consegue reinstalar até você desbloquear.`
+          : `Desbloquear o agente do computador ${nome}? Ele volta a enviar na próxima coleta.`, { titulo: bloquear ? 'Bloquear computador' : 'Desbloquear computador', botao: bloquear ? 'Bloquear' : 'Desbloquear' })) return;
+        try { chk(await sb.rpc('bloquear_agente', { t: +b.dataset.bloq, bloquear })); toast(bloquear ? 'Computador bloqueado' : 'Computador desbloqueado'); App.navegar(); } catch (e) { erro(e); }
+      });
       if (ehAdmin()) {
         let chave = null;
         const pegar = async () => chave ||= chk(await sb.rpc('chave_agente', { c: id }));

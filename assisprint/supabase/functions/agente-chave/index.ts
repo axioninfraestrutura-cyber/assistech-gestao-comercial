@@ -1,6 +1,6 @@
 // AssisPrint — valida a chave de instalação do agente (uma por cliente, vista no painel do administrador).
 // O instalador (.exe) chama esta função para:
-//   instalar: { acao: "instalar", chave, maquina, maquina_id }  -> devolve o token interno do cliente
+//   instalar: { acao: "instalar", chave, maquina, maquina_id }  -> devolve um token só deste computador
 //   remover:  { acao: "remover",  chave, maquina, maquina_id }  + cabeçalho x-agente-token do agente instalado
 // Chave errada: espera um pouco antes de responder (atrapalha tentativas em série) e registra a recusa.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -15,6 +15,8 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 const txt = (v: unknown, max = 120) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 // aceita com ou sem traços/espaços e em minúsculas: ap7y44y9txdvgk -> AP-7Y44-Y9TX-DVGK
 const normalizar = (s: string) => {
   const t = s.toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^AP/, "");
@@ -39,8 +41,11 @@ Deno.serve(async (req) => {
   // na remoção, a chave tem que ser do mesmo cliente do agente instalado neste computador
   let clienteAgente: number | null = null;
   if (acao === "remover") {
-    const tk = req.headers.get("x-agente-token") ?? "";
-    if (/^[0-9a-f-]{36}$/i.test(tk)) {
+    const tk = (req.headers.get("x-agente-token") ?? "").trim().toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(tk)) {
+      const { data: t } = await db.from("agente_tokens").select("cliente_id").eq("token_hash", await sha256(tk)).maybeSingle();
+      clienteAgente = t?.cliente_id ?? null;
+    } else if (/^[0-9a-f-]{36}$/i.test(tk)) {
       const { data: c } = await db.from("clientes").select("id").eq("token_agente", tk).maybeSingle();
       clienteAgente = c?.id ?? null;
     }
@@ -64,6 +69,8 @@ Deno.serve(async (req) => {
   await db.from("agente_eventos").insert({ cliente_id: cli!.id, acao: acao === "instalar" ? "instalado" : "removido", maquina, maquina_id: maquinaId, ip, detalhe: termo });
   if (acao === "remover") {
     if (maquinaId) {
+      // o token deste computador deixa de valer
+      await db.from("agente_tokens").delete().eq("cliente_id", cli!.id).eq("maquina_id", maquinaId);
       const { data: a } = await db.from("ativos").select("id").eq("cliente_id", cli!.id).eq("maquina_id", maquinaId).maybeSingle();
       if (a) await db.from("ativo_historico").insert({ ativo_id: a.id, tipo: "agente", texto: "Agente desinstalado com a chave do cliente" });
     }
@@ -74,5 +81,13 @@ Deno.serve(async (req) => {
   const { data: c2 } = await db.from("clientes").select("agente_visto_em, agente_maquina").eq("id", cli!.id).single();
   const recente = c2?.agente_visto_em && Date.now() - new Date(c2.agente_visto_em).getTime() < 2 * 864e5;
   const outroColetor = recente && c2?.agente_maquina && c2.agente_maquina.toUpperCase() !== (maquina ?? "").toUpperCase() ? c2.agente_maquina : null;
-  return json({ ok: true, cliente: cli!.nome, token: cli!.token_agente, url: Deno.env.get("SUPABASE_URL"), coletor_impressoras: outroColetor });
+  // um token só deste computador: o banco guarda o hash; reinstalar troca o token; computador bloqueado não reinstala
+  if (!maquinaId) return json({ erro: "Computador sem identificação." }, 400);
+  const { data: ant } = await db.from("agente_tokens").select("id, bloqueado_em").eq("cliente_id", cli!.id).eq("maquina_id", maquinaId).maybeSingle();
+  if (ant?.bloqueado_em) return json({ erro: "Este computador está bloqueado no AssisPrint. Peça à Assistech para desbloquear." }, 403);
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const linha = { cliente_id: cli!.id, maquina_id: maquinaId, maquina, token_hash: await sha256(token), criado_em: new Date().toISOString(), visto_em: null };
+  const { error: eTk } = ant ? await db.from("agente_tokens").update(linha).eq("id", ant.id) : await db.from("agente_tokens").insert(linha);
+  if (eTk) return json({ erro: "Não consegui registrar este computador." }, 500);
+  return json({ ok: true, cliente: cli!.nome, token, url: Deno.env.get("SUPABASE_URL"), coletor_impressoras: outroColetor });
 });

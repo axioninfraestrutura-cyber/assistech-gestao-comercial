@@ -57,6 +57,11 @@ static class Instalador
     static int Main(string[] args)
     {
         ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;   // TLS 1.2
+        // coleta agendada: abre o agente na memória e roda, sem telas
+        if (args.Length > 0 && args[0].TrimStart('/', '-').ToLowerInvariant() == "executar")
+        {
+            try { return Pacote.Executar(); } catch { return 1; }
+        }
         bool remover = false, silencioso = false, aceitar = false, termo = false; string faixas = null, chave = null, impressoras = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -182,11 +187,18 @@ static class Instalador
         rel("Dados: " + Pasta, 0);
         Directory.CreateDirectory(Pasta);
         Directory.CreateDirectory(PastaProg);
-        string ps1 = Path.Combine(PastaProg, "agente.ps1");
-        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("agente.ps1"))
-        using (FileStream f = File.Create(ps1)) s.CopyTo(f);
+        // o agente vem do AssisPrint, criptografado e assinado, só para este computador (token recebido agora)
+        int stP;
+        Dictionary<string, object> pac = Postar(url.TrimEnd('/') + "/functions/v1/agente-pacote",
+            new Dictionary<string, object> { { "acao", "instalar" }, { "maquina_id", IdMaquina() } }, token, out stP);
+        if (stP != 200) throw new Exception("Não consegui baixar o agente do AssisPrint (" + (Texto(pac, "erro") ?? (stP == 0 ? "sem conexão" : "código " + stP)) + ").");
+        string versaoAgente;
+        Pacote.Gravar(pac, out versaoAgente);
+        rel("Agente " + versaoAgente + " recebido e conferido (assinatura da Assistech).", 0);
+        foreach (string antigo in new[] { "agente.ps1", "agente.anterior.ps1", "agente.novo.ps1" }) { try { File.Delete(Path.Combine(PastaProg, antigo)); } catch { } }
         string exeDestino = Path.Combine(PastaProg, "AssisPrint-Agente.exe");
         string exeAtual = Process.GetCurrentProcess().MainModule.FileName;
+        Rodar("schtasks.exe", "/End /TN \"" + TAREFA + "\"", true);   // reinstalação: a coleta em andamento solta o .exe
         if (!string.Equals(Path.GetFullPath(exeAtual), Path.GetFullPath(exeDestino), StringComparison.OrdinalIgnoreCase))
             File.Copy(exeAtual, exeDestino, true);
         // versões até a 1.4 guardavam o programa junto com os dados: sai de lá, a configuração fica
@@ -212,6 +224,8 @@ static class Instalador
         File.WriteAllText(Path.Combine(PastaProg, "Termo de uso e privacidade.txt"), Termo.TextoSimples(), new UTF8Encoding(true));
         // pasta só para administradores e o sistema (a configuração tem o código do cliente)
         Rodar("icacls.exe", "\"" + Pasta + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F", true);
+        // o programa também: os usuários do computador não abrem nem copiam o agente
+        Rodar("icacls.exe", "\"" + PastaProg + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F", true);
         rel("Arquivos e configuração gravados.", 1);
 
         // "Aplicativos instalados" do Windows: desinstalar por lá também pede a chave
@@ -220,7 +234,7 @@ static class Instalador
         using (RegistryKey k = baseKey.CreateSubKey(CHAVE_REG))
         {
             k.SetValue("DisplayName", "AssisPrint Agente");
-            k.SetValue("DisplayVersion", VERSAO);
+            k.SetValue("DisplayVersion", versaoAgente);
             k.SetValue("Publisher", "Assistech");
             k.SetValue("DisplayIcon", exeDestino + ",0");
             k.SetValue("InstallLocation", PastaProg);
@@ -236,7 +250,7 @@ static class Instalador
 
         // tarefa agendada: a cada 15 minutos, como SYSTEM, sem janela, mesmo sem ninguém logado
         string xmlArq = Path.Combine(Path.GetTempPath(), "assisprint-tarefa.xml");
-        File.WriteAllText(xmlArq, XmlTarefa(ps1), Encoding.Unicode);
+        File.WriteAllText(xmlArq, XmlTarefa(exeDestino), Encoding.Unicode);
         int rc;
         try { rc = Rodar("schtasks.exe", "/Create /TN \"" + TAREFA + "\" /XML \"" + xmlArq + "\" /F", true); }
         finally { try { File.Delete(xmlArq); } catch { } }
@@ -247,7 +261,7 @@ static class Instalador
         rel(buscar ? "Lendo este computador e procurando impressoras" : "Lendo este computador e enviando ao AssisPrint", 4);
         rel(buscar ? "Isso leva cerca de 1 minuto." : "Isso leva cerca de 40 segundos.", 0);
         int antes = File.Exists(Log) ? File.ReadAllLines(Log).Length : 0;
-        int r = Rodar("powershell.exe", ArgsAgente(ps1), true);
+        int r = Rodar(exeDestino, "/executar", true);
         bool enviou = false;
         if (File.Exists(Log))
         {
@@ -378,16 +392,11 @@ static class Instalador
     //  - StartWhenAvailable: se o computador estava desligado/suspenso na hora, roda assim que der;
     //  - também roda 2 minutos depois de ligar o computador;
     //  - limite de 30 minutos: uma coleta travada não bloqueia as próximas (IgnoreNew).
-    // o agente roda de Program Files e grava configuração, log e estado em ProgramData
-    static string ArgsAgente(string ps1)
-    {
-        return "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -Config \"" + Path.Combine(Pasta, "config.json") + "\"";
-    }
-
-    static string XmlTarefa(string ps1)
+    // a tarefa chama o próprio .exe (/executar), que abre o agente na memória: sem PowerShell visível, sem .ps1 no disco
+    static string XmlTarefa(string exe)
     {
         string inicio = DateTime.Now.AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss");
-        string args = System.Security.SecurityElement.Escape(ArgsAgente(ps1));
+        string comando = System.Security.SecurityElement.Escape(exe);
         return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
 "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
 "  <RegistrationInfo><Author>Assistech</Author><Description>AssisPrint: envia ao AssisPrint o inventário deste computador e, se configurado, as impressoras da rede, a cada 15 minutos.</Description></RegistrationInfo>\r\n" +
@@ -412,7 +421,7 @@ static class Instalador
 "    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>\r\n" +
 "    <Priority>7</Priority>\r\n" +
 "  </Settings>\r\n" +
-"  <Actions Context=\"Author\"><Exec><Command>powershell.exe</Command><Arguments>" + args + "</Arguments></Exec></Actions>\r\n" +
+"  <Actions Context=\"Author\"><Exec><Command>" + comando + "</Command><Arguments>/executar</Arguments></Exec></Actions>\r\n" +
 "</Task>\r\n";
     }
 

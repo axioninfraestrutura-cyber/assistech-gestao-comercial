@@ -9,10 +9,10 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.4.1'
-# programa (agente.ps1) em Program Files; dados (config.json, log, estado) na pasta do config.json, em ProgramData.
-# Instalações até a 1.4 guardam tudo junto, em ProgramData: lá as duas pastas são a mesma.
-$PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
+$VERSAO = '1.5.0'
+# programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
+# dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
+$PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
 $DADOS = Split-Path -Parent $Config; if (-not $DADOS) { $DADOS = $PASTA }
 $LOG = Join-Path $DADOS 'agente.log'
 
@@ -628,40 +628,47 @@ function Enviar-Inventario {
 }
 
 # ============================== Atualização automática ==============================
-# Uma vez por hora o agente confere se a Assistech publicou versão nova (pasta atualizacao/ do site) e se atualiza
-# sozinho. Só aceita um agente.ps1 ASSINADO com a chave privada da Assistech, que não fica no site nem no GitHub:
-# se alguém trocar o arquivo no site, a assinatura não confere e o agente ignora.
-# "percentual" no versao.json libera aos poucos (ex.: 10 = só 10% dos computadores; depois 100).
-$URL_ATUALIZACAO = 'https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/agente/atualizacao/'
+# Uma vez por hora o agente pergunta ao AssisPrint (função agente-pacote, só com o token deste computador) se há
+# versão nova. O pacote vem criptografado (AES-256) e assinado com a chave privada da Assistech, que não fica em
+# lugar nenhum da internet: assinatura errada, versão mais antiga ou código com erro = recusado.
+# A liberação aos poucos (percentual) é decidida no servidor. Só o agente que roda pelo AssisPrint-Agente.exe
+# (que entrega a chave do pacote em $AP_CHAVE) se atualiza; as instalações antigas precisam do .exe novo.
 $CHAVE_PUBLICA = '<RSAKeyValue><Modulus>6FdcxOvOOx2Fx1akHIrQUslC8Fy9mbpeCt5CxY5MyJ6gfmfz6YCEOhKMFGmD8bT5PNExNg3BDNZoGMysQ3We99lcwqzlXBZ2K96ZirSl2dYovkpUkv6KuJWDqEDWowMBZXsluU8hlyjXGuzRH5kwyJhNAeHawjkdOF3N74eLqjyISo71Jc8r80p07j00SnUSYwNtPBc7lmYF3K1i9Tcrsh9FrvIaeoL0aVw7iOEoV1BehkSSm4FZMilANBtDY6++1pRqtSdkI+lM7tc4FCiKBr29wKA9GxCGjaliT1LuJmBMoCnr3sLoO9pdqxgSsMNCRv5HOLguYe5ytUyyi0YrlbdYHCSgZux9To+A30abRGu2uHICiOh+PgVfS07pdt+aNAFtWRtVQH4DVWc+rxdCkMgNKUgAqJOcbtDJHXr3ARdRg6MmNogUjvStDemrwD51xPv6s1j/FZd0KiycBlx6DoYpNc6HvNuKVHgEPh74Sp9g7rBukGA+PYYmDOVCgnUR</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
+function Abrir-Pacote([byte[]]$cifra) {
+  $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = [Convert]::FromBase64String($AP_CHAVE)
+  $aes.Mode = 'CBC'; $aes.Padding = 'PKCS7'; $iv = New-Object byte[] 16; [Array]::Copy($cifra, 0, $iv, 0, 16); $aes.IV = $iv
+  $claro = $aes.CreateDecryptor().TransformFinalBlock($cifra, 16, $cifra.Length - 16)
+  return [Text.Encoding]::UTF8.GetString($claro).TrimStart([char]0xFEFF)
+}
 function Verificar-Atualizacao {
+  if (-not $AP_CHAVE) { return }
   $arqEst = Join-Path $DADOS 'atualizacao.json'
   $est = $null; if (Test-Path $arqEst) { try { $est = Get-Content -Raw $arqEst | ConvertFrom-Json } catch { } }
   if ($est -and $est.conferido_em) { try { if (((Get-Date) - [datetime]$est.conferido_em).TotalMinutes -lt 55) { return } } catch { } }
   [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o') } | ConvertTo-Json))
-  $base = if ($script:cfg.atualizacao_url) { "$($script:cfg.atualizacao_url)".TrimEnd('/') + '/' } else { $URL_ATUALIZACAO }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = "AssisPrint-Agente/$VERSAO"
-  $q = '?t=' + [DateTime]::UtcNow.Ticks
-  $info = [Text.Encoding]::UTF8.GetString($wc.DownloadData($base + 'versao.json' + $q)).Trim([char]0xFEFF) | ConvertFrom-Json
-  if (-not $info.versao -or [version]$info.versao -le [version]$VERSAO) { return }
-  if ($null -ne $info.percentual -and [int]$info.percentual -lt 100) {
-    $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([string](Id-Maquina)))
-    if (($md5[0] % 100) -ge [int]$info.percentual) { return }   # ainda não é a vez deste computador
-  }
-  $codigo = $wc.DownloadData($base + 'agente.ps1' + $q)
-  $assinatura = [Convert]::FromBase64String([Text.Encoding]::ASCII.GetString($wc.DownloadData($base + 'agente.ps1.assinatura' + $q)).Trim())
+  $corpo = @{ acao = 'consultar'; versao = $VERSAO; maquina_id = (Id-Maquina) } | ConvertTo-Json -Compress
+  $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/agente-pacote') -TimeoutSec 60 `
+    -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+  if ($r.nada -or -not $r.versao -or [version]$r.versao -le [version]$VERSAO) { return }
+  $dados = [Convert]::FromBase64String($r.dados)
+  $sha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($dados) | ForEach-Object { $_.ToString('x2') })
+  if ($sha -ne $r.sha256) { Escrever-Log "Atualização $($r.versao) recusada: pacote corrompido"; return }
   $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider; $rsa.FromXmlString($CHAVE_PUBLICA)
-  if (-not $rsa.VerifyData($codigo, 'SHA256', $assinatura)) { Escrever-Log "Atualização $($info.versao) recusada: assinatura inválida"; return }
-  # a versão escrita dentro do arquivo assinado tem que ser a anunciada (impede voltar para uma versão antiga)
-  if ([Text.Encoding]::UTF8.GetString($codigo) -notmatch ("\`$VERSAO = '" + [regex]::Escape([string]$info.versao) + "'")) { Escrever-Log "Atualização $($info.versao) recusada: versão não confere"; return }
-  $novo = Join-Path $PASTA 'agente.novo.ps1'; [IO.File]::WriteAllBytes($novo, $codigo)
-  $erros = $null; [void][Management.Automation.Language.Parser]::ParseFile($novo, [ref]$null, [ref]$erros)
-  if ($erros.Count) { Remove-Item $novo -Force; Escrever-Log "Atualização $($info.versao) recusada: arquivo com erro"; return }
-  $atual = Join-Path $PASTA 'agente.ps1'
-  if (Test-Path $atual) { Copy-Item $atual (Join-Path $PASTA 'agente.anterior.ps1') -Force }
+  $manifesto = [Text.Encoding]::UTF8.GetBytes("AssisPrint-Agente|$($r.versao)|$($r.percentual)|$($r.sha256)")
+  if (-not $rsa.VerifyData($manifesto, 'SHA256', [Convert]::FromBase64String($r.assinatura))) { Escrever-Log "Atualização $($r.versao) recusada: assinatura inválida"; return }
+  $codigo = Abrir-Pacote $dados
+  # a versão escrita dentro do pacote assinado tem que ser a anunciada (impede voltar para uma versão antiga)
+  if ($codigo -notmatch ("\`$VERSAO = '" + [regex]::Escape([string]$r.versao) + "'")) { Escrever-Log "Atualização $($r.versao) recusada: versão não confere"; return }
+  $erros = $null; [void][Management.Automation.Language.Parser]::ParseInput($codigo, [ref]$null, [ref]$erros)
+  if ($erros.Count) { Escrever-Log "Atualização $($r.versao) recusada: código com erro"; return }
+  $atual = Join-Path $PASTA 'agente.dat'; $novo = Join-Path $PASTA 'agente.novo.dat'
+  # guarda o pacote com a assinatura: o AssisPrint-Agente.exe confere tudo de novo a cada execução
+  $pacote = [ordered]@{ versao = [string]$r.versao; percentual = [int]$r.percentual; sha256 = [string]$r.sha256; dados = [string]$r.dados; assinatura = [string]$r.assinatura }
+  [IO.File]::WriteAllText($novo, ($pacote | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+  if (Test-Path $atual) { Copy-Item $atual (Join-Path $PASTA 'agente.anterior.dat') -Force }
   Move-Item $novo $atual -Force
-  Escrever-Log "Agente atualizado de $VERSAO para $($info.versao). A nova versão roda na próxima coleta."
+  Escrever-Log "Agente atualizado de $VERSAO para $($r.versao). A nova versão roda na próxima coleta."
 }
 
 # ============================== Execução ==============================
@@ -693,7 +700,7 @@ if ($script:cfg.impressoras -ne $false) {
     Escrever-Log "$($impressoras.Count) impressora(s) lida(s)"
     if ($Testar) { Write-Host ''; Write-Host 'Modo teste: nada foi enviado.'; $impressoras | ForEach-Object { [pscustomobject]$_ } | Format-Table ip, modelo, serie, total, status_texto -AutoSize }
     else {
-      $corpo = [ordered]@{ maquina = $env:COMPUTERNAME; versao = $VERSAO; impressoras = $impressoras } | ConvertTo-Json -Depth 6 -Compress
+      $corpo = [ordered]@{ maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; impressoras = $impressoras } | ConvertTo-Json -Depth 6 -Compress
       [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
       $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
         -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))

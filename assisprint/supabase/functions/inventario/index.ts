@@ -19,6 +19,28 @@ const data = (v: unknown) => { const s = txt(v, 40); if (!s) return null; const 
 const TIPOS = ["desktop", "notebook", "all_in_one", "servidor", "tablet", "outro"];
 const INTERVALO_MAX = 60;
 
+// token do agente: um por computador (instalações 1.5 em diante; o banco guarda só o hash) ou, nas instalações
+// antigas, o token do cliente
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+// deno-lint-ignore no-explicit-any
+async function autenticar(db: any, token: string, maquinaId: string | null) {
+  if (/^[0-9a-f]{64}$/i.test(token)) {
+    const h = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token.toLowerCase())));
+    const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em").eq("token_hash", h).maybeSingle();
+    if (!t) return { erro: "Token não reconhecido. Instale o agente de novo.", status: 401 };
+    if (t.bloqueado_em) return { erro: "Este computador foi bloqueado no AssisPrint.", status: 403 };
+    if (maquinaId && maquinaId.startsWith("win:") && t.maquina_id.startsWith("win:") && maquinaId !== t.maquina_id)
+      return { erro: "Este token é de outro computador.", status: 403 };
+    const { data: cli } = await db.from("clientes").select("id, ativo").eq("id", t.cliente_id).single();
+    return { cli, tokenId: t.id as number };
+  }
+  if (/^[0-9a-f-]{36}$/i.test(token)) {
+    const { data: cli } = await db.from("clientes").select("id, ativo").eq("token_agente", token).maybeSingle();
+    if (cli) return { cli, tokenId: null };
+  }
+  return { erro: "Token do agente ausente ou inválido.", status: 401 };
+}
+
 // localização aproximada pelo IP público (só quando o Windows não informou a posição)
 async function geoPorIp(ip: string) {
   try {
@@ -35,8 +57,8 @@ async function geoPorIp(ip: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "Método não permitido" }, 405);
-  const token = req.headers.get("x-agente-token") ?? "";
-  if (!/^[0-9a-f-]{36}$/i.test(token)) return json({ erro: "Token do agente ausente ou inválido." }, 401);
+  const token = (req.headers.get("x-agente-token") ?? "").trim();
+  if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
   // deno-lint-ignore no-explicit-any
   let b: any;
@@ -46,9 +68,11 @@ Deno.serve(async (req) => {
   if (!maquinaId) return json({ erro: "Computador sem identificação." }, 400);
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const { data: cli } = await db.from("clientes").select("id, ativo").eq("token_agente", token).maybeSingle();
-  if (!cli) return json({ erro: "Token não reconhecido. Gere o instalador de novo no AssisPrint." }, 401);
+  const au = await autenticar(db, token, maquinaId);
+  if (!au.cli) return json({ erro: au.erro }, au.status);
+  const cli = au.cli;
   if (!cli.ativo) return json({ erro: "Cliente inativo no AssisPrint." }, 403);
+  if (au.tokenId) await db.from("agente_tokens").update({ visto_em: new Date().toISOString(), versao: txt(b?.versao, 30), maquina: txt(pc.hostname, 80) }).eq("id", au.tokenId);
 
   const agora = new Date();
   const ipPublico = (req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim() || null;

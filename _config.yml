@@ -1,0 +1,10 @@
+# GitHub Pages (Jekyll): o que NÃO vai para o site público.
+# O código do agente, do instalador, as funções e os scripts do banco ficam só no repositório.
+exclude:
+  - README.md
+  - scripts/
+  - supabase/
+  - assisprint/supabase/
+  - assisprint/agente/agente.ps1
+  - assisprint/agente/publicar-atualizacao.ps1
+  - assisprint/agente/instalador/

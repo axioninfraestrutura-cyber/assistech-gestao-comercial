@@ -1,29 +1,51 @@
 ﻿# Gera assisprint/agente/AssisPrint-Agente.exe com o compilador C# que já vem no Windows (.NET Framework 4).
-# Rode de novo sempre que mudar agente.ps1 ou os arquivos .cs. O ícone vem de icone.ico (gerar-icone.ps1).
+# Rode de novo sempre que mudar os arquivos .cs. O ícone vem de icone.ico (gerar-icone.ps1).
 #   -Demo <arquivo.exe>   gera uma versão de TESTE (não pede administrador e grava imagens das telas com /fotos <pasta>)
-param([string]$Demo)
+# O .exe NÃO leva o agente: ele é baixado, criptografado, na instalação (veja Pacote.cs). Leva só a chave que abre o
+# pacote, lida de Documentos\assisprint\chave-pacote-agente.bin (fora do Git) e embaralhada a cada compilação.
+param([string]$Demo, [string]$ChavePacote = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'assisprint\chave-pacote-agente.bin'))
 $ErrorActionPreference = 'Stop'
 $aqui = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$sma = Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\v4.0_3.0.0.0__31bf3856ad364e35\System.Management.Automation.dll'
+if (-not (Test-Path $sma)) { throw "Não achei o System.Management.Automation.dll (PowerShell 5.1): $sma" }
+if (-not (Test-Path $ChavePacote)) { throw "Chave do pacote não encontrada: $ChavePacote" }
 $saida = if ($Demo) { $Demo } else { Join-Path (Split-Path $aqui -Parent) 'AssisPrint-Agente.exe' }
 $opc = @()
-# versão do instalador = $VERSAO do agente.ps1 (aparece no assistente e em "Aplicativos instalados")
+
+# versão do instalador = $VERSAO do agente.ps1
 $ps1 = Join-Path (Split-Path $aqui -Parent) 'agente.ps1'
 if ([IO.File]::ReadAllText($ps1) -notmatch "\`$VERSAO = '(\d+\.\d+\.\d+)'") { throw 'Não achei $VERSAO no agente.ps1' }
 $v = $Matches[1]
-$versaoCs = Join-Path $env:TEMP 'assisprint-versao.cs'
-[IO.File]::WriteAllText($versaoCs, "[assembly: System.Reflection.AssemblyVersion(`"$v.0`")]`r`n[assembly: System.Reflection.AssemblyFileVersion(`"$v.0`")]`r`nstatic class VersaoAgente { public const string V = `"$v`"; }`r`n")
-if ($Demo) {
-  $man = Join-Path $env:TEMP 'assisprint-demo.manifest'
-  (Get-Content "$aqui\app.manifest" -Raw) -replace 'requireAdministrator', 'asInvoker' | Set-Content $man -Encoding UTF8
-  $opc += '/define:DEMO', "/win32manifest:$man"
-} else { $opc += "/win32manifest:$aqui\app.manifest" }
-& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 @opc `
-  /win32icon:"$aqui\icone.ico" `
-  /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
-  /resource:"$(Split-Path $aqui -Parent)\agente.ps1,agente.ps1" `
-  /resource:"$aqui\icone-256.png,icone.png" `
-  /out:"$saida" "$aqui\Instalador.cs" "$aqui\Assistente.cs" "$aqui\Termo.cs" "$versaoCs"
-if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar ($LASTEXITCODE)" }
+
+# chave do pacote: guardada como duas sequências que só juntas (XOR) dão a chave
+$chave = [IO.File]::ReadAllBytes($ChavePacote); if ($chave.Length -ne 32) { throw 'A chave do pacote deve ter 32 bytes.' }
+$mascara = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($mascara)
+$a = ($mascara | ForEach-Object { '0x{0:x2}' -f $_ }) -join ','
+$b = (0..31 | ForEach-Object { '0x{0:x2}' -f ($chave[$_] -bxor $mascara[31 - $_]) }) -join ','
+$gerado = Join-Path $env:TEMP ('assisprint-' + [guid]::NewGuid().ToString('N') + '.cs')
+[IO.File]::WriteAllText($gerado, @"
+[assembly: System.Reflection.AssemblyVersion("$v.0")]
+[assembly: System.Reflection.AssemblyFileVersion("$v.0")]
+static class VersaoAgente { public const string V = "$v"; }
+static class Segredo {
+  static readonly byte[] a = { $a };
+  static readonly byte[] b = { $b };
+  public static byte[] Chave() { var k = new byte[32]; for (int i = 0; i < 32; i++) k[i] = (byte)(b[i] ^ a[31 - i]); return k; }
+}
+"@)
+try {
+  if ($Demo) {
+    $man = Join-Path $env:TEMP 'assisprint-demo.manifest'
+    (Get-Content "$aqui\app.manifest" -Raw) -replace 'requireAdministrator', 'asInvoker' | Set-Content $man -Encoding UTF8
+    $opc += '/define:DEMO', "/win32manifest:$man"
+  } else { $opc += "/win32manifest:$aqui\app.manifest" }
+  & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 @opc `
+    /win32icon:"$aqui\icone.ico" `
+    /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:"$sma" `
+    /resource:"$aqui\icone-256.png,icone.png" `
+    /out:"$saida" "$aqui\Instalador.cs" "$aqui\Assistente.cs" "$aqui\Termo.cs" "$aqui\Pacote.cs" "$gerado"
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar ($LASTEXITCODE)" }
+} finally { Remove-Item $gerado -Force -ErrorAction SilentlyContinue }
 Get-Item $saida | Select-Object Name, Length, LastWriteTime
