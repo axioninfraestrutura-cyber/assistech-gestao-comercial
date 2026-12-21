@@ -333,12 +333,13 @@ const Cliente = {
   async inicio() {
     const c = Est.eu.cliente_id;
     const hoje = new Date();
-    const [cli, eqs, sups, chs, mes, ant, meses] = await Promise.all([
+    const [cli, eqs, sups, chs, ativos, meses] = await Promise.all([
       sb.from('clientes').select('id,nome,franquia_pb,franquia_cor,dia_fechamento').eq('id', c).maybeSingle().then(chk),
       sb.from('equipamentos').select('*').eq('cliente_id', c).eq('ativo', true).order('apelido').then(chk),
       sb.from('suprimentos').select('*').then(chk),
       sb.from('chamados').select('*').eq('cliente_id', c).order('created_at', { ascending: false }).limit(5).then(chk),
-      null, null, graficoCliente(c, 12),
+      sb.from('ativos').select('id,tipo,vinculo,situacao,origem,ultimo_contato').neq('situacao', 'devolvido').then(chk),
+      graficoCliente(c, 12),
     ]);
     const p = periodoMes(hoje.getFullYear(), hoje.getMonth() - (hoje.getDate() < (cli?.dia_fechamento || 1) ? 1 : 0), cli?.dia_fechamento || 1);
     const pa = periodoMes(p.de.getFullYear(), p.de.getMonth() - 1, cli?.dia_fechamento || 1);
@@ -353,37 +354,60 @@ const Cliente = {
       <div class="small">${esc(ch.descricao.slice(0, 120))}</div>${ch.resposta ? `<div class="small ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}<div class="small muted">${relativo(ch.created_at)}</div></div></a>`).join('') : '<div class="vazio">Nenhum chamado.</div>';
     const pctCl = cAnt.total > 0 ? Math.round((cAtual.total - cAnt.total) / cAnt.total * 100) : null;
     const tendCl = pctCl === null || pctCl === 0 ? '' : `<span class="kpi-t flat">${pctCl > 0 ? '▲' : '▼'} ${Math.abs(pctCl)}% vs. período anterior</span>`;
+    const totalEquip = eqs.length + ativos.length;
+    // Parque por tipo (impressoras + TI), empilhado por propriedade
+    const TIPOS = [['impressora', 'Impressora'], ...Object.entries(TIPOS_ATIVO)];
+    const prop = a => a.vinculo === 'locacao' ? 'as' : a.vinculo === 'cliente' ? 'cli' : 'conf';
+    const torre = TIPOS.map(() => ({ as: 0, cli: 0, conf: 0 })); const tIdx = Object.fromEntries(TIPOS.map(([k], i) => [k, i]));
+    eqs.forEach(() => torre[0].as++);
+    ativos.forEach(a => { const i = tIdx[a.tipo] ?? tIdx.outro; torre[i][prop(a)]++; });
+    const vis = TIPOS.map(([, nome], i) => ({ nome, i })).filter(({ i }) => torre[i].as + torre[i].cli + torre[i].conf > 0);
+    const comps = ativos.filter(a => a.tipo !== 'monitor'); let cOn = 0, cSem = 0, cMan = 0;
+    comps.forEach(a => { if (a.origem !== 'agente') cMan++; else if (a.ultimo_contato && Date.now() - new Date(a.ultimo_contato) <= 3 * 864e5) cOn++; else cSem++; });
+    const nTi = ativos.length;
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Painel')}</h1>
         <p class="muted">Período atual: ${fmtData(p.de)} a ${fmtData(p.ate)}</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="cl-chamado">+ Pedir toner ou suporte</button></div></div>
       <div class="kpis ap-kpis">
         <div class="card kpi ciano" data-ir="#/consumo"><small>Páginas no período</small><strong>${fmtNum(cAtual.total)}</strong><div class="kpi-sub"><span class="muted">${cAtual.cor ? fmtNum(cAtual.cor) + ' coloridas' : 'P&B + cor'}</span> ${tendCl}</div></div>
-        <div class="card kpi"><small>Período anterior</small><strong>${fmtNum(cAnt.total)}</strong><div class="kpi-sub"><span class="muted">${cli?.franquia_pb ? 'franquia ' + fmtNum(cli.franquia_pb) + ' P&B' : (cAnt.cor ? fmtNum(cAnt.cor) + ' coloridas' : 'páginas')}</span></div></div>
+        <div class="card kpi" data-ir="#/equipamentos"><small>Equipamentos</small><strong>${fmtNum(totalEquip)}</strong><div class="kpi-sub"><span class="muted">${eqs.length} impressora${eqs.length === 1 ? '' : 's'} · ${nTi} de TI</span></div></div>
         <div class="card kpi ${problemas ? 'vermelho' : 'verde'}" data-ir="#/equipamentos"${problemas ? ' data-filtro="atencao"' : ''}><small>Impressoras</small><strong>${eqs.length}</strong><div class="kpi-sub"><span class="${problemas ? 'texto-perigo' : 'muted'}">${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div></div>
+        <div class="card kpi" data-ir="#/equipamentos"><small>Computadores em uso</small><strong>${cOn}</strong><div class="kpi-sub"><span class="${cSem ? 'texto-perigo' : 'muted'}">${comps.length} no total${cSem ? ' · ' + cSem + ' sem comunicação' : ''}</span></div></div>
         <div class="card kpi ${baixos ? 'amarelo' : ''}" data-ir="#/equipamentos"${baixos ? ' data-filtro="toner"' : ''}><small>Toner baixo</small><strong>${baixos}</strong><div class="kpi-sub"><span class="muted">${baixos ? (baixos > 1 ? 'impressoras' : 'impressora') + ' · a Assistech já foi avisada' : 'nenhum toner acabando'}</span></div></div>
       </div>
       <div class="grid-2 an-grid">
         <div class="card card-pad an-card"><div class="an-cab"><h3>Páginas por mês</h3><span class="muted small">P&B x coloridas · 12 meses</span></div><div class="an-graf-sm"><canvas id="cl-g-pag"></canvas></div></div>
+        ${totalEquip ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Meus equipamentos por tipo</h3><span class="muted small">impressoras, computadores, monitores…</span></div><div class="an-graf-sm"><canvas id="cl-g-torre"></canvas></div></div>`
+          : `<div class="card card-pad"><h3>Meus equipamentos</h3><div class="vazio">Nenhum equipamento cadastrado ainda.</div></div>`}
+      </div>
+      <div class="grid-2 an-grid">
         ${eqs.length ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Status das impressoras</h3><span class="muted small">situação atual</span></div><div class="an-graf-sm"><canvas id="cl-g-st"></canvas></div></div>`
-          : `<div class="card card-pad"><h3>Minhas impressoras</h3><div class="vazio">Nenhuma impressora cadastrada ainda.</div></div>`}
+          : `<div class="card card-pad"><h3>Status das impressoras</h3><div class="vazio">Nenhuma impressora cadastrada ainda.</div></div>`}
+        ${comps.length ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Situação dos computadores</h3><span class="muted small">comunicação com o agente</span></div><div class="an-graf-sm"><canvas id="cl-g-comp"></canvas></div></div>`
+          : `<div class="card card-pad"><h3>Situação dos computadores</h3><div class="vazio">Nenhum computador com agente coletor ainda.</div></div>`}
       </div>
       <div class="grid-2 an-grid">
         <div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>
-        <div class="card card-pad cl-atalho"><h3>Minhas impressoras</h3>
-          <p class="muted">${eqs.length} impressora${eqs.length === 1 ? '' : 's'}${problemas ? ' · ' + problemas + ' precisam de atenção' : ''}. Veja cada uma, com nível de toner, páginas e situação.</p>
-          <a class="btn" href="#/equipamentos">Ver minhas impressoras →</a></div>
+        <div class="card card-pad cl-atalho"><h3>Meus equipamentos</h3>
+          <p class="muted">${eqs.length} impressora${eqs.length === 1 ? '' : 's'} e ${nTi} equipamento${nTi === 1 ? '' : 's'} de TI${problemas ? ' · ' + problemas + ' precisam de atenção' : ''}. Veja cada um, com toner, páginas e situação.</p>
+          <a class="btn" href="#/equipamentos">Ver meus equipamentos →</a></div>
       </div>`;
     $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
     $$('.ap-kpis [data-ir]').forEach(k => k.onclick = () => { if (k.dataset.filtro) sessionStorage.setItem('ap_cl_imp', JSON.stringify({ situacao: k.dataset.filtro })); location.hash = k.dataset.ir; });
     if (Analises._disp()) {
       Analises._destruir();
       Analises._novo('cl-g-pag', Analises.cfgLinha(meses.map(m => m.curto), [{ label: 'P&B', data: meses.map(m => m.pb), cor: 'grafite', area: true }, { label: 'Coloridas', data: meses.map(m => m.cor), cor: 'ciano', area: true }], 'num'));
+      if (totalEquip) Analises._novo('cl-g-torre', Analises.cfgBarras(vis.map(v => v.nome), [
+        { label: 'Da Assistech (locação)', data: vis.map(v => torre[v.i].as), cor: 'roxo' },
+        { label: 'Do cliente', data: vis.map(v => torre[v.i].cli), cor: 'ciano' },
+        { label: 'A confirmar', data: vis.map(v => torre[v.i].conf), cor: 'cinza' }]));
       if (eqs.length) {
         const stc = {}; eqs.forEach(e => { const k = statusReal(e); stc[k] = (stc[k] || 0) + 1; }); const ks = Object.keys(stc);
         const corSt = { ok: 'verde', aviso: 'amarelo', erro: 'vermelho', offline: 'cinza', semcom: 'laranja', desconhecido: 'cinza' };
         Analises._novo('cl-g-st', Analises.cfgRosca(ks.map(k => STATUS_TXT[k] || k), ks.map(k => stc[k]), ks.map(k => corSt[k] || 'cinza')));
       }
+      if (comps.length) Analises._novo('cl-g-comp', Analises.cfgRosca(['Comunicando', 'Sem comunicação', 'Cadastro manual'], [cOn, cSem, cMan], ['verde', 'vermelho', 'cinza']));
     }
   },
 

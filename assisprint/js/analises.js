@@ -6,11 +6,14 @@ const Analises = {
   _escuro() { return document.documentElement.dataset.tema === 'escuro'; },
   _paleta() {
     const e = this._escuro();
+    const cs = getComputedStyle(document.body);
+    const v = (nome, fb) => { const x = (cs.getPropertyValue(nome) || '').trim(); return x || fb; };
     return {
-      roxo: '#4A1FE0', ciano: '#00AEEF', verde: '#1FA971', amarelo: '#E0A400', vermelho: '#E5484D',
-      laranja: '#F2810C', cinza: e ? '#7D7BA3' : '#9A98B8', grafite: e ? '#B9B7D6' : '#4A4870',
-      texto: e ? '#C9C7E0' : '#3A3960', grade: e ? 'rgba(255,255,255,.07)' : 'rgba(28,27,51,.07)',
-      fundo: e ? '#23233F' : '#FFFFFF', traco: e ? 'rgba(255,255,255,.14)' : 'rgba(28,27,51,.12)',
+      roxo: e ? '#8168FF' : '#4A1FE0', ciano: e ? '#38C6F4' : '#00AEEF', verde: e ? '#35C892' : '#1FA971',
+      amarelo: e ? '#F2C14E' : '#E0A400', vermelho: e ? '#F0636A' : '#E5484D', laranja: e ? '#FF9E42' : '#F2810C',
+      cinza: e ? '#8A88B0' : '#9A98B8', grafite: e ? '#C9C7E6' : '#4A4870',
+      texto: v('--texto', e ? '#E7E6F5' : '#3A3960'), grade: e ? 'rgba(255,255,255,.1)' : 'rgba(28,27,51,.07)',
+      fundo: v('--superficie', e ? '#181731' : '#FFFFFF'), traco: e ? 'rgba(255,255,255,.16)' : 'rgba(28,27,51,.12)',
     };
   },
   _alpha(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; },
