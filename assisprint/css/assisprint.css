@@ -608,6 +608,20 @@ body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s lin
 }
 .cl-tabela.agrupada th:nth-child(2), .cl-tabela.agrupada td:nth-child(2) { display: none; }
 
+/* ---------- Seletor de tipo do hub Equipamentos (Impressoras / Computadores e TI) ---------- */
+.ap-tipo-sel { display: inline-flex; gap: 4px; background: var(--superficie); border: 1px solid var(--borda); border-radius: 13px; padding: 4px; margin-bottom: 16px; max-width: 100%; }
+.ap-tipo-sel a { padding: 9px 18px; border-radius: 10px; font-weight: 600; font-size: .95rem; color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; transition: background .15s, color .15s; }
+.ap-tipo-sel a:hover { color: var(--titulo); background: var(--superficie-2); }
+.ap-tipo-sel a.ativo { background: var(--roxo); color: #fff; }
+.ap-tipo-sel a.ativo:hover { background: var(--roxo-escuro); color: #fff; }
+@media (max-width: 560px) { .ap-tipo-sel { display: flex; width: 100%; } .ap-tipo-sel a { flex: 1; justify-content: center; padding: 9px 8px; } }
+
+/* ---------- Modal largo (cadastro de equipamento): usa quase toda a tela, campos em 3 colunas, sem rolar ---------- */
+.modal.modal-largo { width: min(1180px, 95vw); }
+.modal.modal-largo .grid-form { grid-template-columns: repeat(3, 1fr); gap: 14px 18px; }
+@media (max-width: 900px) { .modal.modal-largo .grid-form { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .modal.modal-largo .grid-form { grid-template-columns: 1fr; } }
+
 /* ---------- Abrir chamado (site): formulário em etapas ---------- */
 .modal.modal-chamado { width: min(760px, 100%); }
 .modal-chamado .modal-corpo { padding: 8px 26px 18px; background: var(--fundo); }

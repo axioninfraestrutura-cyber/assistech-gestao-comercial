@@ -69,8 +69,10 @@ const Parque = (() => {
     const equipe = ehEquipe(), todos = equipe && !clienteId;
     const [ativos, clientes] = await Promise.all([carregar(clienteId), todos ? sb.from('clientes').select('id,nome').order('nome').then(chk) : null]);
     const nomeCli = Object.fromEntries((clientes || []).map(c => [c.id, c.nome]));
+    const hub = todos && titulo !== false && !window.AP_APP;
     alvo.innerHTML = `
-      ${titulo ? `<div class="ap-titulo"><div><h1>${todos ? 'Parque de TI' : equipe ? 'Equipamentos de TI' : 'Meus equipamentos'}</h1>
+      ${hub ? abasEquip('parque') : ''}
+      ${titulo ? `<div class="ap-titulo"><div><h1>${todos ? (hub ? 'Computadores e TI' : 'Parque de TI') : equipe ? 'Equipamentos de TI' : 'Meus equipamentos'}</h1>
         <p class="muted">${todos ? 'Computadores, notebooks e monitores de todos os clientes' : 'Computadores, notebooks, monitores e outros equipamentos, por setor'}</p></div>
         <div class="ap-acoes"><button class="btn" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div></div>`
       : `<div class="ap-acoes pq-acoes-aba"><button class="btn btn-sm" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-sm btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div>`}
@@ -429,6 +431,7 @@ const Parque = (() => {
         } else { dup(await sb.from('ativos').update(campos).eq('id', a.id)); toast('Equipamento salvo'); App.navegar(true); }
       },
     });
+    if (!window.AP_APP) $('#modal')?.classList.add('modal-largo');
     const verLoc = () => $$('.pe-loc').forEach(l => { l.style.display = $('#pe-vinc').value === 'locacao' ? '' : 'none'; });
     $('#pe-vinc').onchange = verLoc; verLoc();
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {

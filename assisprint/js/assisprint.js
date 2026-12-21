@@ -62,6 +62,12 @@ function campoBusca({ id, valor = '', placeholder = 'Buscar', classe = '' }) {
   return `<div class="ap-busca ${classe}"><svg class="ap-busca-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="${id}" value="${esc(valor)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="${esc(placeholder)}"><button type="button" class="ap-busca-x" aria-label="Limpar pesquisa" tabindex="-1">×</button></div>`;
 }
 document.addEventListener('click', ev => { const x = ev.target.closest('.ap-busca-x'); if (!x) return; const i = x.parentElement.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); });
+// Seletor de tipo do hub "Equipamentos" (equipe): alterna entre impressoras e computadores/TI, mantendo cada rota.
+function abasEquip(ativa) {
+  return `<nav class="ap-tipo-sel" aria-label="Tipo de equipamento">
+    <a href="#/equipamentos" class="${ativa === 'equipamentos' ? 'ativo' : ''}">🖨️ Impressoras</a>
+    <a href="#/parque" class="${ativa === 'parque' ? 'ativo' : ''}">💻 Computadores e TI</a></nav>`;
+}
 // Número do ativo (patrimônio) da impressora
 const seloAtivo = e => e.numero_ativo ? `<span class="ap-ativo" title="Número do ativo (patrimônio)">Ativo ${esc(e.numero_ativo)}</span>` : '';
 function barraToner(s, compacta = false) {
@@ -187,7 +193,7 @@ const App = {
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
-      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['parque', 'Parque de TI'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
       : [['parque', 'Meus equipamentos'], ['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
@@ -216,7 +222,7 @@ const App = {
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
     const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'parque');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (rota === 'ativo' && a.dataset.rota === 'parque') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo'].includes(rota) && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'parque')) || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
     const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;
@@ -930,7 +936,8 @@ const Equipe = {
     const filtro = sessionStorage.getItem('ap_eq_filtro') || '';
     const lista = eqs.filter(e => e.ativo && (!filtro || (filtro === 'problema' ? statusReal(e) !== 'ok' : filtro === 'toner' ? (supPor[e.id] || []).some(s => s.percentual !== null && s.percentual < 10) : true)));
     vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Equipamentos</h1><p class="muted">Todas as impressoras em contrato.</p></div>
+      ${abasEquip('equipamentos')}
+      <div class="ap-titulo"><div><h1>Impressoras</h1><p class="muted">Todas as impressoras em contrato.</p></div>
         <div class="ap-acoes">${campoBusca({ id: 'eq-busca', placeholder: 'Buscar ativo, modelo, série, IP ou setor', classe: 'ap-busca-curta' })}
           <select id="eq-filtro" style="width:auto">${opcoes([{ v: '', t: 'Todas' }, { v: 'problema', t: 'Com problema' }, { v: 'toner', t: 'Toner baixo' }], filtro)}</select></div></div>
       <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Cliente</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th></tr></thead><tbody id="eq-corpo">
