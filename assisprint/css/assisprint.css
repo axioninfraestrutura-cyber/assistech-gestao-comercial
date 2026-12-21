@@ -622,6 +622,26 @@ body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s lin
 @media (max-width: 900px) { .modal.modal-largo .grid-form { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .modal.modal-largo .grid-form { grid-template-columns: 1fr; } }
 
+/* ---------- Painel: KPIs com tendência, uso de franquia e ícones limpos (sem emoji) ---------- */
+.kpi-sub { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 5px; flex-wrap: wrap; }
+.kpi-t { font-weight: 700; font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.kpi-t.bom { color: var(--verde); background: var(--verde-claro); }
+.kpi-t.ruim { color: var(--vermelho); background: var(--vermelho-claro); }
+.kpi-t.flat, .kpi-t.novo { color: var(--muted); background: var(--fundo); border: 1px solid var(--borda); }
+.pn-uso { display: grid; gap: 14px; }
+.pn-uso-item { display: block; text-decoration: none; color: inherit; padding: 2px 4px; }
+.pn-uso-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13.5px; color: var(--titulo); font-weight: 600; margin-bottom: 5px; }
+.pn-uso-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-barra { height: 8px; border-radius: 999px; background: var(--fundo); border: 1px solid var(--borda); overflow: hidden; margin-bottom: 4px; }
+.pn-barra > i { display: block; height: 100%; background: var(--roxo); border-radius: 999px; }
+.pn-barra.alto > i { background: var(--amarelo); }
+.pn-barra.over > i { background: var(--vermelho); }
+.pn-ico { width: 18px; height: 18px; flex: none; }
+.pn-ico-erro { color: var(--vermelho); }
+.pn-ico-toner { color: #c27c00; }
+.ap-alerta > span { display: inline-flex; align-items: center; }
+[data-tema="escuro"] .pn-ico-toner { color: var(--amarelo); }
+
 /* ---------- Impressoras: barra, tabela e cartões no mesmo padrão de Computadores ---------- */
 .cl-barra.eq-barra { grid-template-columns: minmax(240px, 1.4fr) repeat(4, minmax(130px, 1fr)) auto; }
 .eq-barra .cl-vis { width: max-content; }

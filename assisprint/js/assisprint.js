@@ -590,43 +590,81 @@ const linhasConsumoCSV = (eqs, cons) => eqs.map(e => { const x = cons.porEq[e.id
 // ============================== Equipe Assistech ==============================
 const Equipe = {
   async painel() {
-    const [clis, eqs, alertas, chs] = await Promise.all([
+    const hoje = new Date();
+    const perMes = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
+    const prev = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+    const perAnt = periodoMes(prev.getFullYear(), prev.getMonth(), 1);
+    const [clis, eqs, alertas, chs, sups] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
-      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo').eq('ativo', true).then(chk),
+      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo,valor_mensal,valor_pagina_pb,valor_pagina_cor').eq('ativo', true).then(chk),
       sb.from('alertas').select('*').is('resolvido_em', null).order('criado_em', { ascending: false }).limit(100).then(chk),
       sb.from('chamados').select('*').neq('status', 'Concluído').order('created_at', { ascending: false }).limit(50).then(chk),
+      sb.from('suprimentos').select('equipamento_id,percentual,cor').then(chk),
     ]);
-    const hoje = new Date(); const { de, ate } = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
-    const consumos = await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r])));
-    const paginasMes = consumos.reduce((s, [, r]) => s + r.total, 0);
+    const [consMesArr, consAntArr] = await Promise.all([
+      Promise.all(clis.map(c => consumo(c.id, perMes.de, perMes.ate).then(r => [c.id, r]))),
+      Promise.all(clis.map(c => consumo(c.id, perAnt.de, perAnt.ate).then(r => [c.id, r]))),
+    ]);
+    const consMes = Object.fromEntries(consMesArr), consAnt = Object.fromEntries(consAntArr);
     const cliMap = Object.fromEntries(clis.map(c => [c.id, c])), eqMap = Object.fromEntries(eqs.map(e => [e.id, e]));
     const semCom = eqs.filter(e => statusReal(e) === 'semcom'), comErro = eqs.filter(e => ['erro', 'aviso'].includes(statusReal(e)));
+    const comunicando = eqs.filter(e => !['semcom', 'desconhecido'].includes(statusReal(e)));
     const agentesParados = clis.filter(c => !c.agente_visto_em || Date.now() - new Date(c.agente_visto_em) > AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3);
+    const tonerBaixoEqs = new Set(sups.filter(s => s.percentual != null && s.percentual < 10).map(s => s.equipamento_id));
+    const fatDe = (c, cons) => calcularFatura(c, cons, eqs.filter(e => e.cliente_id === c.id)).total;
+    const paginasMes = clis.reduce((s, c) => s + consMes[c.id].total, 0), paginasAnt = clis.reduce((s, c) => s + consAnt[c.id].total, 0);
+    const corMes = clis.reduce((s, c) => s + consMes[c.id].cor, 0);
+    const fatMes = clis.reduce((s, c) => s + fatDe(c, consMes[c.id]), 0), fatAnt = clis.reduce((s, c) => s + fatDe(c, consAnt[c.id]), 0);
+    const pct = (a, b) => b > 0 ? Math.round((a - b) / b * 100) : null;
+    const tend = (a, b, bomSobe = true) => { const p = pct(a, b); if (p === null) return a > 0 ? '<span class="kpi-t novo">novo no mês</span>' : ''; if (p === 0) return '<span class="kpi-t flat">estável</span>';
+      const sobe = p > 0, bom = bomSobe === sobe; return `<span class="kpi-t ${bom ? 'bom' : 'ruim'}">${sobe ? '▲' : '▼'} ${Math.abs(p)}% vs. mês passado</span>`; };
+    const usoFranquia = clis.filter(c => c.modalidade !== 'pagina' && c.franquia_pb).map(c => { const pb = consMes[c.id].pb; return { c, pb, fr: c.franquia_pb, p: Math.round(pb * 100 / c.franquia_pb) }; }).sort((a, b) => b.p - a.p);
+    const topCli = clis.map(c => ({ c, fat: fatDe(c, consMes[c.id]), pag: consMes[c.id].total })).filter(t => t.pag || t.fat).sort((a, b) => b.fat - a.fat).slice(0, 6);
+    const probs = [...comErro, ...semCom];
+    const ICO = {
+      erro: '<svg class="pn-ico pn-ico-erro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.7 18.5a2 2 0 0 0 1.7 3h17.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z"/><path d="M12 9v4.5M12 17.5h.01"/></svg>',
+      toner: '<svg class="pn-ico pn-ico-toner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 18h10v3H7z"/></svg>',
+      chamado: '<svg class="pn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.8 3.8 0 0 0-5 4.9l-6.1 6.1a1.6 1.6 0 0 0 2.3 2.3l6.1-6.1a3.8 3.8 0 0 0 4.9-5l-2.4 2.4-2.2-2.2z"/></svg>',
+    };
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Painel</h1><p class="muted">Visão geral do parque de impressoras dos clientes.</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="pn-novo">+ Novo cliente</button></div></div>
       <div class="kpis ap-kpis">
-        <div class="card kpi" data-ir="#/clientes"><small>Clientes ativos</small><strong>${clis.length}</strong><span>${agentesParados.length} com agente parado</span></div>
-        <div class="card kpi ciano" data-ir="#/equipamentos"><small>Impressoras</small><strong>${eqs.length}</strong><span>${semCom.length} sem comunicação</span></div>
-        <div class="card kpi verde" data-ir="#/faturamento"><small>Páginas este mês</small><strong>${fmtNum(paginasMes)}</strong><span>todos os clientes</span></div>
-        <div class="card kpi amarelo"><small>Alertas abertos</small><strong>${alertas.length}</strong><span>${alertas.filter(a => a.tipo === 'toner_baixo').length} de toner baixo</span></div>
-        <div class="card kpi vermelho" data-ir="#/chamados"><small>Chamados em aberto</small><strong>${chs.length}</strong><span>${chs.filter(c => c.status === 'Aberto').length} ainda não atendidos</span></div>
+        <div class="card kpi" data-ir="#/faturamento"><small>Faturamento do mês</small><strong>${fmtMoeda(fatMes)}</strong><div class="kpi-sub">${tend(fatMes, fatAnt) || '<span class="muted">estimado pelos contratos</span>'}</div></div>
+        <div class="card kpi ciano" data-ir="#/faturamento"><small>Páginas este mês</small><strong>${fmtNum(paginasMes)}</strong><div class="kpi-sub">${tend(paginasMes, paginasAnt) || `<span class="muted">${fmtNum(corMes)} coloridas</span>`}</div></div>
+        <div class="card kpi verde" data-ir="#/equipamentos"><small>Impressoras</small><strong>${eqs.length}</strong><div class="kpi-sub"><span class="muted">${comunicando.length} em comunicação · ${semCom.length} sem</span></div></div>
+        <div class="card kpi" data-ir="#/clientes"><small>Clientes ativos</small><strong>${clis.length}</strong><div class="kpi-sub"><span class="${agentesParados.length ? 'texto-perigo' : 'muted'}">${agentesParados.length ? agentesParados.length + ' com agente parado' : 'agentes em dia'}</span></div></div>
+        <div class="card kpi amarelo"><small>Alertas / toner</small><strong>${alertas.length}</strong><div class="kpi-sub"><span class="muted">${tonerBaixoEqs.size} impressora${tonerBaixoEqs.size === 1 ? '' : 's'} com toner baixo</span></div></div>
+        <div class="card kpi vermelho" data-ir="#/chamados"><small>Chamados em aberto</small><strong>${chs.length}</strong><div class="kpi-sub"><span class="${chs.filter(c => c.status === 'Aberto').length ? 'texto-perigo' : 'muted'}">${chs.filter(c => c.status === 'Aberto').length} ainda não atendidos</span></div></div>
       </div>
       <div class="grid-2">
-        <div class="card card-pad"><h3>Alertas (toner e erros)</h3>
-          ${alertas.length ? alertas.slice(0, 15).map(a => { const e = eqMap[a.equipamento_id]; return `<a class="ap-alerta link-bloco" href="#/equip?id=${a.equipamento_id}"><span>${a.tipo === 'erro' ? '⚠' : '🖨'}</span>
-            <div><strong>${esc(a.mensagem)}</strong><div class="small muted">${esc(cliMap[e?.cliente_id]?.nome || '')} · ${esc(e ? nomeEquip(e) : '')}${e?.setor ? ' · ' + esc(e.setor) : ''} · ${relativo(a.criado_em)}</div></div></a>`; }).join('') : '<div class="vazio">Nenhum alerta aberto. 👍</div>'}
+        <div class="card card-pad"><h3>Uso da franquia P&B <span class="muted small">neste mês</span></h3>
+          ${usoFranquia.length ? `<div class="pn-uso">${usoFranquia.slice(0, 8).map(u => `<a class="pn-uso-item link-bloco" href="#/cliente?id=${u.c.id}&aba=consumo">
+            <div class="pn-uso-top"><span>${esc(u.c.nome)}</span><b class="${u.p > 100 ? 'texto-perigo' : ''}">${u.p}%</b></div>
+            <div class="pn-barra ${u.p > 100 ? 'over' : u.p >= 85 ? 'alto' : ''}"><i style="width:${Math.min(100, u.p)}%"></i></div>
+            <div class="small muted">${fmtNum(u.pb)} de ${fmtNum(u.fr)} páginas${u.p > 100 ? ' · excedeu a franquia' : ''}</div></a>`).join('')}</div>` : '<div class="vazio">Nenhum cliente com franquia definida (todos por página).</div>'}
         </div>
         <div class="card card-pad"><h3>Chamados em aberto <a class="link small" href="#/chamados">Ver todos →</a></h3>
-          ${chs.length ? chs.slice(0, 10).map(c => `<a class="ap-alerta link-bloco" href="#/chamados"><span>${c.tipo === 'Toner' ? '🖨' : '🛠'}</span>
+          ${chs.length ? chs.slice(0, 8).map(c => `<a class="ap-alerta link-bloco" href="#/chamados"><span>${c.tipo === 'Toner' ? ICO.toner : ICO.chamado}</span>
             <div><strong>${esc(c.tipo)} · ${esc(cliMap[c.cliente_id]?.nome || '')}</strong><div class="small">${esc(c.descricao.slice(0, 90))}</div>
             <div class="small muted"><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${esc(c.status)}</span> · ${relativo(c.created_at)}</div></div></a>`).join('') : '<div class="vazio">Nenhum chamado em aberto.</div>'}
         </div>
       </div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Impressoras com problema</h3>
-          ${[...comErro, ...semCom].length ? [...comErro, ...semCom].slice(0, 15).map(e => `<a class="ap-alerta link-bloco" href="#/equip?id=${e.id}"><span>🖨</span>
+          ${probs.length ? probs.slice(0, 12).map(e => `<a class="ap-alerta link-bloco" href="#/equip?id=${e.id}"><span>${ICO.toner}</span>
             <div><strong>${esc(nomeEquip(e))} ${seloStatus(e)}</strong><div class="small muted">${esc(cliMap[e.cliente_id]?.nome || '')}${e.setor ? ' · ' + esc(e.setor) : ''} · ${statusReal(e) === 'semcom' ? 'última leitura ' + relativo(e.ultima_leitura_em) : esc(e.status_texto || '')}</div></div></a>`).join('') : '<div class="vazio">Todas as impressoras estão funcionando.</div>'}
+        </div>
+        <div class="card card-pad"><h3>Alertas (toner e erros)</h3>
+          ${alertas.length ? alertas.slice(0, 12).map(a => { const e = eqMap[a.equipamento_id]; return `<a class="ap-alerta link-bloco" href="#/equip?id=${a.equipamento_id}"><span>${a.tipo === 'erro' ? ICO.erro : ICO.toner}</span>
+            <div><strong>${esc(a.mensagem)}</strong><div class="small muted">${esc(cliMap[e?.cliente_id]?.nome || '')} · ${esc(e ? nomeEquip(e) : '')}${e?.setor ? ' · ' + esc(e.setor) : ''} · ${relativo(a.criado_em)}</div></div></a>`; }).join('') : '<div class="vazio">Nenhum alerta aberto.</div>'}
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card card-pad"><h3>Top clientes do mês <span class="muted small">por faturamento</span></h3>
+          ${topCli.length ? `<table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Páginas</th><th>Faturamento</th></tr></thead><tbody>
+            ${topCli.map(t => `<tr class="clicavel" data-ir="#/cliente?id=${t.c.id}&aba=consumo"><td><strong>${esc(t.c.nome)}</strong></td><td>${fmtNum(t.pag)}</td><td><b>${fmtMoeda(t.fat)}</b></td></tr>`).join('')}
+          </tbody></table>` : '<div class="vazio">Sem páginas registradas neste mês.</div>'}
         </div>
         <div class="card card-pad"><h3>Agentes coletores</h3>
           ${clis.length ? `<table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Último contato</th><th>Computador</th></tr></thead><tbody>
