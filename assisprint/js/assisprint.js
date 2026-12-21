@@ -65,8 +65,8 @@ document.addEventListener('click', ev => { const x = ev.target.closest('.ap-busc
 // Seletor de tipo do hub "Equipamentos" (equipe): alterna entre impressoras e computadores/TI, mantendo cada rota.
 function abasEquip(ativa) {
   return `<nav class="ap-tipo-sel" aria-label="Tipo de equipamento">
-    <a href="#/equipamentos" class="${ativa === 'equipamentos' ? 'ativo' : ''}">🖨️ Impressoras</a>
-    <a href="#/parque" class="${ativa === 'parque' ? 'ativo' : ''}">💻 Computadores e TI</a></nav>`;
+    <a href="#/equipamentos" class="${ativa === 'equipamentos' ? 'ativo' : ''}">Impressoras</a>
+    <a href="#/parque" class="${ativa === 'parque' ? 'ativo' : ''}">Computadores e TI</a></nav>`;
 }
 // Número do ativo (patrimônio) da impressora
 const seloAtivo = e => e.numero_ativo ? `<span class="ap-ativo" title="Número do ativo (patrimônio)">Ativo ${esc(e.numero_ativo)}</span>` : '';
@@ -856,8 +856,10 @@ const Equipe = {
     $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
   },
 
-  modalEquipamento(e) {
+  modalEquipamento(e, clientes = null) {
+    const pedeCliente = !e.id && !e.cliente_id && clientes && clientes.length;
     abrirModal(e.id ? 'Editar impressora' : 'Nova impressora', `<div class="grid-form">
+        ${pedeCliente ? `<label class="campo full">Cliente<select id="me-cli">${opcoes(clientes.map(c => ({ v: c.id, t: c.nome })))}</select></label>` : ''}
         <label class="campo">Nº do ativo (patrimônio)<input id="me-numativo" value="${esc(e.numero_ativo || '')}" placeholder="Ex.: 000123"></label>
         <span></span>
         <label class="campo">Nome / apelido<input id="me-apelido" value="${esc(e.apelido || '')}" placeholder="Ex.: Impressora do Financeiro"></label>
@@ -889,7 +891,7 @@ const Equipe = {
         if (!campos.apelido && !campos.modelo) throw new Error('Informe um nome ou o modelo');
         const ativoDup = r => { if (r.error?.code === '23505') throw new Error(`O ativo ${campos.numero_ativo} já está em outra impressora.`); return chk(r); };
         if (e.id) { campos.ativo = $('#me-ativo').checked; ativoDup(await sb.from('equipamentos').update(campos).eq('id', e.id)); toast('Impressora salva'); }
-        else { const n = ativoDup(await sb.from('equipamentos').insert({ ...campos, cliente_id: e.cliente_id }).select('id').single()); toast('Impressora cadastrada'); location.hash = `#/equip?id=${n.id}`; return; }
+        else { const cid = e.cliente_id ?? (pedeCliente ? +$('#me-cli').value : null); if (!cid) throw new Error('Escolha o cliente'); const n = ativoDup(await sb.from('equipamentos').insert({ ...campos, cliente_id: cid }).select('id').single()); toast('Impressora cadastrada'); location.hash = `#/equip?id=${n.id}`; return; }
         App.navegar(true);
       }
     });
@@ -931,24 +933,89 @@ const Equipe = {
   modalAtender(ch) { return Chamados.editar(ch); },
 
   async equipamentos() {
-    const [eqs, clis, sups] = await Promise.all([sb.from('equipamentos').select('*').order('cliente_id').then(chk), sb.from('clientes').select('id,nome').then(chk), sb.from('suprimentos').select('*').then(chk)]);
+    const [eqs, clis, sups] = await Promise.all([sb.from('equipamentos').select('*').then(chk), sb.from('clientes').select('id,nome').order('nome').then(chk), sb.from('suprimentos').select('*').then(chk)]);
     const cliMap = Object.fromEntries(clis.map(c => [c.id, c])); const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
-    const filtro = sessionStorage.getItem('ap_eq_filtro') || '';
-    const lista = eqs.filter(e => e.ativo && (!filtro || (filtro === 'problema' ? statusReal(e) !== 'ok' : filtro === 'toner' ? (supPor[e.id] || []).some(s => s.percentual !== null && s.percentual < 10) : true)));
+    const ativos = eqs.filter(e => e.ativo);
+    const menorToner = e => Math.min(101, ...(supPor[e.id] || []).map(s => s.percentual).filter(p => p != null && p >= 0));
+    const comunicando = e => !['semcom', 'desconhecido'].includes(statusReal(e));
+    const comProblema = e => ['erro', 'aviso', 'offline'].includes(statusReal(e));
+    const tonerBaixo = e => menorToner(e) < 10;
+    const setorNome = e => e.setor || '(sem setor)';
+    const st = Object.assign({ busca: '', cli: '', setor: '', fab: '', ordem: 'cliente', filtro: '', vis: 'lista' }, JSON.parse(sessionStorage.getItem('ap_eq2') || '{}'));
+    const guardar = () => sessionStorage.setItem('ap_eq2', JSON.stringify(st));
+    const setores = [...new Set(ativos.map(setorNome))].sort((a, b) => (a === '(sem setor)') - (b === '(sem setor)') || a.localeCompare(b, 'pt-BR'));
+    const fabricantes = [...new Set(ativos.map(e => e.fabricante).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const conta = f => ativos.filter(f).length;
+    const FILTROS = [['', 'Todos'], ['comunicando', 'Em comunicação'], ['semcom', 'Sem comunicação'], ['problema', 'Com problema'], ['toner', 'Toner baixo']];
+    const passa = (e, f = st.filtro) => !f || (f === 'comunicando' ? comunicando(e) : f === 'semcom' ? statusReal(e) === 'semcom' : f === 'problema' ? comProblema(e) : f === 'toner' ? tonerBaixo(e) : true);
+    const icoImp = '<svg class="pq-ico" viewBox="0 0 24 24" fill="none" stroke="var(--roxo)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 18h10v3H7z"/><circle cx="17.5" cy="12" r=".6"/></svg>';
+    const sub = e => [e.modelo && nomeEquip(e) !== e.modelo ? e.modelo : '', cliMap[e.cliente_id]?.nome].filter(Boolean).map(esc).join(' · ');
     vista().innerHTML = `
       ${abasEquip('equipamentos')}
       <div class="ap-titulo"><div><h1>Impressoras</h1><p class="muted">Todas as impressoras em contrato.</p></div>
-        <div class="ap-acoes">${campoBusca({ id: 'eq-busca', placeholder: 'Buscar ativo, modelo, série, IP ou setor', classe: 'ap-busca-curta' })}
-          <select id="eq-filtro" style="width:auto">${opcoes([{ v: '', t: 'Todas' }, { v: 'problema', t: 'Com problema' }, { v: 'toner', t: 'Toner baixo' }], filtro)}</select></div></div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Cliente</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th></tr></thead><tbody id="eq-corpo">
-        ${lista.map(e => `<tr class="clicavel" data-ir="#/equip?id=${e.id}" data-busca="${esc([e.numero_ativo, cliMap[e.cliente_id]?.nome, e.apelido, e.modelo, e.serie, e.ip, e.setor].join(' ').toLowerCase())}">
-          <td><strong>${esc(e.numero_ativo || '—')}</strong></td><td>${esc(cliMap[e.cliente_id]?.nome || '')}</td><td><strong>${esc(nomeEquip(e))}</strong><div class="sub">${esc(e.modelo || '')}</div></td><td>${esc(e.setor || '—')}</td>
-          <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}</td><td>${tonersCompactos(supPor[e.id])}</td>
-          <td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong>${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhuma impressora.</td></tr>'}
-      </tbody></table></div></div>`;
-    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
-    $('#eq-filtro').onchange = ev => { sessionStorage.setItem('ap_eq_filtro', ev.target.value); App.navegar(); };
-    $('#eq-busca').oninput = ev => { const t = ev.target.value.toLowerCase().trim(); $$('#eq-corpo tr[data-busca]').forEach(tr => tr.classList.toggle('hidden', t && !tr.dataset.busca.includes(t))); };
+        <div class="ap-acoes"><button class="btn" id="eq-csv">⇩ Exportar planilha</button><button class="btn btn-primario" id="eq-novo">+ Cadastrar impressora</button></div></div>
+      ${ativos.length ? `<div class="card cl-barra eq-barra">
+        ${campoBusca({ id: 'eq-busca', placeholder: 'Buscar por nº do ativo, nome, cliente, modelo, série, IP ou setor' })}
+        <label class="cl-campo"><span>Cliente</span><select id="eq-cli"></select></label>
+        <label class="cl-campo"><span>Setor</span><select id="eq-setor"></select></label>
+        <label class="cl-campo"><span>Fabricante</span><select id="eq-fab"></select></label>
+        <label class="cl-campo"><span>Ordenar por</span><select id="eq-ordem">${opcoes([{ v: 'cliente', t: 'Cliente' }, { v: 'nome', t: 'Nome' }, { v: 'status', t: 'Situação' }, { v: 'contador', t: 'Contador' }, { v: 'toner', t: 'Toner (menor)' }], st.ordem)}</select></label>
+        <div class="cl-campo"><span>Exibir</span><div class="cl-vis" role="group" aria-label="Forma de exibir">
+          <button type="button" data-vis="lista">Lista</button><button type="button" data-vis="cartoes">Cartões</button></div></div>
+        <div class="cl-chips" id="eq-chips"></div>
+      </div>` : ''}
+      <div id="eq-lista">${ativos.length ? '' : '<div class="card vazio">Nenhuma impressora ainda. Instale o agente coletor em cada cliente (ele encontra as impressoras da rede sozinho) ou use “+ Cadastrar impressora”.</div>'}</div>`;
+    $('#eq-novo').onclick = () => this.modalEquipamento({}, clis);
+    $('#eq-csv').onclick = () => baixarCSV('impressoras.csv', ativos.map(e => ({ Cliente: cliMap[e.cliente_id]?.nome || '', 'Nº do ativo': e.numero_ativo || '', Nome: nomeEquip(e), Fabricante: e.fabricante || '', Modelo: e.modelo || '', 'Nº de série': e.serie || '', IP: e.ip || '', Setor: e.setor || '', 'Tipo': e.colorida ? 'Colorida' : 'P&B', 'Situação': STATUS_TXT[statusReal(e)], 'Menor toner (%)': menorToner(e) <= 100 ? menorToner(e) : '', Contador: e.contador_total ?? '', 'Última leitura': e.ultima_leitura_em ? fmtDataHora(e.ultima_leitura_em) : '' })));
+    if (!ativos.length) return;
+    $('#eq-cli').innerHTML = opcoes([{ v: '', t: 'Todos os clientes' }, ...clis.filter(c => ativos.some(e => e.cliente_id === c.id)).map(c => ({ v: String(c.id), t: c.nome }))], st.cli);
+    $('#eq-setor').innerHTML = opcoes([{ v: '', t: `Todos os setores (${setores.length})` }, ...setores.map(s => ({ v: s, t: `${s} (${conta(e => setorNome(e) === s)})` }))], st.setor);
+    $('#eq-fab').innerHTML = opcoes([{ v: '', t: 'Todos os fabricantes' }, ...fabricantes.map(f => ({ v: f, t: `${f} (${conta(e => e.fabricante === f)})` }))], st.fab);
+    $('#eq-busca').value = st.busca;
+
+    const linha = e => `<tr data-eq="${e.id}">
+        <td><strong>${esc(e.numero_ativo || '—')}</strong></td>
+        <td>${esc(cliMap[e.cliente_id]?.nome || '')}</td>
+        <td><div class="pq-nome">${icoImp}<div><b>${esc(nomeEquip(e))}</b><div class="small muted">${esc(e.modelo || (e.colorida ? 'Colorida' : 'P&B'))}</div></div></div></td>
+        <td>${esc(e.setor || '—')}</td>
+        <td class="pq-mono small">${esc(e.serie || '—')}${e.ip ? `<div class="muted">${esc(e.ip)}</div>` : ''}</td>
+        <td>${seloStatus(e)}${e.ultima_leitura_em ? `<div class="small muted">${relativo(e.ultima_leitura_em)}</div>` : ''}</td>
+        <td>${tonersCompactos(supPor[e.id])}</td>
+        <td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong></td></tr>`;
+    const cartao = e => `<a class="card pq-cartao eqc-${statusReal(e)}" href="#/equip?id=${e.id}">
+        <div class="pq-c-topo">${icoImp}<div class="pq-c-tit"><strong>${esc(nomeEquip(e))}</strong><span>${sub(e) || '&nbsp;'}</span></div></div>
+        <div class="pq-c-st">${seloStatus(e)}${e.ultima_leitura_em ? `<span class="muted small">${relativo(e.ultima_leitura_em)}</span>` : ''}</div>
+        ${(supPor[e.id] || []).some(x => x.cor) ? `<div class="eq-c-toner">${tonersCompactos(supPor[e.id])}</div>` : ''}
+        <dl class="pq-c-dados"><dt>Nº do ativo</dt><dd>${e.numero_ativo ? `<b>${esc(e.numero_ativo)}</b>` : '—'}</dd><dt>Série</dt><dd class="pq-mono">${esc(e.serie || '—')}</dd><dt>IP</dt><dd class="pq-mono">${esc(e.ip || '—')}</dd><dt>Contador</dt><dd><b>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</b></dd></dl></a>`;
+    const sev = e => { const s = statusReal(e); return s === 'semcom' || s === 'erro' ? 0 : s === 'aviso' || s === 'offline' ? 1 : s === 'ok' ? 2 : 3; };
+    const desenhar = () => {
+      const termo = (st.busca || '').trim().toLowerCase();
+      const base = ativos.filter(e => (!st.cli || String(e.cliente_id) === st.cli) && (!st.setor || setorNome(e) === st.setor) && (!st.fab || e.fabricante === st.fab)
+        && (!termo || [e.numero_ativo, cliMap[e.cliente_id]?.nome, e.apelido, e.fabricante, e.modelo, e.serie, e.ip, e.setor].join(' ').toLowerCase().includes(termo)));
+      $('#eq-chips').innerHTML = FILTROS.map(([v, t]) => { const n = base.filter(e => passa(e, v)).length; const cls = v === 'comunicando' ? 'sit-ok' : v === 'problema' ? 'sit-atencao' : v === 'toner' ? 'sit-toner' : '';
+        return `<button type="button" data-f="${v}" class="${st.filtro === v ? 'ativo' : ''} ${cls}"${v && !n && st.filtro !== v ? ' disabled' : ''}>${t}<span>${n}</span></button>`; }).join('');
+      $$('.eq-barra .cl-vis button').forEach(b => b.classList.toggle('ativo', b.dataset.vis === st.vis));
+      const lista = base.filter(e => passa(e)).sort((a, b) => st.ordem === 'nome' ? nomeEquip(a).localeCompare(nomeEquip(b), 'pt-BR', { numeric: true })
+        : st.ordem === 'status' ? sev(a) - sev(b) || nomeEquip(a).localeCompare(nomeEquip(b), 'pt-BR')
+        : st.ordem === 'contador' ? (b.contador_total || 0) - (a.contador_total || 0)
+        : st.ordem === 'toner' ? menorToner(a) - menorToner(b)
+        : (cliMap[a.cliente_id]?.nome || '').localeCompare(cliMap[b.cliente_id]?.nome || '', 'pt-BR') || nomeEquip(a).localeCompare(nomeEquip(b), 'pt-BR', { numeric: true }));
+      const el = $('#eq-lista');
+      if (!lista.length) { el.innerHTML = '<div class="card vazio">Nenhuma impressora com esses filtros. <button class="btn-link" id="eq-limpar">Limpar filtros</button></div>';
+        $('#eq-limpar').onclick = () => { Object.assign(st, { busca: '', cli: '', setor: '', fab: '', filtro: '' }); ['#eq-busca', '#eq-cli', '#eq-setor', '#eq-fab'].forEach(s => $(s) && ($(s).value = '')); guardar(); desenhar(); }; return; }
+      const resumo = l => { const prob = l.filter(comProblema).length, sc = l.filter(e => statusReal(e) === 'semcom').length, tb = l.filter(tonerBaixo).length;
+        return `<span class="cl-r">${l.length} impressora${l.length > 1 ? 's' : ''}</span>${prob ? `<span class="cl-r cl-r-at">${prob} com problema</span>` : ''}${sc ? `<span class="cl-r">${sc} sem comunicação</span>` : ''}${tb ? `<span class="cl-r cl-r-tb">${tb} com toner baixo</span>` : ''}`; };
+      el.innerHTML = `<div class="cl-resumo-unico">${resumo(lista)}</div>` + (st.vis === 'lista'
+        ? `<div class="card cl-tabela-card"><table class="tabela pq-tabela eq-tabela"><thead><tr><th>Ativo</th><th>Cliente</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Situação</th><th>Toner</th><th>Contador</th></tr></thead><tbody>${lista.map(linha).join('')}</tbody></table></div>`
+        : `<div class="pq-grade">${lista.map(cartao).join('')}</div>`);
+      $$('tr[data-eq]', el).forEach(tr => tr.onclick = () => { location.hash = '#/equip?id=' + tr.dataset.eq; });
+    };
+    let quadro = 0;
+    $('#eq-busca').oninput = ev => { cancelAnimationFrame(quadro); quadro = requestAnimationFrame(() => { st.busca = ev.target.value; guardar(); desenhar(); }); };
+    [['#eq-cli', 'cli'], ['#eq-setor', 'setor'], ['#eq-fab', 'fab'], ['#eq-ordem', 'ordem']].forEach(([s, k]) => { if ($(s)) $(s).onchange = ev => { st[k] = ev.target.value; guardar(); desenhar(); }; });
+    $('#eq-chips').onclick = ev => { const b = ev.target.closest('[data-f]'); if (!b) return; st.filtro = b.dataset.f; guardar(); desenhar(); };
+    $$('.eq-barra .cl-vis button').forEach(b => b.onclick = () => { st.vis = b.dataset.vis; guardar(); desenhar(); });
+    desenhar();
   },
 
   async faturamento(mesSel) {

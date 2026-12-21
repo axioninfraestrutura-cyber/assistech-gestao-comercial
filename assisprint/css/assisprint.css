@@ -622,6 +622,17 @@ body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s lin
 @media (max-width: 900px) { .modal.modal-largo .grid-form { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .modal.modal-largo .grid-form { grid-template-columns: 1fr; } }
 
+/* ---------- Impressoras: barra, tabela e cartões no mesmo padrão de Computadores ---------- */
+.cl-barra.eq-barra { grid-template-columns: minmax(240px, 1.4fr) repeat(4, minmax(130px, 1fr)) auto; }
+.eq-barra .cl-vis { width: max-content; }
+.pq-tabela.eq-tabela { table-layout: auto; }
+.pq-cartao.eqc-ok { border-top-color: var(--verde); }
+.pq-cartao.eqc-aviso { border-top-color: var(--amarelo); }
+.pq-cartao.eqc-erro, .pq-cartao.eqc-offline { border-top-color: var(--vermelho); }
+.pq-cartao.eqc-semcom, .pq-cartao.eqc-desconhecido { border-top-color: var(--borda); }
+.eq-c-toner { display: grid; gap: 6px; }
+@media (max-width: 1000px) { .cl-barra.eq-barra { grid-template-columns: 1fr 1fr; } }
+
 /* ---------- Abrir chamado (site): formulário em etapas ---------- */
 .modal.modal-chamado { width: min(760px, 100%); }
 .modal-chamado .modal-corpo { padding: 8px 26px 18px; background: var(--fundo); }
