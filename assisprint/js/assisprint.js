@@ -193,8 +193,8 @@ const App = {
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
-      ? [['painel', 'Painel'], ['analises', 'Análises'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
-      : [['parque', 'Meus equipamentos'], ['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
+      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      : [['inicio', 'Painel'], ['parque', 'Meus equipamentos'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
     if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
@@ -216,12 +216,12 @@ const App = {
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
     const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
       : ehEquipe()
-      ? { painel: () => Equipe.painel(), analises: () => Analises.tela(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
+      ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
-    const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'parque');
+    const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
     $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo'].includes(rota) && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'parque')) || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
@@ -346,6 +346,11 @@ const Cliente = {
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const problemas = eqs.filter(e => statusReal(e) !== 'ok').length;
     const baixos = eqs.filter(e => (supPor[e.id] || []).some(s => s.cor && s.percentual !== null && s.percentual < 10)).length;
+    const icoCh = t => t === 'Toner'
+      ? '<svg class="pn-ico pn-ico-toner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 18h10v3H7z"/></svg>'
+      : '<svg class="pn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.8 3.8 0 0 0-5 4.9l-6.1 6.1a1.6 1.6 0 0 0 2.3 2.3l6.1-6.1a3.8 3.8 0 0 0 4.9-5l-2.4 2.4-2.2-2.2z"/></svg>';
+    const chsHtml = chs.length ? chs.map(ch => `<a class="ap-alerta link-bloco" href="#/chamado?id=${ch.id}"><span>${icoCh(ch.tipo)}</span><div><strong>${esc(ch.tipo)} · <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></strong>
+      <div class="small">${esc(ch.descricao.slice(0, 120))}</div>${ch.resposta ? `<div class="small ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}<div class="small muted">${relativo(ch.created_at)}</div></div></a>`).join('') : '<div class="vazio">Nenhum chamado.</div>';
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Minhas impressoras')}</h1>
         <p class="muted">Período atual: ${fmtData(p.de)} a ${fmtData(p.ate)}</p></div>
@@ -367,15 +372,23 @@ const Cliente = {
       </div>` : ''}
       <div id="cl-lista">${eqs.length ? '' : '<div class="card vazio">Nenhuma impressora cadastrada ainda.</div>'}</div>
       ${eqs.some(e => e.setor) ? '<div class="card card-pad cl-setores-card"><h3>Páginas por setor no período</h3><div id="cl-por-setor"></div></div>' : ''}
-      <div class="grid-2">
-        <div class="card card-pad"><h3>Páginas por mês <span class="muted small" style="font-weight:500">roxo = total · rosa = coloridas</span></h3>${grafico(meses)}</div>
-        <div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>
-          ${chs.length ? chs.map(ch => `<div class="ap-alerta"><span>${ch.tipo === 'Toner' ? '🖨' : '🛠'}</span><div><strong>${esc(ch.tipo)} · <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></strong>
-            <div class="small">${esc(ch.descricao.slice(0, 120))}</div>${ch.resposta ? `<div class="small ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}<div class="small muted">${relativo(ch.created_at)}</div></div></div>`).join('') : '<div class="vazio">Nenhum chamado.</div>'}
-        </div>
-      </div>`;
+      <div class="grid-2 an-grid">
+        <div class="card card-pad an-card"><div class="an-cab"><h3>Páginas por mês</h3><span class="muted small">P&B x coloridas · 12 meses</span></div><div class="an-graf-sm"><canvas id="cl-g-pag"></canvas></div></div>
+        ${eqs.length ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Status das impressoras</h3><span class="muted small">situação atual</span></div><div class="an-graf-sm"><canvas id="cl-g-st"></canvas></div></div>`
+          : `<div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>`}
+      </div>
+      ${eqs.length ? `<div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>` : ''}`;
     $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
     if (eqs.length) this.listaImpressoras(eqs, supPor, cAtual);
+    if (Analises._disp()) {
+      Analises._destruir();
+      Analises._novo('cl-g-pag', Analises.cfgLinha(meses.map(m => m.curto), [{ label: 'P&B', data: meses.map(m => m.pb), cor: 'grafite', area: true }, { label: 'Coloridas', data: meses.map(m => m.cor), cor: 'ciano', area: true }], 'num'));
+      if (eqs.length) {
+        const stc = {}; eqs.forEach(e => { const k = statusReal(e); stc[k] = (stc[k] || 0) + 1; }); const ks = Object.keys(stc);
+        const corSt = { ok: 'verde', aviso: 'amarelo', erro: 'vermelho', offline: 'cinza', semcom: 'laranja', desconhecido: 'cinza' };
+        Analises._novo('cl-g-st', Analises.cfgRosca(ks.map(k => STATUS_TXT[k] || k), ks.map(k => stc[k]), ks.map(k => corSt[k] || 'cinza')));
+      }
+    }
   },
 
   // Impressoras do cliente: agrupadas por setor, com busca, filtros e visão em cartões ou lista
@@ -590,52 +603,91 @@ const linhasConsumoCSV = (eqs, cons) => eqs.map(e => { const x = cons.porEq[e.id
 // ============================== Equipe Assistech ==============================
 const Equipe = {
   async painel() {
-    const hoje = new Date();
-    const perMes = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
-    const prev = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
-    const perAnt = periodoMes(prev.getFullYear(), prev.getMonth(), 1);
-    const [clis, eqs, alertas, chs, sups] = await Promise.all([
+    const stPn = { meses: 12, ...JSON.parse(sessionStorage.getItem('ap_pn') || '{}') };
+    const meses = stPn.meses === 6 ? 6 : 12;
+    const [clis, eqs, alertas, chs, sups, ativos] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
       sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo,valor_mensal,valor_pagina_pb,valor_pagina_cor').eq('ativo', true).then(chk),
       sb.from('alertas').select('*').is('resolvido_em', null).order('criado_em', { ascending: false }).limit(100).then(chk),
       sb.from('chamados').select('*').neq('status', 'Concluído').order('created_at', { ascending: false }).limit(50).then(chk),
       sb.from('suprimentos').select('equipamento_id,percentual,cor').then(chk),
+      sb.from('ativos').select('id,cliente_id,tipo,vinculo,situacao,origem,ultimo_contato').neq('situacao', 'devolvido').then(chk),
     ]);
-    const [consMesArr, consAntArr] = await Promise.all([
-      Promise.all(clis.map(c => consumo(c.id, perMes.de, perMes.ate).then(r => [c.id, r]))),
-      Promise.all(clis.map(c => consumo(c.id, perAnt.de, perAnt.ate).then(r => [c.id, r]))),
-    ]);
-    const consMes = Object.fromEntries(consMesArr), consAnt = Object.fromEntries(consAntArr);
     const cliMap = Object.fromEntries(clis.map(c => [c.id, c])), eqMap = Object.fromEntries(eqs.map(e => [e.id, e]));
+    // Série mensal por cliente: alimenta KPIs (mês atual x anterior) e os gráficos.
+    const serie = await Promise.all(clis.map(async c => ({ c, rows: chk(await sb.rpc('consumo_mensal_eq', { c: c.id, meses: Math.max(meses, 2) })) })));
+    const mesesSet = new Set(); serie.forEach(s => s.rows.forEach(r => mesesSet.add(r.mes)));
+    const mesesArr = [...mesesSet].sort(); const n = mesesArr.length, idx = Object.fromEntries(mesesArr.map((m, i) => [m, i]));
+    const pagPb = Array(n).fill(0), pagCor = Array(n).fill(0), fatMensal = Array(n).fill(0), fatFixo = Array(n).fill(0);
+    const consMes = {}, consAnt = {}, fatCliMes = {};
+    serie.forEach(({ c, rows }) => {
+      const eqsC = eqs.filter(e => e.cliente_id === c.id); const byMes = {};
+      rows.forEach(r => { const s = separar(r); (byMes[r.mes] ||= { porEq: {}, pb: 0, cor: 0, total: 0 }); const b = byMes[r.mes]; b.porEq[r.equipamento_id] = { pb: s.pb, cor: s.cor }; b.pb += s.pb; b.cor += s.cor; b.total += s.total; });
+      mesesArr.forEach(m => { const b = byMes[m] || { porEq: {}, pb: 0, cor: 0, total: 0 }; const i = idx[m]; const f = calcularFatura(c, b, eqsC); pagPb[i] += b.pb; pagCor[i] += b.cor; fatMensal[i] += f.total; fatFixo[i] += f.fixo; });
+      consMes[c.id] = byMes[mesesArr[n - 1]] || { porEq: {}, pb: 0, cor: 0, total: 0 };
+      consAnt[c.id] = byMes[mesesArr[n - 2]] || { porEq: {}, pb: 0, cor: 0, total: 0 };
+      fatCliMes[c.id] = calcularFatura(c, consMes[c.id], eqsC).total;
+    });
     const semCom = eqs.filter(e => statusReal(e) === 'semcom'), comErro = eqs.filter(e => ['erro', 'aviso'].includes(statusReal(e)));
     const comunicando = eqs.filter(e => !['semcom', 'desconhecido'].includes(statusReal(e)));
     const agentesParados = clis.filter(c => !c.agente_visto_em || Date.now() - new Date(c.agente_visto_em) > AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3);
     const tonerBaixoEqs = new Set(sups.filter(s => s.percentual != null && s.percentual < 10).map(s => s.equipamento_id));
-    const fatDe = (c, cons) => calcularFatura(c, cons, eqs.filter(e => e.cliente_id === c.id)).total;
     const paginasMes = clis.reduce((s, c) => s + consMes[c.id].total, 0), paginasAnt = clis.reduce((s, c) => s + consAnt[c.id].total, 0);
     const corMes = clis.reduce((s, c) => s + consMes[c.id].cor, 0);
-    const fatMes = clis.reduce((s, c) => s + fatDe(c, consMes[c.id]), 0), fatAnt = clis.reduce((s, c) => s + fatDe(c, consAnt[c.id]), 0);
+    const fatMes = clis.reduce((s, c) => s + fatCliMes[c.id], 0), fatAnt = clis.reduce((s, c) => s + calcularFatura(c, consAnt[c.id], eqs.filter(e => e.cliente_id === c.id)).total, 0);
+    const fat12 = fatMensal.reduce((a, b) => a + b, 0);
     const pct = (a, b) => b > 0 ? Math.round((a - b) / b * 100) : null;
     const tend = (a, b, bomSobe = true) => { const p = pct(a, b); if (p === null) return a > 0 ? '<span class="kpi-t novo">novo no mês</span>' : ''; if (p === 0) return '<span class="kpi-t flat">estável</span>';
       const sobe = p > 0, bom = bomSobe === sobe; return `<span class="kpi-t ${bom ? 'bom' : 'ruim'}">${sobe ? '▲' : '▼'} ${Math.abs(p)}% vs. mês passado</span>`; };
     const usoFranquia = clis.filter(c => c.modalidade !== 'pagina' && c.franquia_pb).map(c => { const pb = consMes[c.id].pb; return { c, pb, fr: c.franquia_pb, p: Math.round(pb * 100 / c.franquia_pb) }; }).sort((a, b) => b.p - a.p);
-    const topCli = clis.map(c => ({ c, fat: fatDe(c, consMes[c.id]), pag: consMes[c.id].total })).filter(t => t.pag || t.fat).sort((a, b) => b.fat - a.fat).slice(0, 6);
+    const topCli = clis.map(c => ({ c, fat: fatCliMes[c.id], pag: consMes[c.id].total })).filter(t => t.pag || t.fat).sort((a, b) => b.fat - a.fat).slice(0, 6);
     const probs = [...comErro, ...semCom];
+    // Gráficos: parque por tipo (torre), por cliente e status
+    const labels = mesesArr.map(m => Analises._rotuloMes(m));
+    const TIPOS = [['impressora', 'Impressora'], ...Object.entries(TIPOS_ATIVO)];
+    const prop = a => a.vinculo === 'locacao' ? 'as' : a.vinculo === 'cliente' ? 'cli' : 'conf';
+    const torre = TIPOS.map(() => ({ as: 0, cli: 0, conf: 0 })); const tIdx = Object.fromEntries(TIPOS.map(([k], i) => [k, i]));
+    eqs.forEach(() => torre[0].as++);
+    ativos.forEach(a => { const i = tIdx[a.tipo] ?? tIdx.outro; torre[i][prop(a)]++; });
+    const vis = TIPOS.map(([, nome], i) => ({ nome, i })).filter(({ i }) => torre[i].as + torre[i].cli + torre[i].conf > 0);
+    const ehComp = t => ['desktop', 'notebook', 'all_in_one', 'servidor'].includes(t);
+    const porCli = clis.map(c => { const at = ativos.filter(a => a.cliente_id === c.id); return { nome: c.nome, imp: eqs.filter(e => e.cliente_id === c.id).length, comp: at.filter(a => ehComp(a.tipo)).length, mon: at.filter(a => a.tipo === 'monitor').length, out: at.filter(a => a.tipo === 'tablet' || a.tipo === 'outro').length }; }).map(x => ({ ...x, tot: x.imp + x.comp + x.mon + x.out })).filter(x => x.tot).sort((a, b) => b.tot - a.tot).slice(0, 10);
+    const fatCli = clis.map(c => ({ nome: c.nome, fat: fatCliMes[c.id] })).filter(x => x.fat).sort((a, b) => b.fat - a.fat).slice(0, 10);
+    const stImp = {}; eqs.forEach(e => { const k = statusReal(e); stImp[k] = (stImp[k] || 0) + 1; }); const impKeys = Object.keys(stImp);
+    const corImp = { ok: 'verde', aviso: 'amarelo', erro: 'vermelho', offline: 'cinza', semcom: 'laranja', desconhecido: 'cinza' };
+    const comps = ativos.filter(a => a.tipo !== 'monitor'); let cOn = 0, cSem = 0, cMan = 0;
+    comps.forEach(a => { if (a.origem !== 'agente') cMan++; else if (a.ultimo_contato && Date.now() - new Date(a.ultimo_contato) <= 3 * 864e5) cOn++; else cSem++; });
+    const totalEquip = eqs.length + ativos.length;
     const ICO = {
       erro: '<svg class="pn-ico pn-ico-erro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.7 18.5a2 2 0 0 0 1.7 3h17.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z"/><path d="M12 9v4.5M12 17.5h.01"/></svg>',
       toner: '<svg class="pn-ico pn-ico-toner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 18h10v3H7z"/></svg>',
       chamado: '<svg class="pn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.8 3.8 0 0 0-5 4.9l-6.1 6.1a1.6 1.6 0 0 0 2.3 2.3l6.1-6.1a3.8 3.8 0 0 0 4.9-5l-2.4 2.4-2.2-2.2z"/></svg>',
     };
+    const grafCard = (tit, sub, id, alto) => `<div class="card card-pad an-card"><div class="an-cab"><h3>${tit}</h3>${sub ? `<span class="muted small">${sub}</span>` : ''}</div><div class="an-graf${alto ? '' : ' an-graf-sm'}"><canvas id="${id}"></canvas></div></div>`;
     vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Painel</h1><p class="muted">Visão geral do parque de impressoras dos clientes.</p></div>
+      <div class="ap-titulo"><div><h1>Painel</h1><p class="muted">Visão geral do parque de impressoras e do faturamento de todos os clientes.</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="pn-novo">+ Novo cliente</button></div></div>
       <div class="kpis ap-kpis">
         <div class="card kpi" data-ir="#/faturamento"><small>Faturamento do mês</small><strong>${fmtMoeda(fatMes)}</strong><div class="kpi-sub">${tend(fatMes, fatAnt) || '<span class="muted">estimado pelos contratos</span>'}</div></div>
         <div class="card kpi ciano" data-ir="#/faturamento"><small>Páginas este mês</small><strong>${fmtNum(paginasMes)}</strong><div class="kpi-sub">${tend(paginasMes, paginasAnt) || `<span class="muted">${fmtNum(corMes)} coloridas</span>`}</div></div>
-        <div class="card kpi verde" data-ir="#/equipamentos"><small>Impressoras</small><strong>${eqs.length}</strong><div class="kpi-sub"><span class="muted">${comunicando.length} em comunicação · ${semCom.length} sem</span></div></div>
+        <div class="card kpi verde" data-ir="#/equipamentos"><small>Equipamentos</small><strong>${fmtNum(totalEquip)}</strong><div class="kpi-sub"><span class="muted">${eqs.length} impressoras · ${ativos.length} de TI</span></div></div>
         <div class="card kpi" data-ir="#/clientes"><small>Clientes ativos</small><strong>${clis.length}</strong><div class="kpi-sub"><span class="${agentesParados.length ? 'texto-perigo' : 'muted'}">${agentesParados.length ? agentesParados.length + ' com agente parado' : 'agentes em dia'}</span></div></div>
         <div class="card kpi amarelo"><small>Alertas / toner</small><strong>${alertas.length}</strong><div class="kpi-sub"><span class="muted">${tonerBaixoEqs.size} impressora${tonerBaixoEqs.size === 1 ? '' : 's'} com toner baixo</span></div></div>
         <div class="card kpi vermelho" data-ir="#/chamados"><small>Chamados em aberto</small><strong>${chs.length}</strong><div class="kpi-sub"><span class="${chs.filter(c => c.status === 'Aberto').length ? 'texto-perigo' : 'muted'}">${chs.filter(c => c.status === 'Aberto').length} ainda não atendidos</span></div></div>
+      </div>
+      <div class="cl-barra an-barra"><div class="an-periodo" role="group" aria-label="Período dos gráficos"><button data-meses="6" class="${meses === 6 ? 'ativo' : ''}">6 meses</button><button data-meses="12" class="${meses === 12 ? 'ativo' : ''}">12 meses</button></div><span class="muted small">últimos ${meses} meses · faturamento total no período ${fmtMoeda(fat12)}</span></div>
+      ${grafCard('Faturamento mensal', 'estimado pelos contratos', 'an-fat', true)}
+      <div class="grid-2 an-grid">
+        ${grafCard('Páginas impressas', 'P&B x coloridas', 'an-pag')}
+        ${grafCard('Parque por tipo de equipamento', 'por propriedade', 'an-torre')}
+      </div>
+      <div class="grid-2 an-grid">
+        ${grafCard('Equipamentos por cliente', 'top 10', 'an-porcli')}
+        ${grafCard('Faturamento por cliente', 'mês atual · top 10', 'an-fatcli')}
+      </div>
+      <div class="grid-2 an-grid">
+        ${grafCard('Status das impressoras', 'situação atual', 'an-stimp')}
+        ${grafCard('Situação dos computadores', 'comunicação com o agente', 'an-stcomp')}
       </div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Uso da franquia P&B <span class="muted small">neste mês</span></h3>
@@ -675,6 +727,22 @@ const Equipe = {
       </div>`;
     $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
     $('#pn-novo').onclick = () => this.modalCliente();
+    $$('.an-periodo button').forEach(b => b.onclick = () => { sessionStorage.setItem('ap_pn', JSON.stringify({ meses: +b.dataset.meses })); App.navegar(true); });
+    if (Analises._disp()) {
+      Analises._destruir();
+      Analises._novo('an-fat', Analises.cfgLinha(labels, [{ label: 'Faturamento', data: fatMensal, cor: 'roxo', area: true }, { label: 'Parte fixa (contratos)', data: fatFixo, cor: 'cinza', tracejado: true }], 'moeda'));
+      Analises._novo('an-pag', Analises.cfgLinha(labels, [{ label: 'P&B', data: pagPb, cor: 'grafite', area: true }, { label: 'Coloridas', data: pagCor, cor: 'ciano', area: true }], 'num'));
+      Analises._novo('an-torre', Analises.cfgBarras(vis.map(v => v.nome), [
+        { label: 'Da Assistech (locação)', data: vis.map(v => torre[v.i].as), cor: 'roxo' },
+        { label: 'Do cliente', data: vis.map(v => torre[v.i].cli), cor: 'ciano' },
+        { label: 'A confirmar', data: vis.map(v => torre[v.i].conf), cor: 'cinza' }]));
+      Analises._novo('an-porcli', Analises.cfgBarras(porCli.map(x => x.nome), [
+        { label: 'Impressoras', data: porCli.map(x => x.imp), cor: 'roxo' }, { label: 'Computadores', data: porCli.map(x => x.comp), cor: 'ciano' },
+        { label: 'Monitores', data: porCli.map(x => x.mon), cor: 'verde' }, { label: 'Outros', data: porCli.map(x => x.out), cor: 'cinza' }], { horizontal: true }));
+      Analises._novo('an-fatcli', Analises.cfgBarras(fatCli.map(x => x.nome), [{ label: 'Faturamento do mês', data: fatCli.map(x => x.fat), cor: 'roxo' }], { horizontal: true, fmt: 'moeda', stacked: false }));
+      Analises._novo('an-stimp', Analises.cfgRosca(impKeys.map(k => STATUS_TXT[k] || k), impKeys.map(k => stImp[k]), impKeys.map(k => corImp[k] || 'cinza')));
+      Analises._novo('an-stcomp', Analises.cfgRosca(['Comunicando', 'Sem comunicação', 'Cadastro manual'], [cOn, cSem, cMan], ['verde', 'vermelho', 'cinza']));
+    }
   },
 
   async clientes() {
