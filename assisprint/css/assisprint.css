@@ -639,6 +639,10 @@ body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s lin
 .an-graf-sm { position: relative; height: 300px; }
 @media (max-width: 760px) { .an-graf { height: 280px; } .an-graf-sm { height: 260px; } }
 
+.cl-atalho { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.cl-atalho h3 { margin: 0; }
+.cl-atalho a.btn { margin-top: auto; }
+
 /* ---------- Painel: KPIs com tendência, uso de franquia e ícones limpos (sem emoji) ---------- */
 .kpi-sub { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 5px; flex-wrap: wrap; }
 .kpi-t { font-weight: 700; font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }

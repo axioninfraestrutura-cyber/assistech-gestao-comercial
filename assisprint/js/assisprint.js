@@ -194,7 +194,7 @@ const App = {
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
       ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
-      : [['inicio', 'Painel'], ['parque', 'Meus equipamentos'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
+      : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
     if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
@@ -220,9 +220,9 @@ const App = {
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
-      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
+      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
     const rota = rotas[nome] ? nome : (window.AP_APP ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo'].includes(rota) && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'parque')) || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'equip' && a.dataset.rota === (ehEquipe() ? 'equipamentos' : 'inicio'))));
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo', 'equip'].includes(rota) && a.dataset.rota === 'equipamentos') || (['chamados-relatorio', 'chamado', 'novo'].includes(rota) && a.dataset.rota === 'chamados')));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
     const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;
@@ -351,16 +351,58 @@ const Cliente = {
       : '<svg class="pn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.8 3.8 0 0 0-5 4.9l-6.1 6.1a1.6 1.6 0 0 0 2.3 2.3l6.1-6.1a3.8 3.8 0 0 0 4.9-5l-2.4 2.4-2.2-2.2z"/></svg>';
     const chsHtml = chs.length ? chs.map(ch => `<a class="ap-alerta link-bloco" href="#/chamado?id=${ch.id}"><span>${icoCh(ch.tipo)}</span><div><strong>${esc(ch.tipo)} · <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></strong>
       <div class="small">${esc(ch.descricao.slice(0, 120))}</div>${ch.resposta ? `<div class="small ap-resposta"><b>Assistech:</b> ${esc(ch.resposta)}</div>` : ''}<div class="small muted">${relativo(ch.created_at)}</div></div></a>`).join('') : '<div class="vazio">Nenhum chamado.</div>';
+    const pctCl = cAnt.total > 0 ? Math.round((cAtual.total - cAnt.total) / cAnt.total * 100) : null;
+    const tendCl = pctCl === null || pctCl === 0 ? '' : `<span class="kpi-t flat">${pctCl > 0 ? '▲' : '▼'} ${Math.abs(pctCl)}% vs. período anterior</span>`;
     vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Minhas impressoras')}</h1>
+      <div class="ap-titulo"><div><h1>${esc(cli?.nome || 'Painel')}</h1>
         <p class="muted">Período atual: ${fmtData(p.de)} a ${fmtData(p.ate)}</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="cl-chamado">+ Pedir toner ou suporte</button></div></div>
       <div class="kpis ap-kpis">
-        <div class="card kpi ciano"><small>Páginas no período</small><strong>${fmtNum(cAtual.total)}</strong><span>${cAtual.cor ? fmtNum(cAtual.cor) + ' coloridas · ' : ''}${cli?.franquia_pb ? 'franquia ' + fmtNum(cli.franquia_pb) + ' P&B' : 'P&B + cor'}</span></div>
-        <div class="card kpi"><small>Período anterior</small><strong>${fmtNum(cAnt.total)}</strong><span>${cAnt.cor ? fmtNum(cAnt.cor) + ' coloridas' : 'páginas'}</span></div>
-        <div class="card kpi ${problemas ? 'vermelho' : 'verde'}${problemas ? ' cl-kpi-clica' : ''}"${problemas ? ' data-kpi="atencao" title="Mostrar só as que precisam de atenção"' : ''}><small>Impressoras</small><strong>${eqs.length}</strong><span>${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div>
-        <div class="card kpi ${baixos ? 'amarelo cl-kpi-clica' : ''}"${baixos ? ' data-kpi="toner" title="Mostrar só as com toner baixo"' : ''}><small>Toner baixo</small><strong>${baixos}</strong><span>${baixos ? (baixos > 1 ? 'impressoras' : 'impressora') + ' · a Assistech já foi avisada' : 'nenhum toner acabando'}</span></div>
+        <div class="card kpi ciano" data-ir="#/consumo"><small>Páginas no período</small><strong>${fmtNum(cAtual.total)}</strong><div class="kpi-sub"><span class="muted">${cAtual.cor ? fmtNum(cAtual.cor) + ' coloridas' : 'P&B + cor'}</span> ${tendCl}</div></div>
+        <div class="card kpi"><small>Período anterior</small><strong>${fmtNum(cAnt.total)}</strong><div class="kpi-sub"><span class="muted">${cli?.franquia_pb ? 'franquia ' + fmtNum(cli.franquia_pb) + ' P&B' : (cAnt.cor ? fmtNum(cAnt.cor) + ' coloridas' : 'páginas')}</span></div></div>
+        <div class="card kpi ${problemas ? 'vermelho' : 'verde'}" data-ir="#/equipamentos"${problemas ? ' data-filtro="atencao"' : ''}><small>Impressoras</small><strong>${eqs.length}</strong><div class="kpi-sub"><span class="${problemas ? 'texto-perigo' : 'muted'}">${problemas ? problemas + ' precisam de atenção' : 'todas funcionando'}</span></div></div>
+        <div class="card kpi ${baixos ? 'amarelo' : ''}" data-ir="#/equipamentos"${baixos ? ' data-filtro="toner"' : ''}><small>Toner baixo</small><strong>${baixos}</strong><div class="kpi-sub"><span class="muted">${baixos ? (baixos > 1 ? 'impressoras' : 'impressora') + ' · a Assistech já foi avisada' : 'nenhum toner acabando'}</span></div></div>
       </div>
+      <div class="grid-2 an-grid">
+        <div class="card card-pad an-card"><div class="an-cab"><h3>Páginas por mês</h3><span class="muted small">P&B x coloridas · 12 meses</span></div><div class="an-graf-sm"><canvas id="cl-g-pag"></canvas></div></div>
+        ${eqs.length ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Status das impressoras</h3><span class="muted small">situação atual</span></div><div class="an-graf-sm"><canvas id="cl-g-st"></canvas></div></div>`
+          : `<div class="card card-pad"><h3>Minhas impressoras</h3><div class="vazio">Nenhuma impressora cadastrada ainda.</div></div>`}
+      </div>
+      <div class="grid-2 an-grid">
+        <div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>
+        <div class="card card-pad cl-atalho"><h3>Minhas impressoras</h3>
+          <p class="muted">${eqs.length} impressora${eqs.length === 1 ? '' : 's'}${problemas ? ' · ' + problemas + ' precisam de atenção' : ''}. Veja cada uma, com nível de toner, páginas e situação.</p>
+          <a class="btn" href="#/equipamentos">Ver minhas impressoras →</a></div>
+      </div>`;
+    $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
+    $$('.ap-kpis [data-ir]').forEach(k => k.onclick = () => { if (k.dataset.filtro) sessionStorage.setItem('ap_cl_imp', JSON.stringify({ situacao: k.dataset.filtro })); location.hash = k.dataset.ir; });
+    if (Analises._disp()) {
+      Analises._destruir();
+      Analises._novo('cl-g-pag', Analises.cfgLinha(meses.map(m => m.curto), [{ label: 'P&B', data: meses.map(m => m.pb), cor: 'grafite', area: true }, { label: 'Coloridas', data: meses.map(m => m.cor), cor: 'ciano', area: true }], 'num'));
+      if (eqs.length) {
+        const stc = {}; eqs.forEach(e => { const k = statusReal(e); stc[k] = (stc[k] || 0) + 1; }); const ks = Object.keys(stc);
+        const corSt = { ok: 'verde', aviso: 'amarelo', erro: 'vermelho', offline: 'cinza', semcom: 'laranja', desconhecido: 'cinza' };
+        Analises._novo('cl-g-st', Analises.cfgRosca(ks.map(k => STATUS_TXT[k] || k), ks.map(k => stc[k]), ks.map(k => corSt[k] || 'cinza')));
+      }
+    }
+  },
+
+  // Impressoras do cliente (aba do hub "Meus equipamentos"): lista com busca, filtros e páginas por setor
+  async impressoras() {
+    const c = Est.eu.cliente_id;
+    const hoje = new Date();
+    const [cli, eqs, sups] = await Promise.all([
+      sb.from('clientes').select('id,dia_fechamento').eq('id', c).maybeSingle().then(chk),
+      sb.from('equipamentos').select('*').eq('cliente_id', c).eq('ativo', true).order('apelido').then(chk),
+      sb.from('suprimentos').select('*').then(chk),
+    ]);
+    const p = periodoMes(hoje.getFullYear(), hoje.getMonth() - (hoje.getDate() < (cli?.dia_fechamento || 1) ? 1 : 0), cli?.dia_fechamento || 1);
+    const cAtual = await consumo(c, p.de, p.ate);
+    const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
+    vista().innerHTML = `
+      ${abasEquip('equipamentos')}
+      <div class="ap-titulo"><div><h1>Impressoras</h1><p class="muted">Suas impressoras, com páginas no período, nível de toner e situação.</p></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="cl-chamado">+ Pedir toner ou suporte</button></div></div>
       ${eqs.length ? `<div class="card cl-barra">
         ${campoBusca({ id: 'cl-busca', placeholder: 'Buscar por impressora, modelo, nº do ativo, série ou IP' })}
         <label class="cl-campo"><span>Setor</span><select id="cl-setor"></select></label>
@@ -371,24 +413,9 @@ const Cliente = {
         <div class="cl-chips" id="cl-chips"></div>
       </div>` : ''}
       <div id="cl-lista">${eqs.length ? '' : '<div class="card vazio">Nenhuma impressora cadastrada ainda.</div>'}</div>
-      ${eqs.some(e => e.setor) ? '<div class="card card-pad cl-setores-card"><h3>Páginas por setor no período</h3><div id="cl-por-setor"></div></div>' : ''}
-      <div class="grid-2 an-grid">
-        <div class="card card-pad an-card"><div class="an-cab"><h3>Páginas por mês</h3><span class="muted small">P&B x coloridas · 12 meses</span></div><div class="an-graf-sm"><canvas id="cl-g-pag"></canvas></div></div>
-        ${eqs.length ? `<div class="card card-pad an-card"><div class="an-cab"><h3>Status das impressoras</h3><span class="muted small">situação atual</span></div><div class="an-graf-sm"><canvas id="cl-g-st"></canvas></div></div>`
-          : `<div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>`}
-      </div>
-      ${eqs.length ? `<div class="card card-pad"><h3>Últimos chamados <a class="link small" href="#/chamados">Ver todos →</a></h3>${chsHtml}</div>` : ''}`;
+      ${eqs.some(e => e.setor) ? '<div class="card card-pad cl-setores-card"><h3>Páginas por setor no período</h3><div id="cl-por-setor"></div></div>' : ''}`;
     $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
     if (eqs.length) this.listaImpressoras(eqs, supPor, cAtual);
-    if (Analises._disp()) {
-      Analises._destruir();
-      Analises._novo('cl-g-pag', Analises.cfgLinha(meses.map(m => m.curto), [{ label: 'P&B', data: meses.map(m => m.pb), cor: 'grafite', area: true }, { label: 'Coloridas', data: meses.map(m => m.cor), cor: 'ciano', area: true }], 'num'));
-      if (eqs.length) {
-        const stc = {}; eqs.forEach(e => { const k = statusReal(e); stc[k] = (stc[k] || 0) + 1; }); const ks = Object.keys(stc);
-        const corSt = { ok: 'verde', aviso: 'amarelo', erro: 'vermelho', offline: 'cinza', semcom: 'laranja', desconhecido: 'cinza' };
-        Analises._novo('cl-g-st', Analises.cfgRosca(ks.map(k => STATUS_TXT[k] || k), ks.map(k => stc[k]), ks.map(k => corSt[k] || 'cinza')));
-      }
-    }
   },
 
   // Impressoras do cliente: agrupadas por setor, com busca, filtros e visão em cartões ou lista
