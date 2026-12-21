@@ -193,7 +193,7 @@ const App = {
     $('#ap-nome').textContent = eu.nome;
     $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
     const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehEquipe()
-      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
+      ? [['painel', 'Painel'], ['analises', 'Análises'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
       : [['parque', 'Meus equipamentos'], ['inicio', 'Minhas impressoras'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
@@ -216,7 +216,7 @@ const App = {
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
     const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
       : ehEquipe()
-      ? { painel: () => Equipe.painel(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
+      ? { painel: () => Equipe.painel(), analises: () => Analises.tela(), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }

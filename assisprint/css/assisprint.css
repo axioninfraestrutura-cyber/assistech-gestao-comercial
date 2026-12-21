@@ -622,6 +622,23 @@ body.app-sincronizando .ap-topo::after { opacity: 1; animation: app-barra 1s lin
 @media (max-width: 900px) { .modal.modal-largo .grid-form { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .modal.modal-largo .grid-form { grid-template-columns: 1fr; } }
 
+/* ---------- Análises: painel gerencial com gráficos ---------- */
+.cl-barra.an-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.an-barra #an-cli { max-width: 280px; }
+.an-periodo { display: inline-flex; gap: 4px; background: var(--superficie); border: 1px solid var(--borda); border-radius: 12px; padding: 4px; }
+.an-periodo button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; padding: 7px 16px; border-radius: 9px; cursor: pointer; }
+.an-periodo button:hover { background: var(--superficie-2); }
+.an-periodo button.ativo { background: var(--roxo); color: #fff; }
+.an-kpis { margin-bottom: 16px; }
+.an-card { margin-bottom: 16px; }
+.an-grid { margin-bottom: 0; }
+.an-grid .an-card { margin-bottom: 0; }
+.an-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.an-cab h3 { margin: 0; }
+.an-graf { position: relative; height: 340px; }
+.an-graf-sm { position: relative; height: 300px; }
+@media (max-width: 760px) { .an-graf { height: 280px; } .an-graf-sm { height: 260px; } }
+
 /* ---------- Painel: KPIs com tendência, uso de franquia e ícones limpos (sem emoji) ---------- */
 .kpi-sub { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 5px; flex-wrap: wrap; }
 .kpi-t { font-weight: 700; font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
