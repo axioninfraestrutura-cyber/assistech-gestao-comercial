@@ -69,25 +69,11 @@ const Parque = (() => {
     const equipe = ehEquipe(), todos = equipe && !clienteId;
     const [ativos, clientes] = await Promise.all([carregar(clienteId), todos ? sb.from('clientes').select('id,nome').order('nome').then(chk) : null]);
     const nomeCli = Object.fromEntries((clientes || []).map(c => [c.id, c.nome]));
-    const pcs = ativos.filter(ehPc), mons = ativos.filter(a => a.tipo === 'monitor');
-    const emUso = ativos.filter(a => agora(a).k === 'uso').length;
-    const semCom = ativos.filter(a => a.origem === 'agente' && a.tipo !== 'monitor' && a.ultimo_contato && Date.now() - new Date(a.ultimo_contato) > 3 * 864e5).length;
-    const vencendo = ativos.filter(a => { const d = vence(a); return d !== null && d <= 30; }).length;
-    const aConfirmar = ativos.filter(a => !a.vinculo).length;
-    // 4º cartão: o que pede atenção primeiro (a equipe vê os que falta dizer de quem são)
-    const k4 = equipe && aConfirmar ? { k: 'confirmar', t: 'Propriedade a confirmar', n: aConfirmar, d: 'diga se é da Assistech ou do cliente' }
-      : semCom ? { k: 'semcom', t: 'Sem comunicação', n: semCom, d: 'há mais de 3 dias' } : { k: 'vencendo', t: 'Locação/garantia', n: vencendo, d: 'vencem em até 30 dias' };
     alvo.innerHTML = `
       ${titulo ? `<div class="ap-titulo"><div><h1>${todos ? 'Parque de TI' : equipe ? 'Equipamentos de TI' : 'Meus equipamentos'}</h1>
         <p class="muted">${todos ? 'Computadores, notebooks e monitores de todos os clientes' : 'Computadores, notebooks, monitores e outros equipamentos, por setor'}</p></div>
         <div class="ap-acoes"><button class="btn" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div></div>`
       : `<div class="ap-acoes pq-acoes-aba"><button class="btn btn-sm" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-sm btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div>`}
-      <div class="kpis ap-kpis pq-kpis">
-        <div class="card kpi" data-kpi="pcs"><small>Computadores</small><strong>${pcs.length}</strong><span>${pcs.filter(a => a.tipo === 'notebook').length} notebooks · ${pcs.filter(a => a.tipo !== 'notebook').length} desktops</span></div>
-        <div class="card kpi ciano" data-kpi="monitor"><small>Monitores</small><strong>${mons.length}</strong><span>${mons.filter(m => m.pai_id).length} ligados a computadores</span></div>
-        <div class="card kpi verde" data-kpi="uso"><small>Em uso agora</small><strong>${emUso}</strong><span>com alguém usando</span></div>
-        <div class="card kpi ${k4.n ? 'amarelo' : ''}" data-kpi="${k4.k}"><small>${k4.t}</small><strong>${k4.n}</strong><span>${k4.d}</span></div>
-      </div>
       ${ativos.length ? `<div class="card cl-barra pq-barra">
         ${campoBusca({ id: 'pq-busca', placeholder: 'Buscar por nº do ativo, nome, usuário, marca, modelo, série ou IP' })}
         ${todos ? '<label class="cl-campo"><span>Cliente</span><select id="pq-cli"></select></label>' : ''}
@@ -183,7 +169,6 @@ const Parque = (() => {
     [['#pq-setor', 'setor'], ['#pq-tipo', 'tipo'], ['#pq-marca', 'marca'], ['#pq-ordem', 'ordem'], ['#pq-cli', 'cli']].forEach(([s, k]) => { if ($(s)) $(s).onchange = ev => { st[k] = ev.target.value; guardar(); desenhar(); }; });
     $('#pq-chips').onclick = ev => { const b = ev.target.closest('[data-f]'); if (!b) return; st.filtro = b.dataset.f; guardar(); desenhar(); };
     $$('.pq-barra .cl-vis button').forEach(b => b.onclick = () => { st.vis = b.dataset.vis; guardar(); desenhar(); });
-    $$('.pq-kpis [data-kpi]').forEach(k => k.onclick = () => { st.filtro = st.filtro === k.dataset.kpi ? '' : k.dataset.kpi; guardar(); desenhar(); $('.pq-barra').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     desenhar();
   }
 
