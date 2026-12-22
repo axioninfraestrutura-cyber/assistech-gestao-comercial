@@ -1293,26 +1293,51 @@ const Equipe = {
         </div></div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Instalar o agente</h3>
+          <div class="ap-seg ag-so">${[['win', 'Windows', 'instalador .exe'], ['mac', 'Mac', 'comando no Terminal'], ['lnx', 'Linux', 'comando no Terminal']].map(([k, t, d]) => `<button type="button" data-so="${k}" class="${k === 'win' ? 'ativo' : ''}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
+          <div data-so-painel="win">
           <ol class="ap-passos">
             <li>Baixe o <b>instalador (.exe)</b>. É o mesmo para todos os clientes.</li>
             <li>Rode em cada computador e notebook do cliente (Windows 8, 10, 11 ou Server) e clique em <b>Sim</b> no pedido de administrador.</li>
             <li>O assistente mostra o <b>termo de uso e privacidade (LGPD)</b>: a pessoa lê e aceita. O aceite fica registrado aqui embaixo, em "Instalações e desinstalações".</li>
             <li>Digite a <b>chave de instalação</b> deste cliente. Sem a chave certa ele não instala e não desinstala.</li>
             <li>Marque se aquele computador também deve <b>procurar as impressoras</b> da rede: basta <b>um</b> por cliente, que fique sempre ligado. Clique em <b>Instalar</b>.</li>
-          </ol>
+          </ol></div>
+          <div data-so-painel="mac" hidden>
+          <ol class="ap-passos">
+            <li>No Mac, abra o <b>Terminal</b> (Aplicativos → Utilitários) com um usuário <b>administrador</b> (macOS 11 ou mais novo).</li>
+            <li>Clique em <b>Copiar comando</b> aqui embaixo, cole no Terminal e tecle Enter. Ele pede a <b>senha do Mac</b>.</li>
+            <li>O Terminal mostra o <b>termo de uso e privacidade (LGPD)</b>: a pessoa lê e digita <b>SIM</b>. O aceite fica registrado aqui embaixo.</li>
+            <li>Ele confere a chave, instala e já faz a primeira coleta (computador e impressoras da rede). Depois roda sozinho a cada 15 minutos.</li>
+          </ol></div>
+          <div data-so-painel="lnx" hidden>
+          <ol class="ap-passos">
+            <li>Abra o <b>Terminal</b> com um usuário que possa usar <b>sudo</b> (Ubuntu, Debian, Mint, Fedora, Red Hat, openSUSE e outros).</li>
+            <li>Clique em <b>Copiar comando</b> aqui embaixo, cole no Terminal e tecle Enter. Ele pede a senha do usuário.</li>
+            <li>O Terminal mostra o <b>termo de uso e privacidade (LGPD)</b>: a pessoa lê e digita <b>SIM</b>. O aceite fica registrado aqui embaixo.</li>
+            <li>Ele confere a chave, instala o pacote <b>SNMP</b> se faltar (para ler as impressoras) e já faz a primeira coleta. Depois roda a cada 15 minutos.</li>
+          </ol></div>
           ${pode('agente.gerenciar') ? `<div class="ag-chave"><small>Chave de instalação de ${esc(c.nome)}</small>
             <div class="ag-chave-linha"><code id="ag-chave-txt" class="oculta">AP-••••-••••-••••</code>
-              <button class="btn btn-sm" id="ag-ver">Mostrar</button><button class="btn btn-sm" id="ag-copiar">Copiar</button></div>
+              <button class="btn btn-sm" id="ag-ver">Mostrar</button><button class="btn btn-sm" id="ag-copiar">Copiar</button><button class="btn btn-sm" id="ag-nova">Gerar nova chave</button></div>
             <span class="small muted">Só administradores veem. Ela é pedida para instalar e para desinstalar.</span></div>`
           : '<div class="msg aviso" style="margin:12px 0">A chave de instalação fica com os administradores do AssisPrint. Peça a um deles.</div>'}
-          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button>${pode('agente.gerenciar') ? '<button class="btn" id="ag-nova">Gerar nova chave</button>' : ''}</div>
+          <div data-so-painel="win">
+          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button></div>
           <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar sobre o arquivo, escolha <b>Manter</b>.</p>
           <details class="ag-mais"><summary>Instalação em vários computadores (sem perguntas)</summary>
             <p class="small">No Prompt de Comando como administrador, ou por GPO/ferramenta de acesso remoto:</p>
             <code class="ag-cmd">AssisPrint-Agente.exe /silencioso /aceitar /chave AP-XXXX-XXXX-XXXX /impressoras nao</code>
             <p class="small">O que coletar: <code>/computador sim|nao</code> (informações deste computador) e <code>/impressoras sim|nao</code> (impressoras da rede). Ao menos um deve ficar em <code>sim</code>.</p>
             <p class="small"><code>/aceitar</code> aceita o termo de uso e privacidade em nome da empresa (o texto pode ser salvo com <code>AssisPrint-Agente.exe /termo</code>).</p>
-            <p class="small">Impressoras em outra rede/VLAN: <code>/faixas 10.0.5.1-254</code>. Para desinstalar: <b>Aplicativos instalados</b> do Windows, ou o instalador com <code>/remover</code> (pede a chave).</p></details>
+            <p class="small">Impressoras em outra rede/VLAN: <code>/faixas 10.0.5.1-254</code>. Para desinstalar: <b>Aplicativos instalados</b> do Windows, ou o instalador com <code>/remover</code> (pede a chave).</p></details></div>
+          <div data-so-painel="mac lnx" hidden>
+          <code class="ag-cmd" id="ag-cmd" style="margin-top:12px">${esc(cmdSh('AP-XXXX-XXXX-XXXX'))}</code>
+          <div class="ap-acoes" style="margin-top:10px"><button class="btn btn-primario" id="ag-copiar-cmd">Copiar comando${pode('agente.gerenciar') ? ' com a chave' : ''}</button><button class="btn" id="ag-baixar-sh">⇩ Baixar script (.sh)</button></div>
+          <p class="small muted" style="margin:10px 0 0">${pode('agente.gerenciar') ? 'O comando copiado já leva a chave deste cliente. ' : 'Troque AP-XXXX-XXXX-XXXX pela chave de instalação do cliente. '}O mesmo script serve para Mac e Linux.</p>
+          <details class="ag-mais"><summary>Vários computadores, desinstalar e registro</summary>
+            <p class="small">Sem perguntas (aceita o termo em nome da empresa, para acesso remoto ou ferramenta de gestão): acrescente <code>--aceito</code>. Impressoras da rede: <code>--impressoras sim|nao</code>. Só as impressoras, sem este computador: <code>--sem-inventario</code>.</p>
+            <p class="small">Ver se está funcionando: <code>sudo bash /opt/assisprint/assisprint-agente.sh status</code>. Atualizar para a versão do site: <code>… atualizar</code>. Desinstalar: <code>sudo bash /opt/assisprint/assisprint-agente.sh remover</code> (pede a chave).</p>
+            <p class="small">Registro do agente: <code>/opt/assisprint/agente.log</code>. No Mac roda pelo launchd; no Linux pelo systemd (ou cron).</p></details></div>
         </div>
         <div class="card card-pad"><h3>Situação</h3>
           <dl class="ap-dados">
@@ -1333,9 +1358,29 @@ const Equipe = {
           <ul class="small ap-lista">
             <li>Ative o <b>SNMP</b> na impressora (versão 1/2c, comunidade <b>public</b>).</li>
             <li>O computador que procura as impressoras precisa alcançar o IP delas (porta UDP 161).</li>
-            <li>Registro do agente: <code>C:\\ProgramData\\AssisPrint\\agente.log</code></li>
+            <li>Registro do agente: <code>C:\\ProgramData\\AssisPrint\\agente.log</code> · Mac e Linux: <code>/opt/assisprint/agente.log</code></li>
           </ul></div></div>`;
       $('#ag-baixar').onclick = () => baixarInstaladorExe().catch(erro);
+      // Windows, Mac ou Linux: mostra os passos e o jeito de instalar de cada sistema
+      $$('.ag-so [data-so]', corpo).forEach(b => b.onclick = () => {
+        $$('.ag-so [data-so]', corpo).forEach(x => x.classList.toggle('ativo', x === b));
+        $$('[data-so-painel]', corpo).forEach(p => { p.hidden = !p.dataset.soPainel.split(' ').includes(b.dataset.so); });
+      });
+      $('#ag-copiar-cmd').onclick = async () => {
+        try {
+          const k = pode('agente.gerenciar') ? chk(await sb.rpc('chave_agente', { c: id })) : 'AP-XXXX-XXXX-XXXX';
+          await navigator.clipboard.writeText(cmdSh(k));
+          toast(pode('agente.gerenciar') ? 'Comando copiado com a chave. Cole no Terminal do computador.' : 'Comando copiado. Troque AP-XXXX-XXXX-XXXX pela chave do cliente.');
+        } catch (e) { erro(e); }
+      };
+      $('#ag-baixar-sh').onclick = async () => {
+        try {
+          const r = await fetch('agente/assisprint-agente.sh?v=' + Date.now());
+          if (!r.ok) throw new Error('Não encontrei o script no site');
+          salvarArquivo(new Blob([await r.arrayBuffer()], { type: 'text/x-shellscript' }), 'assisprint-agente.sh');
+          toast('Script baixado. No computador: sudo bash assisprint-agente.sh instalar --chave AP-…');
+        } catch (e) { erro(e); }
+      };
       $$('[data-monitorar]', corpo).forEach(b => b.onclick = async ev => {
         ev.stopPropagation();
         const sim = b.dataset.valor === '1', e = todosEqs.find(x => x.id === +b.dataset.monitorar);
@@ -2099,6 +2144,12 @@ function salvarArquivo(blob, nome) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 // O instalador (.exe) é o mesmo para todos os clientes: na instalação ele pede a chave de instalação do cliente
+// Mac e Linux: comando para colar no Terminal (baixa o script do site e instala com a chave do cliente)
+function cmdSh(chave) {
+  const url = new URL('agente/assisprint-agente.sh', location.origin + location.pathname).href;
+  return `curl -fsSL ${url} -o /tmp/assisprint-agente.sh && sudo bash /tmp/assisprint-agente.sh instalar --chave ${chave}`;
+}
+
 async function baixarInstaladorExe() {
   const r = await fetch('agente/AssisPrint-Agente.exe?v=' + Date.now());
   if (!r.ok) throw new Error('Não encontrei o instalador no site');

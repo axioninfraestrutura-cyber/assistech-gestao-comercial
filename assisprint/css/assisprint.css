@@ -1828,3 +1828,6 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .pm-dica { margin-bottom: 12px; font-size: 13px; line-height: 1.5; border-left: 3px solid var(--roxo); }
 @media (max-width: 640px) { .pm-perm { min-width: 190px; } .pm-filtro .campo { min-width: 0; width: 100%; } }
 .kpi strong.kpi-txt { font-size: 20px; }
+/* Agente: escolha do sistema (Windows, Mac, Linux) */
+.ag-so { grid-template-columns: repeat(3, 1fr); margin: 0 0 12px; }
+.ag-so button { padding: 8px 12px; min-width: 0; }

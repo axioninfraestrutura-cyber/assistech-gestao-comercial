@@ -29,7 +29,7 @@ async function autenticar(db: any, token: string, maquinaId: string | null) {
     const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em").eq("token_hash", h).maybeSingle();
     if (!t) return { erro: "Token não reconhecido. Instale o agente de novo.", status: 401 };
     if (t.bloqueado_em) return { erro: "Este computador foi bloqueado no AssisPrint.", status: 403 };
-    if (maquinaId && maquinaId.startsWith("win:") && t.maquina_id.startsWith("win:") && maquinaId !== t.maquina_id)
+    if (maquinaId && /^(win|mac|lnx):/.test(maquinaId) && maquinaId.split(":")[0] === String(t.maquina_id).split(":")[0] && maquinaId !== t.maquina_id)
       return { erro: "Este token é de outro computador.", status: 403 };
     const { data: cli } = await db.from("clientes").select("id, ativo").eq("id", t.cliente_id).single();
     return { cli, tokenId: t.id as number };

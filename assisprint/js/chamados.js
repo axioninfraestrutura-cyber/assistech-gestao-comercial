@@ -927,7 +927,7 @@ const Garantia = {
     const fim = this.fim(ch), dias = Math.ceil((fim - new Date()) / 864e5), ok = dias > 0;
     return `<div class="ch-garantia${ok ? '' : ' vencida'}"><span class="gr-ico">🛡</span><div>
         <b>${ok ? `Garantia de ${GARANTIA_DIAS} dias · válida até ${fmtData(fim)}` : `Garantia encerrada em ${fmtData(fim)}`}</b>
-        <span>${ok ? `Falta${dias === 1 ? '' : 'm'} ${dias} dia${dias === 1 ? '' : 's'}. Se o problema voltar, reabra o chamado e o técnico volta para verificar sem custo.` : `O prazo de ${GARANTIA_DIAS} dias após a finalização terminou.`}</span></div>
+        <span>${ok ? `Falta${dias === 1 ? '' : 'm'} ${dias} dia${dias === 1 ? '' : 's'}. Se o problema voltar, reabra o chamado e o técnico volta para verificar.` : `O prazo de ${GARANTIA_DIAS} dias após a finalização terminou.`}</span></div>
       ${this.podeReabrir(ch) ? '<button class="btn btn-primario" id="cd-garantia">Reabrir pela garantia</button>' : ''}</div>`;
   },
   reabrir(ch) {

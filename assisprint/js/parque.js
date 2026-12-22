@@ -341,7 +341,7 @@ const Parque = (() => {
     const av = se.antivirus || [];
     const atual = se.ultima_atualizacao ? Math.floor((Date.now() - new Date(se.ultima_atualizacao)) / 864e5) : null;
     return `<div class="grid-2">
-      <div class="card card-pad"><h3>Windows</h3>${dl([['Sistema', esc(so.nome || a.so || '—')], ['Versão', esc([so.versao, so.build && 'build ' + so.build].filter(Boolean).join(' · ') || '—')], ['Arquitetura', esc(so.arquitetura || '—')],
+      <div class="card card-pad"><h3>${se.criptografia ? 'Sistema' : 'Windows'}</h3>${dl([['Sistema', esc(so.nome || a.so || '—')], ['Versão', esc([so.versao, so.build && 'build ' + so.build].filter(Boolean).join(' · ') || '—')], ['Arquitetura', esc(so.arquitetura || '—')],
         ['Ativação', se.windows_ativado == null ? '—' : se.windows_ativado ? '<span class="pq-ok">✓ Ativado</span>' : '<span class="pq-ruim">✕ Não ativado</span>'], ['Licença', esc(se.licenca || '')],
         ['Instalado em', so.instalado_em ? fmtData(so.instalado_em) : null], ['Domínio / grupo', esc(so.dominio || '—') + (so.em_dominio ? ' <span class="pq-tag">domínio</span>' : '')], ['Idioma', esc(so.idioma || '')], ['Fuso horário', esc(so.fuso || '')]])}</div>
       <div class="card card-pad"><h3>Atualizações</h3>${dl([['Última atualização', se.ultima_atualizacao ? `${fmtData(se.ultima_atualizacao)} ${atual > 45 ? `<span class="pq-ruim">(há ${atual} dias)</span>` : `<span class="muted small">(há ${atual} dias)</span>`}` : '—'], ['Pacote', esc(se.ultima_atualizacao_kb || '')],
@@ -350,7 +350,7 @@ const Parque = (() => {
         ['Antivírus', av.length ? av.map(x => `${esc(x.nome)} ${x.ligado ? '<span class="pq-ok">✓ ligado</span>' : '<span class="pq-ruim">✕ desligado</span>'}${x.ligado && !x.atualizado ? ' <span class="pq-aviso">desatualizado</span>' : ''}`).join('<br>') : '<span class="pq-aviso">Nenhum encontrado</span>'],
         ['Proteção em tempo real', se.defender ? okSelo(se.defender.tempo_real) : null], ['Vacinas do Defender', se.defender?.assinatura ? relativo(se.defender.assinatura) : null], ['Última verificação', se.defender?.ultima_verificacao ? fmtDataHora(se.defender.ultima_verificacao) : null],
         ['Firewall', (se.firewall || []).length ? se.firewall.map(f => `${esc({ Domain: 'Domínio', Private: 'Privada', Public: 'Pública' }[f.perfil] || f.perfil)}: ${okSelo(f.ligado)}`).join(' · ') : '—']])}</div>
-      <div class="card card-pad"><h3>Disco e inicialização</h3>${dl([['BitLocker (criptografia)', se.bitlocker === 'Ligado' ? '<span class="pq-ok">✓ Ligado</span>' : esc(se.bitlocker || '—')], ['TPM', se.tpm ? `${okSelo(se.tpm.ligado, 'Ativo', 'Inativo')} ${se.tpm.versao ? 'versão ' + esc(se.tpm.versao) : ''}` : '—'],
+      <div class="card card-pad"><h3>Disco e inicialização</h3>${dl([[`${esc(se.criptografia || 'BitLocker')} (criptografia)`, se.bitlocker === 'Ligado' ? '<span class="pq-ok">✓ Ligado</span>' : esc(se.bitlocker || '—')], ['TPM', se.tpm ? `${okSelo(se.tpm.ligado, 'Ativo', 'Inativo')} ${se.tpm.versao ? 'versão ' + esc(se.tpm.versao) : ''}` : '—'],
         ['Inicialização segura', okSelo(se.secure_boot)]])}</div>
     </div>`;
   }
