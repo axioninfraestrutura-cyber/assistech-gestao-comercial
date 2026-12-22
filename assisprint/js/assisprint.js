@@ -1484,37 +1484,136 @@ const Equipe = {
     desenhar();
   },
 
+  // Faturamento do mês: impressão (contrato, franquia, impressoras, páginas, excedente) + locação dos equipamentos de TI,
+  // cliente a cliente, com comparação ao mês anterior. Cada linha abre o detalhe da fatura.
   async faturamento(mesSel) {
     const [ano, mes] = lerMes(mesSel);
-    const [clis, todosEqs] = await Promise.all([sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
-      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,ativo,valor_mensal,valor_pagina_pb,valor_pagina_cor').then(chk)]);
-    const linhas = await Promise.all(clis.map(async c => { const p = periodoMes(ano, mes, c.dia_fechamento); const cons = await consumo(c.id, p.de, p.ate);
-      return { c, p, cons, fat: calcularFatura(c, cons, todosEqs.filter(e => e.cliente_id === c.id)) }; }));
-    const tot = linhas.reduce((s, l) => ({ pb: s.pb + l.cons.pb, cor: s.cor + l.cons.cor, valor: s.valor + l.fat.total, exc: s.exc + l.fat.excedente, pag: s.pag + l.fat.porPagina, fixo: s.fixo + l.fat.fixo }), { pb: 0, cor: 0, valor: 0, exc: 0, pag: 0, fixo: 0 });
+    const st = { filtro: '', busca: '', abertos: [], ...JSON.parse(sessionStorage.getItem('ap_ft') || '{}') };
+    const guardar = () => sessionStorage.setItem('ap_ft', JSON.stringify(st));
+    const [clis, todosEqs, todosAtivos] = await Promise.all([
+      sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
+      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,serie,numero_ativo,ativo,monitorar,valor_mensal,valor_pagina_pb,valor_pagina_cor').then(chk),
+      sb.from('ativos').select('id,cliente_id,tipo,marca,modelo,serie,patrimonio,vinculo,valor_locacao,situacao').neq('situacao', 'devolvido').then(chk)]);
+    const [anoAnt, mesAnt] = mes === 0 ? [ano - 1, 11] : [ano, mes - 1];
+    const linhas = await Promise.all(clis.map(async c => {
+      const eqs = todosEqs.filter(e => e.cliente_id === c.id), p = periodoMes(ano, mes, c.dia_fechamento), pa = periodoMes(anoAnt, mesAnt, c.dia_fechamento);
+      const [cons, consAnt] = await Promise.all([consumo(c.id, p.de, p.ate), consumo(c.id, pa.de, pa.ate)]);
+      const fat = calcularFatura(c, cons, eqs), fatAnt = calcularFatura(c, consAnt, eqs);
+      const ti = todosAtivos.filter(a => a.cliente_id === c.id), locados = ti.filter(a => a.vinculo === 'locacao' && Number(a.valor_locacao));
+      const valorTi = locados.reduce((s, a) => s + Number(a.valor_locacao), 0);
+      const grupos = []; locados.forEach(a => { const nome = `${TIPOS_ATIVO[a.tipo] || 'Equipamento'} ${nomeAtivo(a)}`, v = Number(a.valor_locacao);
+        const g = grupos.find(x => x.nome === nome && x.v === v); if (g) g.q++; else grupos.push({ nome, v, q: 1 }); });
+      const nImp = eqs.filter(e => e.ativo !== false && e.monitorar !== false).length;
+      const usoPb = c.modalidade !== 'pagina' && c.franquia_pb ? cons.pb * 100 / c.franquia_pb : null;
+      return { c, p, cons, fat, ti, locados, grupos, valorTi, nImp, usoPb, eqs, total: fat.total + valorTi, totalAnt: fatAnt.total + valorTi,
+        semLeitura: nImp > 0 && !cons.total };
+    }));
+    const soma = (f) => linhas.reduce((s, l) => s + f(l), 0);
+    const T = {
+      total: soma(l => l.total), totalAnt: soma(l => l.totalAnt),
+      contrato: soma(l => Number(l.c.valor_mensal || 0) + l.fat.franquia), impressoras: soma(l => l.fat.fixoImp),
+      paginas: soma(l => l.fat.porPagina), excedente: soma(l => l.fat.excedente), ti: soma(l => l.valorTi),
+      pb: soma(l => l.cons.pb), cor: soma(l => l.cons.cor), nImp: soma(l => l.nImp), nTi: soma(l => l.locados.length),
+    };
+    T.impressao = T.contrato + T.impressoras + T.paginas + T.excedente;
+    const variacao = (a, b) => { if (!b) return a ? '<span class="ft-var sobe">novo</span>' : ''; const v = (a - b) * 100 / b;
+      return Math.abs(v) < 0.5 ? '<span class="ft-var">= mês anterior</span>' : `<span class="ft-var ${v > 0 ? 'sobe' : 'desce'}">${v > 0 ? '▲' : '▼'} ${Math.abs(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</span>`; };
+    const pct = v => T.total ? v * 100 / T.total : 0;
+    const PARTES = [['contrato', 'Contratos e franquias', T.contrato], ['impressoras', 'Aluguel das impressoras', T.impressoras], ['paginas', 'Páginas por preço próprio', T.paginas],
+      ['excedente', 'Excedente de páginas', T.excedente], ['ti', 'Locação de equipamentos de TI', T.ti]];
+    const comExc = linhas.filter(l => l.fat.excedente > 0).length, comTi = linhas.filter(l => l.locados.length).length, semLeit = linhas.filter(l => l.semLeitura).length;
+    const nomeArq = `faturamento-${ano}-${String(mes + 1).padStart(2, '0')}`;
+
     vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Faturamento</h1><p class="muted">Valor dos contratos e das impressoras, páginas cobradas por preço próprio, franquia e excedente.</p></div>
-        <div class="ap-acoes">${seletorMes('ft-mes', mesSel)}<button class="btn" id="ft-csv">⇩ Exportar CSV</button></div></div>
-      <div class="kpis ap-kpis">
-        <div class="card kpi"><small>Páginas P&B</small><strong>${fmtNum(tot.pb)}</strong><span>${fmtNum(tot.cor)} coloridas</span></div>
-        <div class="card kpi ciano"><small>Valores fixos</small><strong>${fmtMoeda(tot.fixo)}</strong><span>contratos + impressoras</span></div>
-        <div class="card kpi amarelo"><small>Páginas cobradas</small><strong>${fmtMoeda(tot.pag + tot.exc)}</strong><span>${fmtMoeda(tot.exc)} de excedente</span></div>
-        <div class="card kpi verde"><small>Total a faturar</small><strong>${fmtMoeda(tot.valor)}</strong><span>${linhas.length} contratos ativos</span></div>
+      <div class="ap-titulo"><div><h1>Faturamento</h1><p class="muted">${esc(nomeMes(ano, mes))} · impressão e locação de equipamentos de todos os contratos ativos</p></div>
+        <div class="ap-acoes">${seletorMes('ft-mes', mesSel)}<button class="btn" id="ft-csv">⇩ Exportar planilha</button></div></div>
+
+      <section class="card ft-hero">
+        <div class="ft-hero-total">
+          <small>Total a faturar</small>
+          <strong>${fmtMoeda(T.total)}</strong>
+          <div class="ft-hero-sub">${variacao(T.total, T.totalAnt)} <span class="muted">${fmtMoeda(T.totalAnt)} em ${esc(nomeMes(anoAnt, mesAnt).toLowerCase())}</span></div>
+          <div class="ft-hero-mini">
+            <div><b>${linhas.length}</b><span>contrato${linhas.length === 1 ? '' : 's'} ativo${linhas.length === 1 ? '' : 's'}</span></div>
+            <div><b>${fmtNum(T.nImp)}</b><span>impressora${T.nImp === 1 ? '' : 's'}</span></div>
+            <div><b>${fmtNum(T.nTi)}</b><span>equip. de TI em locação</span></div>
+            <div><b>${fmtNum(T.pb + T.cor)}</b><span>páginas (${fmtNum(T.cor)} cor)</span></div>
+          </div>
+        </div>
+        <div class="ft-hero-comp">
+          <div class="ft-comp-topo"><b>Composição do faturamento</b><span class="muted small">Impressão ${fmtMoeda(T.impressao)} · TI ${fmtMoeda(T.ti)}</span></div>
+          <div class="ft-barra">${PARTES.filter(p => p[2] > 0).map(([k, t, v]) => `<i class="ft-c-${k}" style="width:${pct(v)}%" title="${esc(t)}: ${fmtMoeda(v)}"></i>`).join('') || '<i class="ft-vazia" style="width:100%"></i>'}</div>
+          <ul class="ft-legenda">${PARTES.map(([k, t, v]) => `<li class="${v ? '' : 'zero'}"><span class="ft-ponto ft-c-${k}"></span><span>${t}</span><b>${fmtMoeda(v)}</b><em>${T.total ? Math.round(pct(v)) + '%' : '—'}</em></li>`).join('')}</ul>
+        </div>
+      </section>
+
+      <div class="card cl-barra ft-barra-filtros">
+        ${campoBusca({ id: 'ft-busca', valor: st.busca, placeholder: 'Buscar cliente ou CNPJ' })}
+        <div class="ft-chips" id="ft-chips">
+          ${[['', 'Todos', linhas.length], ['exc', 'Com excedente', comExc], ['ti', 'Com locação de TI', comTi], ['sem', 'Sem leitura no período', semLeit]]
+            .map(([k, t, n]) => `<button type="button" class="ft-chip ${st.filtro === k ? 'ativo' : ''} ${k === 'sem' && n ? 'alerta' : ''}" data-f="${k}">${t} <b>${n}</b></button>`).join('')}
+        </div>
+        <span class="muted small" id="ft-cont"></span>
       </div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Período</th><th>P&B</th><th>Franquia P&B</th><th>Cor</th><th>Franquia cor</th><th>Valor fixo</th><th>Por página</th><th>Excedente / páginas</th><th>Total</th></tr></thead><tbody>
-        ${linhas.map(({ c, p, cons, fat }) => `<tr class="clicavel" data-ir="#/cliente?id=${c.id}&aba=consumo"><td><strong>${esc(c.nome)}</strong></td><td class="small">${fmtData(p.de)} a ${fmtData(p.ate)}</td>
-          <td>${fmtNum(cons.pb)}</td><td>${c.modalidade === 'pagina' ? '<span class="muted small">por página</span>' : fmtNum(c.franquia_pb)}${fat.excPb && c.modalidade !== 'pagina' ? `<div class="sub texto-perigo">+${fmtNum(fat.excPb)}</div>` : ''}</td>
-          <td>${fmtNum(cons.cor)}</td><td>${c.modalidade === 'pagina' ? '<span class="muted small">por página</span>' : fmtNum(c.franquia_cor)}${fat.excCor && c.modalidade !== 'pagina' ? `<div class="sub texto-perigo">+${fmtNum(fat.excCor)}</div>` : ''}</td>
-          <td>${fmtMoeda(fat.fixo)}${fat.fixoImp ? `<div class="sub">${fmtMoeda(fat.fixoImp)} das impressoras</div>` : ''}</td><td>${fmtMoeda(fat.porPagina)}</td><td>${fmtMoeda(fat.excedente)}</td><td><strong>${fmtMoeda(fat.total)}</strong></td></tr>`).join('') || '<tr><td colspan="10" class="vazio">Nenhum cliente ativo.</td></tr>'}
-        ${linhas.length ? `<tr class="ap-total"><td colspan="2">Total</td><td>${fmtNum(tot.pb)}</td><td></td><td>${fmtNum(tot.cor)}</td><td></td><td>${fmtMoeda(tot.fixo)}</td><td>${fmtMoeda(tot.pag)}</td><td>${fmtMoeda(tot.exc)}</td><td>${fmtMoeda(tot.valor)}</td></tr>` : ''}
-      </tbody></table></div></div>
-      <p class="small muted">O período de cada cliente começa no dia de fechamento do contrato. Páginas = último contador do período − último contador antes do período. Impressoras com preço por página próprio não entram na franquia.</p>`;
-    $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
+
+      <div class="card ft-lista">
+        <div class="ft-cab"><span>Cliente</span><span>Uso da franquia P&B</span><span class="num">Impressão</span><span class="num">Locação de TI</span><span class="num">Total</span><span></span></div>
+        <div id="ft-linhas"></div>
+        <div class="ft-rodape"><span>Total ${linhas.length > 1 ? `dos ${linhas.length} contratos` : ''}</span><span></span><span class="num">${fmtMoeda(T.impressao)}</span><span class="num">${fmtMoeda(T.ti)}</span><span class="num"><b>${fmtMoeda(T.total)}</b></span><span></span></div>
+      </div>
+      <p class="small muted">Cada cliente fecha no seu dia de fechamento. Páginas = último contador do período − último contador antes dele; impressoras com preço próprio por página não entram na franquia. Locação de TI = equipamentos marcados como "Assistech (locação)" com valor mensal.</p>`;
+
+    const detalhe = l => `
+      <div class="ft-det">
+        <div class="ft-det-col"><h4>Impressão <span class="muted small">${fmtData(l.p.de)} a ${fmtData(l.p.ate)}</span></h4>${tabelaFatura(l.c, l.cons, l.fat, l.eqs, 'Subtotal de impressão')}</div>
+        <div class="ft-det-col"><h4>Locação de equipamentos de TI</h4>
+          <table class="tabela-compacta ap-fatura"><tbody>
+            ${l.grupos.map(g => `<tr><td>${g.q > 1 ? g.q + '× ' : ''}${esc(g.nome)}</td><td>${g.q > 1 ? `${g.q} × ${fmtMoeda(g.v)} = ` : ''}<b>${fmtMoeda(g.q * g.v)}</b></td></tr>`).join('')
+              || `<tr><td colspan="2" class="muted">Nenhum equipamento de TI em locação${l.ti.length ? ` (${l.ti.length} cadastrado${l.ti.length > 1 ? 's' : ''}, nenhum como locação com valor)` : ''}.</td></tr>`}
+            <tr class="ap-total"><td>Subtotal de locação de TI</td><td>${fmtMoeda(l.valorTi)}</td></tr></tbody></table>
+          <div class="ft-det-total"><span>Total de ${esc(l.c.nome)}</span><b>${fmtMoeda(l.total)}</b></div>
+          <div class="ft-det-acoes"><a class="btn btn-sm" href="#/cliente?id=${l.c.id}&aba=consumo">Ver consumo do cliente</a><a class="btn btn-sm" href="#/relatorios">Emitir fatura / relatório</a></div>
+        </div>
+      </div>`;
+
+    const desenhar = () => {
+      const t = st.busca.toLowerCase().trim();
+      const lista = linhas.filter(l => (!t || `${l.c.nome} ${l.c.cnpj || ''}`.toLowerCase().includes(t))
+        && (!st.filtro || (st.filtro === 'exc' ? l.fat.excedente > 0 : st.filtro === 'ti' ? l.locados.length > 0 : l.semLeitura)));
+      $('#ft-cont').textContent = lista.length === linhas.length ? '' : `${lista.length} de ${linhas.length}`;
+      $$('#ft-chips .ft-chip').forEach(b => b.classList.toggle('ativo', b.dataset.f === st.filtro));
+      $('#ft-linhas').innerHTML = lista.map(l => { const aberto = st.abertos.includes(l.c.id), u = l.usoPb;
+        return `<div class="ft-item ${aberto ? 'aberto' : ''}" data-id="${l.c.id}">
+          <div class="ft-linha" role="button" tabindex="0">
+            <div class="ft-cli"><span class="ft-avatar">${esc(l.c.nome.trim().slice(0, 1).toUpperCase())}</span><div>
+              <strong>${esc(l.c.nome)}</strong>
+              <div class="sub">${esc([l.c.cnpj, `fecha dia ${l.c.dia_fechamento ?? 1}`, `${l.nImp} impressora${l.nImp === 1 ? '' : 's'}`, l.locados.length ? `${l.locados.length} equip. de TI` : ''].filter(Boolean).join(' · '))}</div>
+              <div class="ft-selos">${l.c.modalidade === 'pagina' ? '<span class="selo">Por página</span>' : '<span class="selo">Com franquia</span>'}${l.fat.excedente > 0 ? `<span class="selo vencido">Excedente ${fmtMoeda(l.fat.excedente)}</span>` : ''}${l.semLeitura ? '<span class="selo aviso">Sem leitura no período</span>' : ''}</div>
+            </div></div>
+            <div class="ft-uso">${u === null ? `<span class="muted small">${l.c.modalidade === 'pagina' ? `${fmtNum(l.cons.pb)} P&B · ${fmtNum(l.cons.cor)} cor` : 'sem franquia'}</span>` : `
+              <div class="ft-uso-barra ${u > 100 ? 'estourou' : u > 85 ? 'quase' : ''}"><i style="width:${Math.min(100, u)}%"></i></div>
+              <span class="small"><b>${fmtNum(l.cons.pb)}</b> de ${fmtNum(l.c.franquia_pb)} · ${Math.round(u)}%</span>`}</div>
+            <div class="num">${fmtMoeda(l.fat.total)}</div>
+            <div class="num">${l.valorTi ? fmtMoeda(l.valorTi) : '<span class="muted">—</span>'}</div>
+            <div class="num ft-tot"><b>${fmtMoeda(l.total)}</b>${variacao(l.total, l.totalAnt)}</div>
+            <div class="ft-seta">›</div>
+          </div>
+          ${aberto ? detalhe(l) : ''}
+        </div>`; }).join('') || '<div class="vazio">Nenhum contrato com esses filtros.</div>';
+      $$('#ft-linhas .ft-linha').forEach(el => {
+        const abrir = () => { const id = +el.parentElement.dataset.id; st.abertos = st.abertos.includes(id) ? st.abertos.filter(x => x !== id) : [...st.abertos, id]; guardar(); desenhar(); };
+        el.onclick = abrir; el.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(); } };
+      });
+    };
+    desenhar();
+    $('#ft-busca').oninput = ev => { st.busca = ev.target.value; guardar(); desenhar(); };
+    $('#ft-chips').onclick = ev => { const b = ev.target.closest('[data-f]'); if (!b) return; st.filtro = st.filtro === b.dataset.f ? '' : b.dataset.f; guardar(); desenhar(); };
     $('#ft-mes').onchange = ev => { location.hash = '#/faturamento?mes=' + ev.target.value; };
-    $('#ft-csv').onclick = () => baixarCSV(`faturamento-${ano}-${String(mes + 1).padStart(2, '0')}.csv`, linhas.map(({ c, p, cons, fat }) => ({
-      Cliente: c.nome, CNPJ: c.cnpj, 'Início': fmtData(p.de), 'Fim': fmtData(p.ate), 'Páginas P&B': cons.pb, 'Páginas cor': cons.cor,
-      'Franquia P&B': c.franquia_pb, 'Excedente P&B': fat.excPb, 'Franquia cor': c.franquia_cor, 'Excedente cor': fat.excCor,
-      'Tipo de cobrança': c.modalidade === 'pagina' ? 'Sem franquia (por página)' : 'Com franquia', 'Valor da franquia': (fat.franquia + Number(c.valor_mensal || 0)).toFixed(2), 'Valor das impressoras': fat.fixoImp.toFixed(2), 'Páginas por preço próprio': fat.porPagina.toFixed(2),
-      'Valor excedente': fat.excedente.toFixed(2), 'Total': fat.total.toFixed(2) })));
+    $('#ft-csv').onclick = () => baixarCSV(`${nomeArq}.csv`, linhas.map(({ c, p, cons, fat, valorTi, locados, total, nImp }) => ({
+      Cliente: c.nome, CNPJ: c.cnpj || '', 'Início': fmtData(p.de), 'Fim': fmtData(p.ate), 'Tipo de cobrança': c.modalidade === 'pagina' ? 'Sem franquia (por página)' : 'Com franquia',
+      Impressoras: nImp, 'Páginas P&B': cons.pb, 'Páginas cor': cons.cor, 'Franquia P&B': c.franquia_pb || 0, 'Excedente P&B': fat.excPb, 'Franquia cor': c.franquia_cor || 0, 'Excedente cor': fat.excCor,
+      'Contrato e franquia': (Number(c.valor_mensal || 0) + fat.franquia).toFixed(2), 'Aluguel das impressoras': fat.fixoImp.toFixed(2), 'Páginas por preço próprio': fat.porPagina.toFixed(2),
+      'Valor excedente': fat.excedente.toFixed(2), 'Subtotal impressão': fat.total.toFixed(2), 'Equipamentos de TI em locação': locados.length, 'Locação de TI': valorTi.toFixed(2), 'Total': total.toFixed(2) })));
   },
 
   async acessos() {
