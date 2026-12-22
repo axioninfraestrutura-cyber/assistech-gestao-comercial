@@ -854,10 +854,21 @@ const Equipe = {
     const consumos = Object.fromEntries(await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r]))));
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Clientes</h1><p class="muted">Empresas com contrato de outsourcing de impressão.</p></div>
-        <div class="ap-acoes">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente', classe: 'ap-busca-curta' })}<button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
+        <div class="ap-acoes"><button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
+      <div class="card card-pad ch-filtros cl-filtros">
+        <div class="ch-busca">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente, CNPJ ou contato' })}</div>
+        <label class="campo">Situação<select id="cl-f-sit"><option value="">Todos</option><option value="ativo">Ativos</option><option value="inativo">Inativos</option></select></label>
+        <label class="campo">Agente<select id="cl-f-ag"><option value="">Todos</option><option value="on">Comunicando (última hora)</option><option value="off">Sem comunicação</option><option value="sem">Não instalado</option></select></label>
+        <label class="campo">Impressoras<select id="cl-f-imp"><option value="">Todas</option><option value="prob">Com problema</option><option value="ok">Sem problema</option><option value="nenhuma">Sem impressoras</option></select></label>
+        <label class="campo">Cobrança<select id="cl-f-cob"><option value="">Todas</option><option value="franquia">Com franquia</option><option value="pagina">Sem franquia (por página)</option></select></label>
+        <button class="btn btn-sm cl-limpar hidden" id="cl-limpar">Limpar filtros</button>
+        <span class="muted small cl-contagem" id="cl-contagem"></span>
+      </div>
       <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Impressoras</th><th>Páginas este mês</th><th>Franquia P&B</th><th>Agente</th><th>Situação</th></tr></thead><tbody id="cl-corpo">
         ${clis.map(c => { const meus = eqs.filter(e => e.cliente_id === c.id && e.ativo); const prob = meus.filter(e => statusReal(e) !== 'ok').length; const cons = consumos[c.id];
-          return `<tr class="clicavel" data-ir="#/cliente?id=${c.id}" data-busca="${esc((c.nome + ' ' + (c.cnpj || '')).toLowerCase())}">
+          const ag = !c.agente_visto_em ? 'sem' : (Date.now() - new Date(c.agente_visto_em)) < 3600e3 ? 'on' : 'off';
+          return `<tr class="clicavel" data-ir="#/cliente?id=${c.id}" data-busca="${esc([c.nome, c.cnpj, String(c.cnpj || '').replace(/\D/g, ''), c.contato, c.email].filter(Boolean).join(' ').toLowerCase())}"
+            data-sit="${c.ativo ? 'ativo' : 'inativo'}" data-ag="${ag}" data-imp="${!meus.length ? 'nenhuma' : prob ? 'prob' : 'ok'}" data-cob="${c.modalidade === 'pagina' ? 'pagina' : 'franquia'}">
             <td><strong>${esc(c.nome)}</strong><div class="sub">${esc(c.cnpj || '')}</div></td>
             <td>${meus.length}${prob ? ` <span class="ap-status st-erro">${prob} com problema</span>` : ''}</td>
             <td><strong>${fmtNum(cons.total)}</strong>${cons.cor ? `<div class="sub">${fmtNum(cons.cor)} coloridas</div>` : ''}</td>
@@ -867,7 +878,30 @@ const Equipe = {
       </tbody></table></div></div>`;
     $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
     $('#cl-novo').onclick = () => this.modalCliente();
-    $('#cl-busca').oninput = ev => { const t = ev.target.value.toLowerCase().trim(); $$('#cl-corpo tr[data-busca]').forEach(tr => tr.classList.toggle('hidden', t && !tr.dataset.busca.includes(t))); };
+    // busca + filtros (guardados enquanto a aba estiver aberta)
+    const F = ['sit', 'ag', 'imp', 'cob'];
+    let salvos = {}; try { salvos = JSON.parse(sessionStorage.getItem('ap_cl_f') || '{}'); } catch { }
+    F.forEach(k => { if (salvos[k]) $('#cl-f-' + k).value = salvos[k]; });
+    if (salvos.busca) $('#cl-busca').value = salvos.busca;
+    const filtrar = () => {
+      const t = $('#cl-busca').value.toLowerCase().trim(), td = t.replace(/\D/g, ''), v = Object.fromEntries(F.map(k => [k, $('#cl-f-' + k).value]));
+      sessionStorage.setItem('ap_cl_f', JSON.stringify({ ...v, busca: $('#cl-busca').value }));
+      let n = 0; const linhas = $$('#cl-corpo tr[data-busca]');
+      linhas.forEach(tr => {
+        const ok = (!t || tr.dataset.busca.includes(t) || (td.length >= 3 && tr.dataset.busca.includes(td))) && F.every(k => !v[k] || tr.dataset[k] === v[k]);
+        tr.classList.toggle('hidden', !ok); if (ok) n++;
+      });
+      const algum = t || F.some(k => v[k]);
+      $('#cl-limpar').classList.toggle('hidden', !algum);
+      $('#cl-contagem').textContent = linhas.length ? (algum ? `${n} de ${linhas.length} cliente(s)` : `${linhas.length} cliente(s)`) : '';
+      let vazio = $('#cl-nenhum');
+      if (linhas.length && !n) { if (!vazio) $('#cl-corpo').insertAdjacentHTML('beforeend', '<tr id="cl-nenhum"><td colspan="6" class="vazio">Nenhum cliente com esses filtros.</td></tr>'); }
+      else vazio?.remove();
+    };
+    $('#cl-busca').oninput = filtrar;
+    F.forEach(k => $('#cl-f-' + k).onchange = filtrar);
+    $('#cl-limpar').onclick = () => { $('#cl-busca').value = ''; F.forEach(k => $('#cl-f-' + k).value = ''); filtrar(); };
+    filtrar();
   },
 
   modalCliente(c = {}) {

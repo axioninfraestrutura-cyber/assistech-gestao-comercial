@@ -1418,3 +1418,8 @@ body.vf-aberto { overflow: hidden; }
 .modal.modal-cliente .grid-form .mc-c2 { grid-column: span 2; }
 @media (max-width: 1100px) { .modal.modal-cliente .grid-form { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 640px) { .modal.modal-cliente .grid-form { grid-template-columns: 1fr; } .modal.modal-cliente .grid-form .mc-c2 { grid-column: 1 / -1; } }
+/* lista de clientes: busca + filtros numa barra própria */
+.cl-filtros .ch-busca { flex: 2 1 360px; }
+.cl-filtros .campo { flex: 1 1 170px; }
+.cl-filtros .cl-limpar { height: 42px; border-radius: 10px; }
+.cl-filtros .cl-contagem { margin-left: auto; align-self: center; white-space: nowrap; }
