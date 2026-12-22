@@ -326,6 +326,9 @@ const Telas = {
         <p class="muted">${esc([e.fabricante, e.modelo].filter(Boolean).join(' · '))}${e.setor ? ' · ' + esc(e.setor) : ''}</p></div>
         <div class="ap-acoes">${ehAdmin() ? `<button class="btn" id="eq-leitura">+ Leitura manual</button><button class="btn" id="eq-editar">✎ Editar</button>` : ''}
           <button class="btn btn-primario" id="eq-chamado">Abrir chamado</button></div></div>
+      ${ehAdmin() && e.confirmar ? `<div class="card pq-confirmar"><div><b>Impressora nova encontrada pelo agente</b>
+        <span>Confirme o Nº do ativo, de quem é (Assistech ou cliente)${''} e de qual filial. Se for da Assistech, informe o valor mensal.</span></div>
+        <div class="pq-confirmar-bts"><button class="btn btn-primario" id="eq-confirmar">Confirmar</button></div></div>` : ''}
       ${st !== 'ok' && e.status_texto ? `<div class="msg ${st === 'erro' ? 'erro' : 'aviso'}" style="margin-bottom:14px">${esc(e.status_texto)}</div>` : ''}
       ${st === 'semcom' ? `<div class="msg aviso" style="margin-bottom:14px">Sem comunicação desde ${fmtDataHora(e.ultima_leitura_em)}. A impressora pode estar desligada, fora da rede, ou o computador do agente desligado.</div>` : ''}
       <div class="kpis ap-kpis">
@@ -365,6 +368,7 @@ const Telas = {
     $('#eq-chamado').onclick = () => Telas.modalChamado({ cliente_id: e.cliente_id, equipamento_id: e.id }, [e]);
     if (ehAdmin()) {
       $('#eq-editar').onclick = () => Equipe.modalEquipamento(e);
+      if ($('#eq-confirmar')) $('#eq-confirmar').onclick = () => Equipe.modalEquipamento(e, null, true);
       $('#eq-leitura').onclick = () => Equipe.modalLeitura(e);
       $$('[data-x-leit]').forEach(b => b.onclick = async () => {
         if (!await confirmar('Excluir esta leitura? O consumo do mês é recalculado sem ela.')) return;
@@ -1318,10 +1322,11 @@ const Equipe = {
     ligar();
   },
 
-  async modalEquipamento(e, clientes = null) {
+  // confirmando = impressora nova do agente: os campos da confirmação vão para um bloco no topo e "De quem é" é obrigatório
+  async modalEquipamento(e, clientes = null, confirmando = false) {
     const pedeCliente = !e.id && !e.cliente_id && clientes && clientes.length;
     let fils = []; try { fils = await buscarFiliais(pedeCliente ? clientes.map(c => c.id) : [e.cliente_id]); } catch { }
-    abrirModal(e.id ? 'Editar impressora' : 'Nova impressora', `<div class="grid-form">
+    abrirModal(confirmando ? `Confirmar impressora · ${esc(nomeEquip(e))}` : e.id ? 'Editar impressora' : 'Nova impressora', `<div class="grid-form">
         ${pedeCliente ? `<label class="campo full">Cliente<select id="me-cli">${opcoes(clientes.map(c => ({ v: c.id, t: c.nome })))}</select></label>` : ''}
         <label class="campo">Nº do ativo (patrimônio)<input id="me-numativo" value="${esc(e.numero_ativo || '')}" placeholder="Ex.: 000123"></label>
         <label class="campo">De quem é<select id="me-prop">${opcoes([{ v: '', t: 'Não informado' }, ...Object.entries(DONO_IMP).map(([v, t]) => ({ v, t }))], e.propriedade || '')}</select></label>
@@ -1351,7 +1356,8 @@ const Equipe = {
         ${e.id ? `<label class="opcao-radio full"><input type="checkbox" id="me-ativo" ${e.ativo ? 'checked' : ''}> Ativa no contrato (desmarque quando a impressora for retirada do cliente)</label>` : ''}
       </div>
       <p class="small muted" style="margin:10px 0 0">O agente coletor preenche modelo, série, IP e contadores sozinho. O nome e o setor que você digitar aqui são mantidos.</p>`, {
-      extraRodape: e.id ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
+      salvar: confirmando ? 'Confirmar' : undefined,
+      extraRodape: e.id && !confirmando ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { apelido: $('#me-apelido').value.trim() || null, setor: $('#me-setor').value.trim() || null, fabricante: $('#me-fab').value.trim() || null,
           modelo: $('#me-modelo').value.trim() || null, serie: $('#me-serie').value.trim() || null, ip: $('#me-ip').value.trim() || null,
@@ -1359,6 +1365,7 @@ const Equipe = {
           valor_mensal: lerValor('#me-valor', 'Valor mensal da impressora') ?? 0,
           valor_pagina_pb: lerValor('#me-ppb', 'Preço por página P&B'), valor_pagina_cor: lerValor('#me-pcor', 'Preço por página colorida') };
         campos.numero_ativo = $('#me-numativo').value.trim() || null;
+        if (confirmando && !$('#me-prop').value) { $('#me-prop').focus(); throw new Error('Escolha de quem é a impressora: da Assistech ou do cliente'); }
         Object.assign(campos, { propriedade: $('#me-prop').value || null, filial_id: +($('#me-fil')?.value || 0) || null, confirmar: false });
         const lim = (s, r) => { const v = Math.round(Number($(s).value)); if (!(v >= 1 && v <= 50)) throw new Error(`${r}: use um valor de 1 a 50%`); return v; };
         Object.assign(campos, { alerta_toner: $('#me-al-toner').checked, alerta_cilindro: $('#me-al-cil').checked, monitorar: $('#me-monitorar').checked,
@@ -1374,7 +1381,15 @@ const Equipe = {
     const cliAtual = () => pedeCliente ? $('#me-cli').value : e.cliente_id;
     encherFilial('me-fil', fils, cliAtual(), e.filial_id);
     if (pedeCliente) $('#me-cli').addEventListener('change', () => encherFilial('me-fil', fils, cliAtual(), null));
-    if (e.id) $('#me-excluir').onclick = async () => {
+    if (confirmando) {
+      const g = $('#modal .grid-form'), bloco = document.createElement('div');
+      bloco.className = 'pe-conf full';
+      bloco.innerHTML = '<div class="pe-conf-tit"><b>Confirmação</b><span class="muted small">Etiqueta do ativo, de quem é e de qual filial. Se for da Assistech, o valor mensal da impressora.</span></div><div class="pe-conf-grid"></div>';
+      [$('#me-numativo').closest('label'), $('#me-prop').closest('label'), $('#me-fil-campo'), $('#me-valor').closest('label')].filter(Boolean).forEach(el => $('.pe-conf-grid', bloco).appendChild(el));
+      g.prepend(bloco); $('#me-prop').classList.add('pe-destaque');
+      sugerirProximoAtivo('#me-numativo', '#me-prop');
+    }
+    if (e.id && $('#me-excluir')) $('#me-excluir').onclick = async () => {
       if (!await confirmar('Excluir esta impressora com todo o histórico de leituras? Para só tirar do contrato, desmarque "Ativa no contrato".')) return;
       try { chk(await sb.from('equipamentos').delete().eq('id', e.id)); fecharModal(); toast('Impressora excluída'); location.hash = `#/cliente?id=${e.cliente_id}`; } catch (er) { erro(er); }
     };
@@ -1770,6 +1785,20 @@ function numeroBR(txt) {
 }
 // Endereço do cadastro de cliente: as partes + "endereco" numa linha só (usada nos relatórios)
 // Filiais: campo "Filial" (Matriz + filiais do cliente) que só aparece quando o cliente tem filial
+// Nº do ativo: sugere o próximo livre (maior número já usado em impressoras e equipamentos de TI + 1), abaixo do campo
+async function sugerirProximoAtivo(campo, proximoFoco) {
+  const inp = $(campo); if (!inp || inp.value.trim()) return;
+  setTimeout(() => inp.focus(), 120);
+  try {
+    const [r1, r2] = await Promise.all([sb.from('ativos').select('patrimonio').not('patrimonio', 'is', null), sb.from('equipamentos').select('numero_ativo').not('numero_ativo', 'is', null)]);
+    const nums = [...(r1.data || []).map(x => x.patrimonio), ...(r2.data || []).map(x => x.numero_ativo)].map(s => String(s || '').trim()).filter(s => /^\d+$/.test(s));
+    if (!nums.length || !document.body.contains(inp)) return;
+    const maior = nums.reduce((m, s) => (+s > +m ? s : m)), prox = String(+maior + 1).padStart(maior.length, '0');
+    inp.closest('label').insertAdjacentHTML('beforeend', `<button type="button" class="pe-sugestao">Usar o próximo livre: <b>${prox}</b></button>`);
+    const b = inp.closest('label').querySelector('.pe-sugestao');
+    b.onclick = ev => { ev.preventDefault(); inp.value = prox; b.remove(); $(proximoFoco)?.focus(); };
+  } catch { /* sem sugestão */ }
+}
 async function buscarFiliais(clienteIds) {
   const ids = [...new Set(clienteIds.filter(Boolean).map(Number))];
   return ids.length ? chk(await sb.from('filiais').select('id,cliente_id,nome').in('cliente_id', ids).order('nome')) : [];

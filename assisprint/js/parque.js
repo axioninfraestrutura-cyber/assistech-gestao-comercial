@@ -450,15 +450,7 @@ const Parque = (() => {
       [$('#pe-pat').closest('label'), $('#pe-vinc').closest('label'), $('#pe-fil-campo'), ...$$('.pe-loc')].filter(Boolean).forEach(el => grade.appendChild(el));
       g.prepend(bloco);
       $('#pe-vinc').classList.add('pe-destaque');
-      // sugere o próximo nº de ativo livre (maior número já usado em impressoras e equipamentos + 1)
-      if (!a.patrimonio) Promise.all([sb.from('ativos').select('patrimonio').not('patrimonio', 'is', null), sb.from('equipamentos').select('numero_ativo').not('numero_ativo', 'is', null)]).then(([r1, r2]) => {
-        const nums = [...(r1.data || []).map(x => x.patrimonio), ...(r2.data || []).map(x => x.numero_ativo)].map(s => String(s || '').trim()).filter(s => /^\d+$/.test(s));
-        if (!nums.length || !$('#pe-pat')) return;
-        const maior = nums.reduce((m, s) => (+s > +m ? s : m)), prox = String(+maior + 1).padStart(maior.length, '0');
-        $('#pe-pat').closest('label').insertAdjacentHTML('beforeend', `<button type="button" class="pe-sugestao" id="pe-sug">Usar o próximo livre: <b>${prox}</b></button>`);
-        $('#pe-sug').onclick = () => { $('#pe-pat').value = prox; $('#pe-sug').remove(); $('#pe-vinc').focus(); };
-      }).catch(() => {});
-      setTimeout(() => $('#pe-pat')?.focus(), 120);
+      sugerirProximoAtivo('#pe-pat', '#pe-vinc');
     }
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
       if (!await confirmar(`Excluir ${nomeAtivo(a)}? O histórico dele também é apagado. Se o agente ainda estiver instalado, o computador volta a aparecer na próxima coleta. Para tirar da lista sem apagar, use a situação "Devolvido".`, { titulo: 'Excluir equipamento', botao: 'Excluir' })) return;
