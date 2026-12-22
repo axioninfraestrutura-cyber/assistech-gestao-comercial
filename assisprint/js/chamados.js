@@ -792,7 +792,12 @@ Chamados.relatorioAtendimento = async function (id) {
         ${enc.assinatura && url[enc.assinatura] ? `<img src="${url[enc.assinatura]}" alt="Assinatura">` : `<div class="ra-sem-ass"><b>Sem assinatura.</b> Justificativa: ${esc(enc.justificativa || '—')}</div>`}
         <div class="ra-ass-nome">${esc(enc.assinante || '')}</div><div class="small muted">Registrado em ${fmtDataHora(enc.em)}</div></section>
     </div>`;
-  $('#ra-imprimir').onclick = () => window.print();
+  $('#ra-imprimir').onclick = () => {
+    const nat = window.AssisPrintNativo;
+    if (nat?.imprimir) return nat.imprimir('Relatorio chamado ' + String(ch.id).padStart(4, '0'));   // app: impressão do Android (imprimir ou salvar PDF)
+    if (window.AP_APP) return toast('Atualize o aplicativo para imprimir ou salvar o PDF do relatório.', 'erro');
+    window.print();
+  };
 };
 
 // ============================== Histórico do chamado ==============================

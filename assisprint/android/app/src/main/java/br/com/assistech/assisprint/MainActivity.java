@@ -161,6 +161,19 @@ public class MainActivity extends Activity {
         public void limparTudo() { if (paginaDoApp()) Avisos.limparTudo(getApplicationContext()); }
         @JavascriptInterface
         public void sair() { if (paginaDoApp()) Avisos.sair(getApplicationContext()); }
+        // Relatório de atendimento: abre a impressão do Android (imprimir ou "Salvar como PDF")
+        @JavascriptInterface
+        public void imprimir(String titulo) {
+            if (!paginaDoApp()) return;
+            final String nome = titulo == null || titulo.trim().isEmpty() ? "Relatorio AssisPrint" : titulo.replaceAll("[^\\p{L}\\p{N} _.-]", "").trim();
+            runOnUiThread(() -> {
+                try {
+                    android.print.PrintManager pm = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+                    pm.print(nome, web.createPrintDocumentAdapter(nome),
+                        new android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4).build());
+                } catch (Exception e) { Toast.makeText(MainActivity.this, "Não foi possível abrir a impressão", Toast.LENGTH_LONG).show(); }
+            });
+        }
     }
 
     private String BuildConfigVersao() {

@@ -1392,3 +1392,4 @@ body.vf-aberto { overflow: hidden; }
 .ap-app .toasts { z-index: 200; top: calc(12px + env(safe-area-inset-top)); bottom: auto; left: 12px; right: 12px; justify-items: center; }
 .ap-app .toast { max-width: 100%; }
 .fi-erro { color: #c0362c; }
+@media print { .ap-app .ap-topo, .ap-app .ap-menu, .ap-app .toasts { display: none !important; } .ap-app .ap-vista { padding: 0 !important; } }
