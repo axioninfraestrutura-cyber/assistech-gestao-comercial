@@ -209,8 +209,8 @@ const Parque = (() => {
         <div class="pq-cab-st">${selo(a)}<span class="muted small">${esc(s.d)}</span>${tagProp(a)}${a.situacao !== 'em_uso' ? `<span class="pq-tag pq-tag-at">${esc(SITU[a.situacao])}</span>` : ''}${chs.some(c => c.status !== 'Concluído') ? `<span class="pq-tag pq-tag-ch">Chamado aberto</span>` : ''}</div></div></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="pq-chamado">Abrir chamado</button>${ehEquipe() ? '<button class="btn" id="pq-editar">✎ Editar</button>' : ''}<button class="btn" id="pq-atualizar" title="Recarregar os dados">↻ Atualizar</button></div></div>
       ${ehEquipe() && !a.vinculo ? `<div class="card pq-confirmar"><div><b>De quem é este ${esc((TIPOS[a.tipo] || 'equipamento').toLowerCase())}?</b>
-        <span>O agente encontrou e ainda ninguém disse se é da Assistech (locação) ou do próprio cliente. Só os da Assistech entram em locação e vencimento.</span></div>
-        <div class="pq-confirmar-bts"><button class="btn btn-sm btn-primario" data-prop="locacao">Da Assistech (locação)</button><button class="btn btn-sm" data-prop="cliente">Do cliente</button></div></div>` : ''}
+        <span>O agente encontrou e ainda ninguém confirmou. Diga se é da Assistech (locação, com valor mensal) ou do próprio cliente, e de qual filial é.</span></div>
+        <div class="pq-confirmar-bts"><button class="btn btn-primario" id="pq-confirmar">Confirmar</button></div></div>` : ''}
       ${ehPc(a) && a.origem === 'agente' ? kpisPc(a, usos) : ''}
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/ativo?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="pq-aba"></div>`;
@@ -222,6 +222,7 @@ const Parque = (() => {
     else el.innerHTML = abaUso(a, usos, hist);
     if (aba === 'resumo') el.insertAdjacentHTML('beforeend', cartaoChamados(chs));
     if ($('#pq-editar')) $('#pq-editar').onclick = () => editar(a, a.cliente_id);
+    if ($('#pq-confirmar')) $('#pq-confirmar').onclick = () => editar(a, a.cliente_id, true);
     $('#pq-chamado').onclick = () => window.AP_APP ? (location.hash = '#/novo?at=' + a.id) : Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
     $$('[data-prop]').forEach(b => b.onclick = async () => {
       try { chk(await sb.from('ativos').update({ vinculo: b.dataset.prop }).eq('id', a.id)); toast(b.dataset.prop === 'locacao' ? 'Marcado como da Assistech (locação)' : 'Marcado como do cliente'); App.navegar(true); } catch (er) { erro(er); }
@@ -383,13 +384,14 @@ const Parque = (() => {
   }
 
   // ---------------------------------------------------------------- cadastro manual / edição (equipe)
-  async function editar(a, clienteId) {
+  // confirmando = veio do aviso "De quem é": obriga a escolher Assistech ou cliente
+  async function editar(a, clienteId, confirmando = false) {
     const novo = !a; a = a || { tipo: 'desktop', situacao: 'em_uso', vinculo: null, cliente_id: clienteId };
     const clientes = !a.cliente_id ? chk(await sb.from('clientes').select('id,nome').eq('ativo', true).order('nome')) : null;
     const setores = [...new Set(chk(await sb.from('ativos').select('setor').eq('cliente_id', a.cliente_id || (clientes?.[0]?.id ?? 0))).map(x => x.setor).filter(Boolean))].sort();
     const doAgente = a.origem === 'agente';
     const ro = doAgente ? ' readonly title="Preenchido pelo agente"' : '';
-    abrirModal(novo ? 'Cadastrar equipamento' : 'Editar equipamento', `<div class="grid-form">
+    abrirModal(novo ? 'Cadastrar equipamento' : confirmando ? `Confirmar ${(TIPOS[a.tipo] || 'equipamento').toLowerCase()} · ${esc(nomeAtivo(a))}` : 'Editar equipamento', `<div class="grid-form">
         ${clientes ? `<label class="campo full">Cliente<select id="pe-cli">${opcoes(clientes.map(c => ({ v: c.id, t: c.nome })))}</select></label>` : ''}
         <label class="campo">Tipo<select id="pe-tipo"${doAgente && a.tipo !== 'monitor' ? '' : ''}>${opcoes(Object.entries(TIPOS).map(([v, t]) => ({ v, t })), a.tipo)}</select></label>
         <label class="campo">Situação<select id="pe-situ">${opcoes(Object.entries(SITU).map(([v, t]) => ({ v, t })), a.situacao)}</select></label>
@@ -405,21 +407,22 @@ const Parque = (() => {
         <label class="campo">Memória (GB)<input id="pe-ram" inputmode="decimal" value="${a.ram_gb ?? ''}"></label>
         <label class="campo">Armazenamento (GB)<input id="pe-disco" inputmode="decimal" value="${a.disco_gb ?? ''}"></label>
         <label class="campo">Sistema<input id="pe-so" value="${esc(a.so || '')}" placeholder="Ex.: Windows 11 Pro"></label>`}
-        <label class="campo full">De quem é<select id="pe-vinc">${opcoes([{ v: '', t: 'A confirmar' }, { v: 'locacao', t: 'Da Assistech (locação)' }, { v: 'cliente', t: 'Próprio do cliente (sem locação)' }], a.vinculo || '')}</select></label>
+        <label class="campo">De quem é<select id="pe-vinc">${opcoes([{ v: '', t: 'A confirmar' }, { v: 'locacao', t: 'Da Assistech (locação)' }, { v: 'cliente', t: 'Próprio do cliente (sem locação)' }], a.vinculo || '')}</select></label>
         <label class="campo pe-loc">Valor mensal da locação<input id="pe-valor" data-fmt="moeda" inputmode="numeric" value="${a.valor_locacao != null ? String(a.valor_locacao).replace('.', ',') : ''}" placeholder="R$"></label>
         <label class="campo pe-loc">Início da locação<input type="date" id="pe-ini" value="${a.locacao_inicio || ''}"></label>
         <label class="campo pe-loc">Fim da locação<input type="date" id="pe-fim" value="${a.locacao_fim || ''}"></label>
         <label class="campo">Garantia até<input type="date" id="pe-gar" value="${a.garantia_fim || ''}"></label>
         <label class="campo full">Observações<textarea id="pe-obs" rows="2">${esc(a.observacoes || '')}</textarea></label>
       </div>${doAgente ? '<p class="small muted" style="margin:10px 0 0">Marca, modelo, série e configuração vêm do agente instalado no computador e se atualizam sozinhos.</p>' : '<p class="small muted" style="margin:10px 0 0">Se depois o agente for instalado neste computador, ele reconhece pelo número de série e completa os dados sozinho.</p>'}`, {
-      salvar: novo ? 'Cadastrar' : 'Salvar',
-      extraRodape: !novo ? '<button class="btn btn-perigo" id="pe-excluir" style="margin-right:auto">Excluir</button>' : '',
+      salvar: novo ? 'Cadastrar' : confirmando ? 'Confirmar' : 'Salvar',
+      extraRodape: !novo && !confirmando ? '<button class="btn btn-perigo" id="pe-excluir" style="margin-right:auto">Excluir</button>' : '',
       onSalvar: async () => {
         const v = s => ($(s)?.value ?? '').trim() || null, n = s => { const x = v(s); return x == null ? null : Number(x.replace(/\./g, '').replace(',', '.')); };
         const campos = { tipo: v('#pe-tipo'), situacao: v('#pe-situ'), patrimonio: v('#pe-pat'), setor: v('#pe-setor'), responsavel: v('#pe-resp'), vinculo: v('#pe-vinc'),
           valor_locacao: n('#pe-valor'), locacao_inicio: v('#pe-ini'), locacao_fim: v('#pe-fim'), garantia_fim: v('#pe-gar'), observacoes: v('#pe-obs'), filial_id: +(v('#pe-fil') || 0) || null };
         if (!doAgente) Object.assign(campos, { marca: v('#pe-marca'), modelo: v('#pe-modelo'), serie: v('#pe-serie'), hostname: v('#pe-host'), cpu: v('#pe-cpu'), ram_gb: n('#pe-ram'), disco_gb: n('#pe-disco'), so: v('#pe-so') });
         if (!doAgente && !campos.marca && !campos.modelo && !campos.serie && !campos.patrimonio) { toast('Informe ao menos marca, modelo, série ou nº do ativo', 'erro'); return false; }
+        if (confirmando && !campos.vinculo) { toast('Escolha de quem é: da Assistech (locação) ou do cliente', 'erro'); $('#pe-vinc').focus(); return false; }
         // só o que é da Assistech tem locação
         if (campos.vinculo !== 'locacao') Object.assign(campos, { valor_locacao: null, locacao_inicio: null, locacao_fim: null });
         const dup = r => { if (r.error?.code === '23505') throw new Error(/já está/.test(r.error.message) ? r.error.message : `O ativo ${campos.patrimonio} já está em outro equipamento.`); return chk(r); };
@@ -438,6 +441,7 @@ const Parque = (() => {
     if (clientes) $('#pe-cli').addEventListener('change', () => encherFilial('pe-fil', fils, $('#pe-cli').value, null));
     const verLoc = () => $$('.pe-loc').forEach(l => { l.style.display = $('#pe-vinc').value === 'locacao' ? '' : 'none'; });
     $('#pe-vinc').onchange = verLoc; verLoc();
+    if (confirmando) { $('#pe-vinc').classList.add('pe-destaque'); setTimeout(() => $('#pe-vinc')?.focus(), 120); }
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
       if (!await confirmar(`Excluir ${nomeAtivo(a)}? O histórico dele também é apagado. Se o agente ainda estiver instalado, o computador volta a aparecer na próxima coleta. Para tirar da lista sem apagar, use a situação "Devolvido".`, { titulo: 'Excluir equipamento', botao: 'Excluir' })) return;
       try { chk(await sb.from('ativos').delete().eq('id', a.id)); fecharModal(); toast('Equipamento excluído'); location.hash = ehEquipe() ? `#/cliente?id=${a.cliente_id}&aba=equipamentos` : '#/parque'; } catch (e) { erro(e); }
