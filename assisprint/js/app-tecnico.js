@@ -16,7 +16,7 @@ const AppTec = {
     this.carregando = Promise.all([
       sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(600).then(chk),
       sb.from('equipamentos').select('*').eq('ativo', true).then(chk),
-      sb.from('clientes').select('id,nome').order('nome').then(chk),
+      sb.rpc('tec_clientes').then(r => chk(r) || []),   // técnico: só as empresas dos chamados dele (nome, endereço e telefone)
       sb.from('suprimentos').select('equipamento_id,nome,cor,percentual,nivel').then(chk),
       Parque.carregar(),   // computadores, notebooks e monitores (com situação do agente)
     ]).then(([chs, eqs, clis, sups, ats]) => (this.dados = { chs, eqs, clis, sups, ats, quando: Date.now() }))
@@ -44,10 +44,10 @@ const AppTec = {
   telaChamados() {
     const st = this.estado('app_ch', { aba: 'abertos', busca: '', tipo: '', cli: '' });
     const { clis } = this.dados;
-    const abas = [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
+    const abas = ehTecnico() ? [['abertos', 'Para atender'], ['Concluído', 'Finalizados'], ['todos', 'Todos']] : [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
     const filtrosAtivos = !!(st.tipo || st.cli);
     vista().innerHTML = `
-      <div class="app-cab"><h1>Chamados</h1><a class="btn btn-primario" href="#/novo">Abrir chamado</a></div>
+      <div class="app-cab"><h1>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</h1>${ehTecnico() ? '' : '<a class="btn btn-primario" href="#/novo">Abrir chamado</a>'}</div>
       <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
       <div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${st.aba === v ? 'ativa' : ''}">${t}<span class="app-qtd" data-qtd="${v}"></span></button>`).join('')}</div>
       <details class="app-filtros"${filtrosAtivos ? ' open' : ''}><summary>Filtros</summary>
@@ -182,7 +182,7 @@ const AppTec = {
         <div class="app-info">${esc([TIPOS_ATIVO[a.tipo], a.tipo === 'monitor' && pai ? 'em ' + (pai.hostname || nomeAtivo(pai)) : a.hostname, curto(a.usuario_logado || a.responsavel), a.setor].filter(Boolean).join(' · '))}</div>
         ${Parque.config(a) ? `<div class="app-info">${esc(Parque.config(a))}</div>` : ''}
         <div class="app-info">${a.vinculo === 'locacao' ? 'Assistech (locação)' : a.vinculo === 'cliente' ? '<b class="app-prop-cli">Próprio do cliente</b>' : '<b class="app-prop-at">Propriedade a confirmar</b>'}${a.ultimo_contato ? ' · visto ' + relativo(a.ultimo_contato) : ''}${abertos.has(a.id) ? ' · <b>chamado em aberto</b>' : ''}</div>
-        <div class="app-botoes"><a class="btn" href="#/novo?cli=${a.cliente_id}&at=${a.id}">Abrir chamado</a></div>
+        ${ehTecnico() ? '' : `<div class="app-botoes"><a class="btn" href="#/novo?cli=${a.cliente_id}&at=${a.id}">Abrir chamado</a></div>`}
       </article>`; }).join('') || `<div class="app-vazio">${termo ? 'Nada encontrado.' : 'Nenhum computador cadastrado.'}</div>`;
   },
   cartoesEquip(st, primeira = false) {
@@ -201,12 +201,13 @@ const AppTec = {
         <div class="app-info">${esc([e.setor, e.serie && 'Série ' + e.serie, e.ip].filter(Boolean).join(' · ') || '—')}</div>
         ${(supPor[e.id] || []).some(s => s.cor) ? `<div class="app-eq-toner">${tonersCompactos(supPor[e.id])}</div>` : ''}
         <div class="app-info">${e.contador_total != null ? fmtNum(e.contador_total) + ' páginas' : 'Sem leitura'}${e.ultima_leitura_em ? ' · lido ' + relativo(e.ultima_leitura_em) : ''}${abertos.has(e.id) ? ' · <b>chamado em aberto</b>' : ''}</div>
-        <div class="app-botoes"><a class="btn" href="#/novo?cli=${e.cliente_id}&eq=${e.id}">Abrir chamado</a></div>
+        ${ehTecnico() ? '' : `<div class="app-botoes"><a class="btn" href="#/novo?cli=${e.cliente_id}&eq=${e.id}">Abrir chamado</a></div>`}
       </article>`).join('') || '<div class="app-vazio">Nenhuma impressora encontrada.</div>';
   },
 
   // ============================== Abrir chamado (tela cheia) ==============================
   async novo(p) {
+    if (ehTecnico()) { location.hash = '#/chamados'; return; }   // quem abre e direciona é o responsável pelos técnicos
     if (!this.dados) await this.carregar(true);
     this.redesenhar = null;
     const { clis, eqs, chs } = this.dados;
@@ -460,7 +461,7 @@ const Avisos = {
       ${podePedir ? '<button class="btn btn-primario app-largo" id="av-permitir">Receber avisos na barra de notificação</button>' : ''}
       <div class="app-cartoes" id="av-lista">${this.lista.map(a => `
         <article class="app-card av-item${a.lida ? '' : ' nao-lida'}" data-av="${a.id}" data-ch="${a.chamado_id || ''}">
-          <div class="app-card-topo"><span class="av-tipo av-${a.tipo}">${a.tipo === 'novo' ? 'Novo chamado' : a.tipo === 'transferido' ? 'Transferência' : 'Atualização'}</span><span class="app-info">${quando(a.created_at)}</span></div>
+          <div class="app-card-topo"><span class="av-tipo av-${a.tipo}">${a.tipo === 'novo' ? 'Novo chamado' : a.tipo === 'transferido' ? 'Direcionado a você' : 'Atualização'}</span><span class="app-info">${quando(a.created_at)}</span></div>
           <div class="app-empresa">${esc(a.titulo)}</div>
           ${a.texto ? `<div class="app-info">${esc(a.texto)}</div>` : ''}
         </article>`).join('') || '<div class="app-vazio">Nenhuma notificação por enquanto. Você será avisado quando um chamado for transferido para você ou receber uma atualização.</div>'}</div>`;

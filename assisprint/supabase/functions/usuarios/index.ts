@@ -1,5 +1,5 @@
 // AssisPrint — cadastro de acessos (somente administradores do AssisPrint)
-// acao "criar":   { nome, email, papel: admin|tecnico|cliente, cliente_id?, modo: senha|convite, senha?, site? }
+// acao "criar":   { nome, email, papel: admin|tecnico|terceirizado|cliente, cliente_id?, modo: senha|convite, senha?, site? }
 // acao "editar":  { user_id, nome, email, papel, cliente_id?, ativo, senha? }
 // acao "excluir": { user_id }
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -12,7 +12,7 @@ const CORS = {
 };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
-const PAPEIS = ["admin", "tecnico", "cliente"];
+const PAPEIS = ["admin", "tecnico", "terceirizado", "cliente"];
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const jaExiste = (m: string) => /already|registered|exists/i.test(m);
 

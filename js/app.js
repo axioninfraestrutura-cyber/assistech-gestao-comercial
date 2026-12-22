@@ -9,6 +9,7 @@ const App = {
     agenda: { titulo: 'Agenda', fn: p => Views.agenda(p) },
     portais: { titulo: 'Portais de fornecedor', fn: p => Views.portais(p) },
     plataformas: { titulo: 'Plataformas de compras', fn: p => Views.plataformas(p) },
+    fechamentos: { titulo: 'Fechamentos', fn: p => Fechamentos.tela(p) },
 
   },
 

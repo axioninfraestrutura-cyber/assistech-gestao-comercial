@@ -1,0 +1,33 @@
+/* Gestão Comercial › Fechamentos (fechamento de fornecedores do AssisPrint) */
+.fe-layout { display: grid; grid-template-columns: 250px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .fe-layout { grid-template-columns: 1fr; } }
+.fe-lado { padding: 10px; position: sticky; top: 12px; }
+.fe-lado-tit { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px 8px; }
+.fe-lado a { display: block; padding: 10px 12px; border-radius: 10px; color: inherit; text-decoration: none; font-weight: 600; font-size: 14px; }
+.fe-lado a small { display: block; font-weight: 500; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.fe-lado a:hover { background: rgba(80, 60, 220, .06); }
+.fe-lado a.ativo { background: var(--roxo); color: #fff; }
+.fe-lado a.ativo small { color: rgba(255, 255, 255, .8); }
+.fe-lado-rodape { margin-top: 12px; padding: 10px; border-top: 1px solid var(--borda, #e5e5ef); font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.fe-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.fe-cab h2 { margin: 0; font-size: 20px; }
+.fe-cab p { margin: 4px 0 0; }
+.fe-acoes, .fe-acoes-linha { display: flex; gap: 8px; flex-wrap: wrap; }
+.fe-filtros { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
+.fe-filtros .campo { min-width: 160px; }
+.fe-filtros .campo:first-child { min-width: 240px; }
+.fe-tabela .num, .fe-cab .num, table .num { text-align: right; white-space: nowrap; }
+.fe-tabela tfoot td { font-size: 14px; border-top: 2px solid var(--borda, #d8d8e6); padding: 10px; }
+.fe-chk { width: 28px; }
+.fe-adic { min-width: 200px; }
+.fe-ad { display: flex; gap: 6px; align-items: center; font-size: 12.5px; margin-bottom: 3px; }
+.fe-ad span { flex: 1; }
+.fe-ad .btn-icone { padding: 0 4px; font-size: 11px; }
+.fe-ja { opacity: .7; }
+.fe-ja-txt { color: #b26a00 !important; font-weight: 600; }
+.fe-login, .fe-aviso { max-width: 440px; margin: 30px auto; }
+.fe-login form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.fe-conteudo { min-width: 0; }
+.fe-conteudo .tabela-wrap { overflow-x: auto; }
+.fe-lado .btn-link, .fe-adic .btn-link { background: none; border: 0; padding: 0; color: var(--roxo); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.fe-acoes-linha .btn-link-perigo { color: #c0362c; }

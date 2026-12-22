@@ -2,6 +2,7 @@
 // O agente se identifica com o token do cliente (cabeçalho x-agente-token). Não usa login.
 // Corpo: { maquina, versao, impressoras: [{ ip, mac, fabricante, modelo, serie, total, pb, cor, status, status_texto,
 //          suprimentos: [{ nome, cor, nivel, capacidade }] }] }
+// Ou { acao: "config", maquina_id, redes: ["192.168.0.1-254"] } — o agente (1.6+) pergunta onde procurar impressoras.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -22,7 +23,9 @@ type Imp = {
 const txt = (v: unknown, max = 120) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e12 ? Math.round(v) : null);
 const STATUS = ["ok", "aviso", "erro", "offline", "desconhecido"];
-const LIMITE_TONER = 10; // % abaixo do qual abre alerta
+// cilindro / unidade de imagem / fotocondutor (não é toner)
+const CILINDRO = /cilindro|drum|imaging|fotocondutor|photo ?conductor|\bopc\b|unidade de imagem|tambor/i;
+const FAIXA = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3}(-\d{1,3})?|0\/24)$/;
 
 // token do agente: um por computador (instalações 1.5 em diante; o banco guarda só o hash) ou, nas instalações
 // antigas, o token do cliente
@@ -31,17 +34,17 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 async function autenticar(db: any, token: string, maquinaId: string | null) {
   if (/^[0-9a-f]{64}$/i.test(token)) {
     const h = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token.toLowerCase())));
-    const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em").eq("token_hash", h).maybeSingle();
+    const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em, usar_principal, faixas").eq("token_hash", h).maybeSingle();
     if (!t) return { erro: "Token não reconhecido. Instale o agente de novo.", status: 401 };
     if (t.bloqueado_em) return { erro: "Este computador foi bloqueado no AssisPrint.", status: 403 };
     if (maquinaId && maquinaId.startsWith("win:") && t.maquina_id.startsWith("win:") && maquinaId !== t.maquina_id)
       return { erro: "Este token é de outro computador.", status: 403 };
     const { data: cli } = await db.from("clientes").select("id, ativo").eq("id", t.cliente_id).single();
-    return { cli, tokenId: t.id as number };
+    return { cli, tokenId: t.id as number, tk: t };
   }
   if (/^[0-9a-f-]{36}$/i.test(token)) {
     const { data: cli } = await db.from("clientes").select("id, ativo").eq("token_agente", token).maybeSingle();
-    if (cli) return { cli, tokenId: null };
+    if (cli) return { cli, tokenId: null, tk: null };
   }
   return { erro: "Token do agente ausente ou inválido.", status: 401 };
 }
@@ -53,9 +56,8 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { maquina?: string; maquina_id?: string; versao?: string; impressoras?: Imp[] };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[] };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
-  const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 300) : [];
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const au = await autenticar(db, token, txt(b.maquina_id, 80));
@@ -63,12 +65,21 @@ Deno.serve(async (req) => {
   const cli = au.cli;
   if (!cli.ativo) return json({ erro: "Cliente inativo no AssisPrint." }, 403);
 
+  // Configuração definida no painel: faixa principal (rede do próprio computador) + faixas extras
+  if (b.acao === "config") {
+    const redes = (Array.isArray(b.redes) ? b.redes : []).map((r) => txt(r, 40)).filter((r): r is string => !!r && FAIXA.test(r)).slice(0, 20);
+    if (au.tokenId) await db.from("agente_tokens").update({ redes }).eq("id", au.tokenId);
+    return json({ ok: true, usar_principal: au.tk ? au.tk.usar_principal !== false : true, faixas: au.tk ? (au.tk.faixas ?? []).filter((f: string) => FAIXA.test(f)) : [] });
+  }
+
+  const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();
   await db.from("clientes").update({ agente_visto_em: agora, agente_versao: txt(b.versao, 30), agente_maquina: txt(b.maquina, 80) }).eq("id", cli.id);
 
-  const { data: existentes } = await db.from("equipamentos").select("id, serie, ip, mac, colorida").eq("cliente_id", cli.id);
+  const { data: existentes } = await db.from("equipamentos")
+    .select("id, serie, ip, mac, colorida, ativo, monitorar, alerta_toner, alerta_cilindro, limite_toner, limite_cilindro").eq("cliente_id", cli.id);
   const todos = existentes ?? [];
-  let novas = 0, leituras = 0;
+  let novas = 0, leituras = 0, ignoradas = 0;
 
   for (const p of lista) {
     const serie = txt(p.serie, 60), ip = txt(p.ip, 45), mac = txt(p.mac, 30)?.toUpperCase() ?? null;
@@ -78,6 +89,8 @@ Deno.serve(async (req) => {
       || (!serie && mac && todos.find((e) => e.mac === mac))
       || (!serie && ip && todos.find((e) => e.ip === ip && !e.serie))
       || null;
+    // Marcada no painel como "não monitorar": não grava nada dela
+    if (eq && eq.monitorar === false) { ignoradas++; continue; }
 
     const total = num(p.total), pb = num(p.pb), cor = num(p.cor);
     const sups = (Array.isArray(p.suprimentos) ? p.suprimentos : []).slice(0, 20).map((s) => {
@@ -100,13 +113,29 @@ Deno.serve(async (req) => {
       ...(colorida ? { colorida: true } : {}),
     };
 
+    const COLS = "id, serie, ip, mac, colorida, ativo, monitorar, alerta_toner, alerta_cilindro, limite_toner, limite_cilindro";
+    let nova = false;
     if (!eq) {
       const { data: novo, error } = await db.from("equipamentos")
-        .insert({ cliente_id: cli.id, apelido: txt(p.modelo) ?? "Impressora", ...campos }).select("id, serie, ip, mac, colorida").single();
+        .insert({ cliente_id: cli.id, apelido: txt(p.modelo) ?? "Impressora", ...campos }).select(COLS).single();
       if (error || !novo) continue;
-      eq = novo; todos.push(novo); novas++;
+      eq = novo; todos.push(novo); novas++; nova = true;
     } else {
       await db.from("equipamentos").update(campos).eq("id", eq.id);
+      if (ip) eq.ip = ip;
+    }
+
+    // Alertas abertos deste equipamento: abre o que falta e fecha o que já foi resolvido
+    const { data: abertosDb } = await db.from("alertas").select("id, tipo, mensagem").eq("equipamento_id", eq.id).is("resolvido_em", null);
+    const abertos = abertosDb ?? [];
+    const queroAbertos: { tipo: string; mensagem: string }[] = [];
+
+    // Impressora nova num IP que já é de outra impressora ativa do cliente: provavelmente uma troca
+    if (ip) {
+      const mesmoIp = todos.filter((e) => e.id !== eq!.id && e.ip === ip && e.ativo !== false && e.monitorar !== false);
+      if (mesmoIp.length && (nova || abertos.some((a) => a.tipo === "troca"))) {
+        queroAbertos.push({ tipo: "troca", mensagem: `Nova impressora no IP ${ip}, que era de outra impressora. Confirme se foi troca.` });
+      }
     }
 
     // Leitura: grava quando o contador mudou ou a última tem mais de 6 h (evita milhares de linhas iguais)
@@ -119,19 +148,19 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Alertas abertos deste equipamento: abre o que falta e fecha o que já foi resolvido
-    const { data: abertosDb } = await db.from("alertas").select("id, tipo, mensagem").eq("equipamento_id", eq.id).is("resolvido_em", null);
-    const abertos = abertosDb ?? [];
-    const queroAbertos: { tipo: string; mensagem: string }[] = [];
-
-    // Suprimentos (toner baixo)
+    const limToner = eq.limite_toner ?? 10, limCil = eq.limite_cilindro ?? 10;
+    // Suprimentos: toner baixo e cilindro no fim (cada um pode ser desligado na impressora)
     if (sups.length) {
       await db.from("suprimentos").upsert(sups.map((s) => ({ equipamento_id: eq!.id, ...s, atualizado_em: agora })), { onConflict: "equipamento_id,nome" });
-      for (const s of sups) if (s.percentual !== null && s.percentual < LIMITE_TONER) queroAbertos.push({ tipo: "toner_baixo", mensagem: `${s.nome} abaixo de ${LIMITE_TONER}%` });
+      for (const s of sups) {
+        if (s.percentual === null) continue;
+        if (CILINDRO.test(s.nome)) { if (eq.alerta_cilindro !== false && s.percentual < limCil) queroAbertos.push({ tipo: "cilindro_baixo", mensagem: `${s.nome} abaixo de ${limCil}%` }); }
+        else if (eq.alerta_toner !== false && s.percentual < limToner) queroAbertos.push({ tipo: "toner_baixo", mensagem: `${s.nome} abaixo de ${limToner}%` });
+      }
     }
     // Impressora avisa "Toner baixo"/"Sem toner" sem informar % (comum em HP com cartucho compatível)
     const avisoToner = /sem toner|toner baixo/i.exec(p.status_texto ?? "");
-    if (avisoToner && !queroAbertos.some((a) => a.tipo === "toner_baixo")) {
+    if (eq.alerta_toner !== false && avisoToner && !queroAbertos.some((a) => a.tipo === "toner_baixo")) {
       queroAbertos.push({ tipo: "toner_baixo", mensagem: /sem toner/i.test(avisoToner[0]) ? "Sem toner (aviso da impressora)" : "Toner baixo (aviso da impressora)" });
     }
     // Erro (papel atolado, tampa aberta…)
@@ -140,10 +169,16 @@ Deno.serve(async (req) => {
     for (const a of queroAbertos) {
       if (!abertos.some((x) => x.tipo === a.tipo && x.mensagem === a.mensagem)) await db.from("alertas").insert({ equipamento_id: eq.id, ...a });
     }
-    const resolver = abertos.filter((x) => (x.tipo === "erro" || (x.tipo === "toner_baixo" && (sups.length || p.status_texto)))
-      && !queroAbertos.some((a) => a.tipo === x.tipo && a.mensagem === x.mensagem)).map((x) => x.id);
+    const resolver = abertos.filter((x) => {
+      if (queroAbertos.some((a) => a.tipo === x.tipo && a.mensagem === x.mensagem)) return false;
+      if (x.tipo === "erro") return true;
+      if (x.tipo === "toner_baixo") return eq!.alerta_toner === false || !!(sups.length || p.status_texto);
+      if (x.tipo === "cilindro_baixo") return eq!.alerta_cilindro === false || sups.length > 0;
+      if (x.tipo === "troca") return !queroAbertos.some((a) => a.tipo === "troca");
+      return false;
+    }).map((x) => x.id);
     if (resolver.length) await db.from("alertas").update({ resolvido_em: agora }).in("id", resolver);
   }
 
-  return json({ ok: true, recebidas: lista.length, novas, leituras });
+  return json({ ok: true, recebidas: lista.length, novas, leituras, ignoradas });
 });

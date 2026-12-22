@@ -58,7 +58,7 @@ const Chamados = {
     const termo = (f.busca || '').trim(), numBusca = +(termo.replace(/^n[º°o.]*\s*/i, '').replace(/\D/g, '') || 0);
     if (termo) q = sb.from('chamados').select('*').order('created_at', { ascending: false }).limit(1000);
     const [chs, eqs, clis, ats] = await Promise.all([q.then(chk), sb.from('equipamentos').select('id,apelido,modelo,cliente_id,setor,numero_ativo,serie,colorida').then(chk),
-      equipe ? sb.from('clientes').select('id,nome').order('nome').then(chk) : Promise.resolve([]), carregarAtivosCh()]);
+      equipe ? sb.rpc('tec_clientes').then(r => chk(r) || []) : Promise.resolve([]), carregarAtivosCh()]);
     const eqMap = Object.fromEntries(eqs.map(x => [x.id, x])), cliMap = Object.fromEntries(clis.map(x => [x.id, x])), atMap = Object.fromEntries(ats.map(x => [x.id, x]));
     if (termo) {
       const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), alvo = norm(termo), dig = termo.replace(/\D/g, '');
@@ -74,7 +74,7 @@ const Chamados = {
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
-        <div class="ap-acoes"><button class="btn" id="ch-rel">Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button></div></div>
+        <div class="ap-acoes">${ehTecnico() ? '' : '<button class="btn" id="ch-rel">Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button>'}</div></div>
       <div class="card card-pad ch-filtros">
         <div class="ch-busca">${campoBusca({ id: 'ch-busca', valor: termo, placeholder: 'Buscar por nº do chamado, empresa, contato, telefone ou impressora' })}
           ${termo ? '<span class="ch-busca-info">Pesquisando em todos os chamados</span>' : '<span class="ch-busca-info">Dica: digite só o número, ex.: 4 ou 0004</span>'}</div>
@@ -101,15 +101,15 @@ const Chamados = {
             ${c.status === 'Concluído' && c.concluido_em ? `<div class="sub">em ${fmtDataHora(c.concluido_em)}</div>` : ''}</td>
           <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">Atender</button>`
               : c.status === 'Em atendimento' ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
-            + `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>` : ''}</td></tr>`; }).join('')}
+            + (ehTecnico() ? '' : `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>`) : ''}</td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="vazio">${termo ? `Nenhum chamado encontrado para "<b>${esc(termo)}</b>".` : `Nenhum chamado ${f.status === 'abertos' ? 'em aberto' : 'com esses filtros'}.`}</div>`}</div>`;
 
     $('#ch-f-status').onchange = ev => this.mudar({ status: ev.target.value });
     $('#ch-f-tipo').onchange = ev => this.mudar({ tipo: ev.target.value });
     if ($('#ch-f-cli')) $('#ch-f-cli').onchange = ev => this.mudar({ cli: ev.target.value });
     $('#ch-toner').onclick = () => this.mudar({ tipo: f.tipo === 'Toner' ? '' : 'Toner' });
-    $('#ch-rel').onclick = () => { location.hash = '#/chamados-relatorio'; };
-    $('#ch-novo').onclick = () => { if (equipe) Equipe.modalChamadoEquipe(clis); else this.abrir({ cliente_id: Est.eu.cliente_id }, eqs.filter(e => e.cliente_id === Est.eu.cliente_id)); };
+    if ($('#ch-rel')) $('#ch-rel').onclick = () => { location.hash = '#/chamados-relatorio'; };
+    if ($('#ch-novo')) $('#ch-novo').onclick = () => { if (equipe) Equipe.modalChamadoEquipe(clis); else this.abrir({ cliente_id: Est.eu.cliente_id }, eqs.filter(e => e.cliente_id === Est.eu.cliente_id)); };
     const achar = id => chs.find(c => c.id === +id);
     $$('[data-atender]').forEach(b => b.onclick = () => this.atender(achar(b.dataset.atender)));
     $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(achar(b.dataset.finalizar)));
@@ -307,40 +307,144 @@ const Chamados = {
       toast(`Você está atendendo o chamado ${numCh(ch.id)}`); App.navegar(true);
     } catch (e) { erro(e); }
   },
-  // Passa o chamado para outro técnico; ele recebe uma notificação (sino e barra do celular).
+  // Direciona o chamado para um técnico (interno ou terceirizado). O terceirizado recebe junto o serviço e o valor
+  // combinados (tabela de serviços do acesso dele). A pessoa recebe uma notificação (sino e barra do celular).
   async transferir(ch) {
     try {
-      const us = chk(await sb.from('usuarios').select('user_id,nome,papel').eq('ativo', true).in('papel', ['admin', 'tecnico']).order('nome'))
-        .filter(u => u.user_id !== ch.atendente_id);
-      if (!us.length) return toast('Não há outro técnico cadastrado para receber o chamado.', 'erro');
-      abrirModal(`Transferir chamado ${numCh(ch.id)}`, `
-        <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai assumir; a pessoa recebe uma notificação.</p>
-        <div class="tr-lista">${us.map((u, i) => `<label class="tr-op"><input type="radio" name="tr-u" value="${u.user_id}"${i === 0 && us.length === 1 ? ' checked' : ''}>
-          <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${u.papel === 'admin' ? 'administrador' : 'técnico'}</small></span></label>`).join('')}</div>
+      const [us, servs] = await Promise.all([
+        sb.from('usuarios').select('user_id,nome,papel').eq('ativo', true).in('papel', ['admin', 'tecnico', 'terceirizado']).order('nome').then(chk),
+        sb.from('tecnico_servicos').select('id,user_id,descricao,valor').eq('ativo', true).order('descricao').then(chk)]);
+      if (!us.length) return toast('Não há técnico cadastrado para receber o chamado.', 'erro');
+      const papelTxt = { admin: 'administrador', tecnico: 'técnico', terceirizado: 'terceirizado' };
+      const m = abrirModal(`Direcionar chamado ${numCh(ch.id)}`, `
+        <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai atender; a pessoa recebe uma notificação e passa a ver o chamado no aplicativo.</p>
+        <div class="tr-lista">${us.map(u => `<label class="tr-op"><input type="radio" name="tr-u" value="${u.user_id}"${u.user_id === ch.atendente_id ? ' checked' : ''}>
+          <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${papelTxt[u.papel] || u.papel}</small></span></label>`).join('')}</div>
+        <div id="tr-serv" class="tr-serv hidden"></div>
         <label class="campo" style="margin-top:14px">Recado para o técnico (opcional)<textarea id="tr-obs" rows="3" placeholder="Ex.: cliente pediu visita à tarde."></textarea></label>`, {
-        salvar: 'Transferir',
+        salvar: 'Direcionar',
         onSalvar: async m => {
           const id = $('input[name="tr-u"]:checked', m)?.value; if (!id) throw new Error('Escolha o técnico.');
           const u = us.find(x => x.user_id === id), obs = $('#tr-obs', m).value.trim();
-          chk(await sb.from('chamados').update({ atendente_id: u.user_id, atendente_nome: u.nome, status: 'Em atendimento',
-            atendimento_em: ch.atendimento_em || new Date().toISOString() }).eq('id', ch.id));
-          if (obs) chk(await sb.from('chamado_eventos').insert({ chamado_id: ch.id, tipo: 'nota', texto: 'Recado na transferência: ' + obs, fotos: [], autor_id: Est.usuario.id }));
-          toast(`Chamado ${numCh(ch.id)} transferido para ${u.nome}`); App.navegar(true);
+          const campos = { atendente_id: u.user_id, atendente_nome: u.nome, status: 'Em atendimento', atendimento_em: ch.atendimento_em || new Date().toISOString(),
+            servico_id: null, servico_desc: null, servico_valor: null };
+          if (u.papel === 'terceirizado') {
+            const sid = $('#tr-servico', m)?.value;
+            if (!sid) throw new Error('Escolha o serviço do terceirizado (cadastre os serviços em Acessos › ⋯ › Serviços e valores).');
+            const s = servs.find(x => String(x.id) === sid);
+            Object.assign(campos, { servico_id: s.id, servico_desc: s.descricao, servico_valor: s.valor });
+          }
+          chk(await sb.from('chamados').update(campos).eq('id', ch.id));
+          if (obs) chk(await sb.from('chamado_eventos').insert({ chamado_id: ch.id, tipo: 'nota', texto: 'Recado ao direcionar: ' + obs, fotos: [], autor_id: Est.usuario.id }));
+          toast(`Chamado ${numCh(ch.id)} direcionado para ${u.nome}`); App.navegar(true);
         },
       });
+      const caixa = $('#tr-serv', m);
+      const mostrarServicos = () => {
+        const id = $('input[name="tr-u"]:checked', m)?.value, u = us.find(x => x.user_id === id);
+        if (u?.papel !== 'terceirizado') { caixa.classList.add('hidden'); caixa.innerHTML = ''; return; }
+        const lista = servs.filter(s => s.user_id === u.user_id);
+        caixa.classList.remove('hidden');
+        caixa.innerHTML = lista.length
+          ? `<label class="campo">Serviço de ${esc(u.nome)}<select id="tr-servico">${opcoes([{ v: '', t: 'Escolha o serviço…' }, ...lista.map(s => ({ v: String(s.id), t: `${s.descricao} — ${fmtMoeda(s.valor)}` }))], String(ch.servico_id || ''))}</select></label>
+             <p class="small muted" style="margin:6px 0 0">O valor entra no fechamento de fornecedores do dia 21 quando o chamado for finalizado.</p>`
+          : `<p class="small" style="margin:0">${esc(u.nome)} ainda não tem serviços cadastrados. Cadastre em <b>Acessos › ⋯ › Serviços e valores</b>.</p>`;
+      };
+      $$('input[name="tr-u"]', m).forEach(r => r.onchange = mostrarServicos);
+      mostrarServicos();
     } catch (e) { erro(e); }
   },
-  finalizar(ch) {
-    abrirModal(`Finalizar chamado ${numCh(ch.id)}`, `<p style="margin:0 0 4px"><b>${esc(ch.tipo)}</b> · ${esc(ch.descricao || '')}</p>
-      <p class="small muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Atendido por ' + esc(ch.atendente_nome) + ' · ' : ''}aberto ${relativo(ch.created_at)}</p>
-      <label class="campo">O que foi feito (o cliente vê esta resposta)<textarea id="fi-resp" rows="3" placeholder="Ex.: toner preto entregue e instalado.">${esc(ch.resposta || '')}</textarea></label>`, {
-      salvar: ic('✔ ') + 'Finalizar chamado',
-      onSalvar: async () => {
-        chk(await sb.from('chamados').update({ status: 'Concluído', concluido_em: new Date().toISOString(), concluido_por: Est.eu.nome,
-          atendente_id: ch.atendente_id || Est.usuario.id, atendente_nome: ch.atendente_nome || Est.eu.nome, resposta: $('#fi-resp').value.trim() || null }).eq('id', ch.id));
-        toast(`Chamado ${numCh(ch.id)} finalizado`); App.navegar(true);
-      }
-    });
+  // Finalizar: o técnico gera o relatório de atendimento com fotos, vídeo, contador (automático) e assinatura do cliente
+  // (ou a justificativa de por que não assinou). O administrador pode dispensar o relatório (ex.: atendimento remoto).
+  async finalizar(ch) {
+    const admin = ehAdmin();
+    let eq = null, at = null;
+    try {
+      if (ch.equipamento_id) eq = chk(await sb.from('equipamentos').select('id,apelido,modelo,serie,numero_ativo,ip,contador_total,contador_pb,contador_cor,colorida,ultima_leitura_em').eq('id', ch.equipamento_id).maybeSingle());
+      if (ch.ativo_id) at = chk(await sb.from('ativos').select(ATIVO_COLS_CH).eq('id', ch.ativo_id).maybeSingle());
+    } catch (e) { return erro(e); }
+    const temContador = eq && eq.contador_total != null;
+    let video = null, assinatura = null;   // Blob do vídeo e PNG da assinatura
+    const m = abrirModal(`Finalizar chamado ${numCh(ch.id)}`, `
+      <p style="margin:0 0 4px"><b>${esc(ch.tipo)}</b> · ${esc(ch.descricao || '')}</p>
+      <p class="small muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Atendido por ' + esc(ch.atendente_nome) + ' · ' : ''}aberto ${relativo(ch.created_at)}${ch.servico_desc ? ' · Serviço: <b>' + esc(ch.servico_desc) + '</b>' : ''}</p>
+      <label class="campo">O que foi feito (o cliente vê esta resposta)<textarea id="fi-resp" rows="3" placeholder="Ex.: troca do fusor e limpeza geral; impressão de teste ok.">${esc(ch.resposta || '')}</textarea></label>
+      ${admin ? `<label class="fi-dispensa"><input type="checkbox" id="fi-dispensar"> Finalizar sem relatório de atendimento (ex.: resolvido por telefone ou acesso remoto)</label>` : ''}
+      <div id="fi-relatorio">
+        <h4 class="fi-tit">Equipamento</h4>
+        <div class="fi-equip">${eq ? `<div><small>Impressora</small><b>${esc(nomeEquip(eq))}</b></div>
+            <div><small>Nº de série</small><b>${esc(eq.serie || '—')}</b></div>
+            <div><small>Ativo</small><b>${esc(eq.numero_ativo || '—')}</b></div>
+            <div><small>IP</small><b>${esc(eq.ip || '—')}</b></div>
+            <div><small>Contador ${temContador ? '(automático)' : ''}</small>${temContador ? `<b>${fmtNum(eq.contador_total)}</b><span class="sub">${eq.ultima_leitura_em ? 'lido ' + relativo(eq.ultima_leitura_em) : ''}</span>`
+              : '<input id="fi-contador" type="number" min="0" inputmode="numeric" placeholder="Digite o contador">'}</div>`
+          : at ? `<div><small>Equipamento</small><b>${esc(nomeAtivo(at))}</b></div><div><small>Série</small><b>${esc(at.serie || '—')}</b></div><div><small>Ativo</small><b>${esc(at.patrimonio || '—')}</b></div>`
+          : '<div class="muted small">Chamado sem equipamento vinculado.</div>'}</div>
+        <h4 class="fi-tit">Fotos do atendimento <span class="fi-obr">obrigatório</span></h4>
+        <div id="fi-fotos"></div>
+        <h4 class="fi-tit">Vídeo de comprovação <span class="fi-obr">obrigatório</span></h4>
+        <div class="fi-video"><label class="btn">Gravar ou escolher vídeo<input type="file" id="fi-video" accept="video/*" capture="environment" hidden></label>
+          <span id="fi-video-info" class="small muted">Até 50 MB (cerca de 1 minuto). Mostre o equipamento funcionando.</span></div>
+        <h4 class="fi-tit">Assinatura do responsável <span class="fi-obr">obrigatório</span></h4>
+        <label class="campo">Nome de quem acompanhou o atendimento<input id="fi-assinante" value="${esc(ch.contato_nome || ch.solicitante || '')}" placeholder="Nome do responsável no cliente"></label>
+        <div class="fi-assinatura"><div id="fi-ass-prev" class="fi-ass-prev">Ainda sem assinatura</div>
+          <button type="button" class="btn btn-primario" id="fi-assinar">Colher assinatura</button></div>
+        <label class="fi-dispensa"><input type="checkbox" id="fi-sem-ass"> O responsável não pode assinar</label>
+        <label class="campo hidden" id="fi-just-c">Justificativa (por que não houve assinatura)<textarea id="fi-just" rows="2" placeholder="Ex.: responsável ausente; atendimento acompanhado pela recepção."></textarea></label>
+      </div>`, { salvar: ic('✔ ') + 'Finalizar e gerar relatório', onSalvar: async mm => {
+        const resposta = $('#fi-resp', mm).value.trim();
+        const dispensar = admin && $('#fi-dispensar', mm).checked;
+        const campos = { status: 'Concluído', concluido_em: new Date().toISOString(), concluido_por: Est.eu.nome,
+          atendente_id: ch.atendente_id || Est.usuario.id, atendente_nome: ch.atendente_nome || Est.eu.nome, resposta: resposta || null };
+        if (!dispensar) {
+          const semAss = $('#fi-sem-ass', mm).checked, just = $('#fi-just', mm).value.trim(), assinante = $('#fi-assinante', mm).value.trim();
+          const contador = temContador ? eq.contador_total : (+$('#fi-contador', mm)?.value || null);
+          if (!resposta) throw new Error('Descreva o que foi feito.');
+          if (!fotos.quantidade) throw new Error('Anexe ao menos uma foto do atendimento.');
+          if (!video) throw new Error('Grave ou escolha o vídeo de comprovação.');
+          if (eq && !contador) throw new Error('Informe o contador da impressora.');
+          if (!assinante) throw new Error('Informe o nome do responsável.');
+          if (!semAss && !assinatura) throw new Error('Colha a assinatura do responsável ou marque que ele não pode assinar.');
+          if (semAss && just.length < 5) throw new Error('Escreva a justificativa da falta de assinatura.');
+          const pasta = `${ch.cliente_id}/${ch.id}`, nomeArq = ext => `${pasta}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          toast('Enviando fotos e vídeo…');
+          const caminhosFotos = await fotos.enviar(pasta);
+          const extV = (video.type.split('/')[1] || 'mp4').replace('quicktime', 'mov').replace('x-matroska', 'mkv');
+          const caminhoVideo = nomeArq(extV);
+          let r = await sb.storage.from('chamados').upload(caminhoVideo, video, { contentType: video.type || 'video/mp4' });
+          if (r.error) throw new Error('Não consegui enviar o vídeo: ' + r.error.message);
+          let caminhoAss = null;
+          if (!semAss) {
+            caminhoAss = nomeArq('png');
+            r = await sb.storage.from('chamados').upload(caminhoAss, assinatura, { contentType: 'image/png' });
+            if (r.error) throw new Error('Não consegui enviar a assinatura: ' + r.error.message);
+          }
+          campos.encerramento = { contador, contador_pb: eq?.contador_pb ?? null, contador_cor: eq?.contador_cor ?? null, contador_auto: !!temContador,
+            serie: eq?.serie || at?.serie || null, modelo: eq ? nomeEquip(eq) : at ? nomeAtivo(at) : null, numero_ativo: eq?.numero_ativo || at?.patrimonio || null, ip: eq?.ip || null,
+            fotos: caminhosFotos, videos: [caminhoVideo], assinatura: caminhoAss, assinante, justificativa: semAss ? just : null,
+            tecnico: ch.atendente_nome || Est.eu.nome, em: new Date().toISOString() };
+        }
+        chk(await sb.from('chamados').update(campos).eq('id', ch.id));
+        toast(`Chamado ${numCh(ch.id)} finalizado`);
+        if (campos.encerramento) location.hash = '#/chamado-relatorio?id=' + ch.id; else App.navegar(true);
+      } });
+    m.classList.add('modal-fin');
+    const fotos = seletorFotos($('#fi-fotos', m), { marca: `Chamado ${numCh(ch.id)}`, max: 6 });
+    if ($('#fi-dispensar', m)) $('#fi-dispensar', m).onchange = ev => $('#fi-relatorio', m).classList.toggle('hidden', ev.target.checked);
+    $('#fi-sem-ass', m).onchange = ev => { $('#fi-just-c', m).classList.toggle('hidden', !ev.target.checked); $('.fi-assinatura', m).classList.toggle('hidden', ev.target.checked); };
+    $('#fi-video', m).onchange = ev => {
+      const arq = ev.target.files[0]; if (!arq) return;
+      if (!arq.type.startsWith('video/')) { toast('Escolha um arquivo de vídeo', 'erro'); return; }
+      if (arq.size > 50 * 1024 * 1024) { toast('O vídeo passou de 50 MB. Grave um vídeo mais curto (até 1 minuto).', 'erro'); ev.target.value = ''; return; }
+      video = arq; $('#fi-video-info', m).innerHTML = `<b>Vídeo pronto</b> · ${esc(arq.name || 'vídeo')} · ${(arq.size / 1048576).toFixed(1)} MB`;
+    };
+    $('#fi-assinar', m).onclick = async () => {
+      const b = await Assinatura.colher($('#fi-assinante', m).value.trim());
+      if (!b) return;
+      assinatura = b;
+      $('#fi-ass-prev', m).innerHTML = `<img src="${URL.createObjectURL(b)}" alt="Assinatura">`;
+      $('#fi-assinar', m).textContent = 'Assinar de novo';
+    };
   },
   editar(ch) {
     abrirModal(`Chamado ${numCh(ch.id)} · ${ch.tipo}`, `<p style="margin:0 0 4px">${esc(ch.descricao || '')}</p>
@@ -594,6 +698,89 @@ const Camera = {
   },
 };
 
+// ============================== Assinatura digital (tela cheia no celular do técnico) ==============================
+const Assinatura = {
+  colher(nome = '') {
+    return new Promise(resolve => {
+      const fundo = document.createElement('div'); fundo.className = 'ass-fundo';
+      fundo.innerHTML = `<div class="ass-caixa"><div class="ass-topo"><b>Assinatura do responsável</b><span>${esc(nome || 'Assine dentro do quadro')}</span></div>
+        <div class="ass-area"><canvas></canvas><div class="ass-linha"></div><div class="ass-dica">Assine aqui com o dedo</div></div>
+        <div class="ass-barra"><button type="button" class="btn" data-a="cancelar">Cancelar</button><button type="button" class="btn" data-a="limpar">Limpar</button>
+        <button type="button" class="btn btn-primario" data-a="ok">Confirmar assinatura</button></div></div>`;
+      document.body.appendChild(fundo);
+      const cv = fundo.querySelector('canvas'), g = cv.getContext('2d'), area = fundo.querySelector('.ass-area');
+      let riscou = false, desenhando = false, ult = null;
+      const ajustar = () => {
+        const r = area.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+        const copia = riscou ? cv.toDataURL() : null;
+        cv.width = r.width * d; cv.height = r.height * d; cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px';
+        g.setTransform(d, 0, 0, d, 0, 0); g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#14125a'; g.lineWidth = 2.6;
+        if (copia) { const i = new Image(); i.onload = () => g.drawImage(i, 0, 0, r.width, r.height); i.src = copia; }
+      };
+      const ponto = ev => { const r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+      cv.onpointerdown = ev => { ev.preventDefault(); cv.setPointerCapture(ev.pointerId); desenhando = true; ult = ponto(ev);
+        g.beginPath(); g.arc(ult.x, ult.y, 1.2, 0, Math.PI * 2); g.fillStyle = '#14125a'; g.fill(); };
+      cv.onpointermove = ev => { if (!desenhando) return; const p = ponto(ev);
+        g.beginPath(); g.moveTo(ult.x, ult.y); g.lineTo(p.x, p.y); g.stroke(); ult = p;
+        if (!riscou) { riscou = true; fundo.querySelector('.ass-dica').style.display = 'none'; } };
+      cv.onpointerup = cv.onpointercancel = () => { desenhando = false; };
+      const fechar = v => { window.removeEventListener('resize', ajustar); fundo.remove(); resolve(v); };
+      fundo.querySelector('[data-a="cancelar"]').onclick = () => fechar(null);
+      fundo.querySelector('[data-a="limpar"]').onclick = () => { riscou = false; g.clearRect(0, 0, cv.width, cv.height); fundo.querySelector('.ass-dica').style.display = ''; };
+      fundo.querySelector('[data-a="ok"]').onclick = () => {
+        if (!riscou) return toast('Assine dentro do quadro', 'erro');
+        // fundo branco + data e hora no rodapé da imagem
+        const out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height;
+        const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); o.drawImage(cv, 0, 0);
+        const d = window.devicePixelRatio || 1; o.fillStyle = '#6b6b80'; o.font = `${12 * d}px Arial, sans-serif`;
+        o.fillText(`${nome ? nome + ' · ' : ''}${new Date().toLocaleString('pt-BR')}`, 10 * d, out.height - 10 * d);
+        out.toBlob(b => fechar(b), 'image/png');
+      };
+      window.addEventListener('resize', ajustar);
+      requestAnimationFrame(ajustar);
+    });
+  },
+};
+
+// ============================== Relatório de atendimento (gerado ao finalizar; imprimível) ==============================
+Chamados.relatorioAtendimento = async function (id) {
+  if (!id) { location.hash = '#/chamados'; return; }
+  const ch = chk(await sb.from('chamados').select('*').eq('id', id).maybeSingle());
+  if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado.</div>`; return; }
+  const enc = ch.encerramento;
+  if (!enc) { vista().innerHTML = `<div class="vazio">O chamado ${numCh(id)} não tem relatório de atendimento. <a class="link" href="#/chamado?id=${id}">Voltar ao chamado</a></div>`; return; }
+  const cli = ehEquipe() ? (chk(await sb.rpc('tec_clientes')) || []).find(c => c.id === ch.cliente_id) : null;
+  const empresa = cli?.nome || Est.empresa || '';
+  const arqs = [...(enc.fotos || []), ...(enc.videos || []), ...(enc.assinatura ? [enc.assinatura] : [])];
+  const r = arqs.length ? await sb.storage.from('chamados').createSignedUrls(arqs, 3600) : { data: [] };
+  const url = Object.fromEntries((r.data || []).map(x => [x.path, x.signedUrl]));
+  const item = (rot, v) => v || v === 0 ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
+  vista().innerHTML = `
+    <div class="ap-titulo nao-imprimir"><div><a class="link small" href="#/chamado?id=${ch.id}">← Chamado ${numCh(ch.id)}</a><h1>Relatório de atendimento</h1></div>
+      <div class="ap-acoes"><button class="btn btn-primario" id="ra-imprimir">Imprimir / salvar PDF</button></div></div>
+    <div class="card card-pad ra-folha">
+      <div class="ra-cab"><img src="${URL_LOGO_MARCA.replace('logo-branco.png', 'simbolo.svg')}" alt="Assistech" onerror="this.remove()"><div><h2>Relatório de atendimento técnico</h2>
+        <p>Chamado <b>${numCh(ch.id)}</b> · ${esc(ch.tipo)} · finalizado em ${fmtDataHora(ch.concluido_em || enc.em)}</p></div></div>
+      <div class="ra-grade">
+        <section><h3>Cliente</h3><dl class="ch-dl">${item('Empresa', esc(empresa))}${item('Endereço', esc(cli?.endereco || ''))}
+        ${item('Contato', esc(ch.contato_nome || ch.solicitante || ''))}${item('Telefone', esc(ch.contato_telefone || ch.contato_whatsapp || ''))}</dl></section>
+        <section><h3>Equipamento</h3><dl class="ch-dl">${item('Modelo', esc(enc.modelo || ''))}${item('Nº de série', esc(enc.serie || ''))}${item('Ativo', esc(enc.numero_ativo || ''))}
+          ${item('IP', esc(enc.ip || ''))}${item('Contador', enc.contador != null ? fmtNum(enc.contador) + (enc.contador_auto ? ' <span class="sub">(leitura automática)</span>' : ' <span class="sub">(informado pelo técnico)</span>') : '')}
+          ${item('P&B / Cor', enc.contador_pb != null ? fmtNum(enc.contador_pb) + (enc.contador_cor ? ' / ' + fmtNum(enc.contador_cor) : '') : '')}</dl></section>
+      </div>
+      <section><h3>Atendimento</h3><dl class="ch-dl">${item('Aberto em', fmtDataHora(ch.created_at))}${item('Técnico', esc(enc.tecnico || ch.atendente_nome || ''))}
+        ${item('Serviço', esc(ch.servico_desc || ''))}${item('Problema relatado', esc(ch.descricao || ''))}</dl>
+        ${ch.resposta ? `<div class="ap-resposta"><b>O que foi feito:</b> ${esc(ch.resposta)}</div>` : ''}</section>
+      ${(enc.fotos || []).length ? `<section><h3>Fotos (${enc.fotos.length})</h3><div class="ra-fotos">${enc.fotos.map(p => url[p] ? `<a href="${url[p]}" target="_blank" rel="noopener"><img src="${url[p]}" alt="Foto do atendimento"></a>` : '').join('')}</div></section>` : ''}
+      ${(enc.videos || []).length ? `<section class="nao-imprimir"><h3>Vídeo de comprovação</h3>${enc.videos.map(p => url[p] ? `<video class="ra-video" src="${url[p]}" controls playsinline preload="metadata"></video>` : '').join('')}</section>
+        <p class="so-imprimir small">Vídeo de comprovação anexado ao chamado no AssisPrint.</p>` : ''}
+      <section class="ra-assinatura"><h3>Assinatura do responsável</h3>
+        ${enc.assinatura && url[enc.assinatura] ? `<img src="${url[enc.assinatura]}" alt="Assinatura">` : `<div class="ra-sem-ass"><b>Sem assinatura.</b> Justificativa: ${esc(enc.justificativa || '—')}</div>`}
+        <div class="ra-ass-nome">${esc(enc.assinante || '')}</div><div class="small muted">Registrado em ${fmtDataHora(enc.em)}</div></section>
+    </div>`;
+  $('#ra-imprimir').onclick = () => window.print();
+};
+
 // ============================== Histórico do chamado ==============================
 const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤' };
 Chamados.detalhe = async function (id) {
@@ -603,8 +790,8 @@ Chamados.detalhe = async function (id) {
     sb.from('chamado_eventos').select('*').eq('chamado_id', id).order('created_at').order('id').then(chk)]);
   if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado. <a class="link" href="#/chamados">Voltar aos chamados</a></div>`; return; }
   const ac = window.AP_APP && AppTec.dados, eqC = ac && ac.eqs.find(x => x.id === ch.equipamento_id), cliC = ac && ac.clis.find(x => x.id === ch.cliente_id);
-  const [e, cli, at] = await Promise.all([eqC || (ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,setor,numero_ativo,serie').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null),
-    cliC || (equipe ? sb.from('clientes').select('id,nome').eq('id', ch.cliente_id).maybeSingle().then(chk) : null),
+  const [e, cli, at] = await Promise.all([(ch.equipamento_id ? sb.from('equipamentos').select('id,apelido,modelo,fabricante,setor,numero_ativo,serie,ip,contador_total,contador_pb,contador_cor,colorida,ultima_leitura_em').eq('id', ch.equipamento_id).maybeSingle().then(chk) : null),
+    cliC || (equipe ? sb.rpc('tec_clientes').then(r => chk(r).find(c => c.id === ch.cliente_id) || null) : null),
     ch.ativo_id ? sb.from('ativos').select(ATIVO_COLS_CH).eq('id', ch.ativo_id).maybeSingle().then(chk) : null]);
   const t = tonersDo(ch), item = (rot, v) => v ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
   const todasFotos = [...new Set(eventos.flatMap(ev => ev.fotos || []).concat(ch.fotos || []))];
@@ -613,12 +800,14 @@ Chamados.detalhe = async function (id) {
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
       <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? '<button class="btn btn-primario" id="cd-atender">Atender</button>'
-        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Transferir</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : ''}</div></div>
+        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>') : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
         ${item('Tipo', esc(ch.tipo))}${t ? item('Toner', pilulasToner(t)) : ''}
         ${at ? item('Equipamento', celEquipCh(ch, null, at) + (at.vinculo === 'cliente' ? '<div class="sub">Próprio do cliente</div>' : '')) : item('Impressora', e ?`<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
+          ${e ? item('Nº de série', esc(e.serie || '—')) + item('IP', esc(e.ip || '')) + item('Contador', e.contador_total != null ? `<b>${fmtNum(e.contador_total)}</b>${e.contador_cor ? `<div class="sub">P&B ${fmtNum(e.contador_pb || 0)} · Cor ${fmtNum(e.contador_cor)}</div>` : ''}${e.ultima_leitura_em ? `<div class="sub">lido ${relativo(e.ultima_leitura_em)}</div>` : ''}` : '') : ''}
+        ${ch.servico_desc ? item('Serviço', esc(ch.servico_desc) + (ehAdmin() && ch.servico_valor != null ? ` · <b>${fmtMoeda(ch.servico_valor)}</b>` : '')) : ''}
         ${item('Contato', esc(ch.contato_nome || ch.solicitante || '—'))}${item('Telefone', esc(ch.contato_telefone || ''))}
         ${item('WhatsApp', ch.contato_whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">${esc(ch.contato_whatsapp)}</a>` : '')}
         ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? ic('👤 ') + esc(ch.atendente_nome) : '')}

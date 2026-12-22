@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.5.0'
+$VERSAO = '1.6.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -171,6 +171,19 @@ function Redes-Locais {
     }
   }
   return $ips | Select-Object -Unique
+}
+function Ler-Config-Painel([string[]]$locais) {
+  # Pergunta ao AssisPrint as faixas configuradas para este computador e informa a rede dele (faixa principal)
+  $arq = Join-Path $DADOS 'config-painel.json'
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $corpo = [ordered]@{ acao = 'config'; maquina_id = (Id-Maquina); versao = $VERSAO; redes = @($locais) } | ConvertTo-Json -Compress
+    $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 30 `
+      -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+    if ($r.ok) { [IO.File]::WriteAllText($arq, ($r | ConvertTo-Json -Compress)); return $r }
+  } catch { Escrever-Log "Configuração do painel indisponível ($($_.Exception.Message)); usando a última recebida" }
+  if (Test-Path $arq) { try { return Get-Content -Raw $arq | ConvertFrom-Json } catch { } }
+  return $null
 }
 # Manda um GET para todos os IPs de uma vez e espera as respostas: acha as impressoras em poucos segundos
 function Descobrir([string[]]$ips) {
@@ -682,8 +695,14 @@ $falhou = $false
 # 1) Impressoras da rede (só no computador escolhido para isso; nos demais, "impressoras": false no config.json)
 if ($script:cfg.impressoras -ne $false) {
   try {
+    # Onde procurar: definido no painel do AssisPrint (faixa principal = rede deste computador + faixas extras,
+    # ex.: lojas ligadas ao servidor). Sem resposta do painel, usa a última configuração recebida ou o config.json.
+    $locais = @(Redes-Locais)
+    $remota = Ler-Config-Painel $locais
     $faixas = @($script:cfg.faixas | Where-Object { $_ })
-    if (-not $faixas) { $faixas = Redes-Locais }
+    if ($remota) {
+      $faixas = @($(if ($remota.usar_principal -ne $false) { $locais }) + @($remota.faixas | Where-Object { $_ }) + $faixas) | Select-Object -Unique
+    } elseif (-not $faixas) { $faixas = $locais }
     $alvos = @($faixas | ForEach-Object { Expandir-Faixa $_ }) + @($script:cfg.ips | Where-Object { $_ }) | Select-Object -Unique
     Escrever-Log "Procurando impressoras em $($alvos.Count) endereços ($($faixas -join ', '))"
     $encontradas = Descobrir $alvos

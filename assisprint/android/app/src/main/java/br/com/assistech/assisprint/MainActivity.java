@@ -90,11 +90,21 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> retorno, FileChooserParams params) {
                 if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
                 retornoArquivo = retorno;
+                // o site diz o que aceita (accept="image/*" ou "video/*"); vídeo: galeria ou gravar na hora
+                boolean video = false;
+                for (String t : params.getAcceptTypes()) if (t != null && t.startsWith("video")) video = true;
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("image/*");
+                i.setType(video ? "video/*" : "image/*");
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                try { startActivityForResult(Intent.createChooser(i, "Escolher foto"), ESCOLHER_ARQUIVO); }
+                Intent escolha = Intent.createChooser(i, video ? "Escolher ou gravar vídeo" : "Escolher foto");
+                if (video && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    Intent gravar = new Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE);
+                    gravar.putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 60);
+                    gravar.putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 0);
+                    escolha.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{gravar});
+                }
+                try { startActivityForResult(escolha, ESCOLHER_ARQUIVO); }
                 catch (ActivityNotFoundException e) { retornoArquivo = null; return false; }
                 return true;
             }
