@@ -58,6 +58,12 @@ const Portal = {
             <strong>Administração</strong>
             <span class="muted">Cadastre pessoas e libere quais sistemas cada uma pode acessar.</span>
             <span class="portal-status">Gerenciar acessos →</span>
+          </a>
+          <a class="portal-card seg" href="#/seguranca">
+            <span class="portal-ico">⛨</span>
+            <strong>Central de Segurança</strong>
+            <span class="muted">Proteção dos bancos, acessos e MFA, agentes, backups e eventos de segurança. Verificações reais, feitas na hora.</span>
+            <span class="portal-status">Ver segurança →</span>
           </a>` : ''}
       </div>`;
   },

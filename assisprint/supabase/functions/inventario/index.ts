@@ -69,7 +69,13 @@ Deno.serve(async (req) => {
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const au = await autenticar(db, token, maquinaId);
-  if (!au.cli) return json({ erro: au.erro }, au.status);
+  if (!au.cli) {
+    // Central de Segurança: guarda a tentativa recusada (IP, motivo, computador)
+    await db.from("agente_recusas").insert({ rota: "inventario", motivo: au.erro, maquina_id: maquinaId,
+      ip: (req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim() || null,
+      user_agent: (req.headers.get("user-agent") ?? "").slice(0, 160) || null });
+    return json({ erro: au.erro }, au.status);
+  }
   const cli = au.cli;
   if (!cli.ativo) return json({ erro: "Cliente inativo no AssisPrint." }, 403);
   if (au.tokenId) await db.from("agente_tokens").update({ visto_em: new Date().toISOString(), versao: txt(b?.versao, 30), maquina: txt(pc.hostname, 80) }).eq("id", au.tokenId);

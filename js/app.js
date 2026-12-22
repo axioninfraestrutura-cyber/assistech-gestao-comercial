@@ -269,6 +269,7 @@ const App = {
     const portal = { inicio: () => Portal.inicio(), admin: () => Portal.admin(), modulo: p => Portal.modulo(p) };
     if (Portal.temModulo('quadros')) { portal.quadros = () => Quadros.inicio(); portal.quadro = p => Quadros.rota(p); }
     if (Portal.temModulo('fechamentos')) portal.fechamentos = p => Fechamentos.tela(p);
+    if (Portal.ehAdmin()) portal.seguranca = p => Seguranca.tela(p);
     if (nome !== 'quadro') { Quadros.fecharCartao(false); Quadros.sairDoQuadro(); Quadros.vista(); }
     if (portal[nome] || !Portal.temModulo('comercial')) {
       this.recarregar = null; $('#chat-botao').classList.add('hidden'); $('#chat').classList.add('hidden');
