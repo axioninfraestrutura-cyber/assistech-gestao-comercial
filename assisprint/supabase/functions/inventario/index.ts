@@ -187,5 +187,8 @@ Deno.serve(async (req) => {
   }
   if (hist.length) await db.from("ativo_historico").insert(hist.map((h) => ({ ativo_id: ativoId, ...h })));
 
-  return json({ ok: true, ativo: ativoId, monitores, completo: !!campos.specs });
+  // janela "Toner acabando" no Windows: só nos computadores com a chave ligada (029_aviso_toner_tela)
+  let toner = null;
+  if (atual?.aviso_toner_tela) { const { data: tt } = await db.rpc("toner_tela", { p_ativo: ativoId }); toner = tt ?? null; }
+  return json({ ok: true, ativo: ativoId, monitores, completo: !!campos.specs, toner: toner ?? { ligado: false } });
 });

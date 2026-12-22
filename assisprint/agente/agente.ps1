@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.7.0'
+$VERSAO = '1.8.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -666,10 +666,243 @@ function Enviar-Inventario {
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/inventario') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
   Escrever-Log ("Inventário enviado: {0} {1}{2}" -f $pc.hostname, $(if ($completo) { 'completo' } else { 'resumo' }), $(if ($corpo.Contains('monitores')) { ", $($r.monitores) monitor(es)" } else { $null }))
+  try { Atualizar-Aviso-Toner $r.toner } catch { Escrever-Log "Aviso de toner na tela: $($_.Exception.Message)" }
   $novo = @{ completo_em = $estado.completo_em; ram_gb = $estado.ram_gb; hostname = $estado.hostname; monitores = $chavesMon }
   if ($completo) { $novo.completo_em = (Get-Date).ToString('o'); $novo.ram_gb = $pc.ram_gb; $novo.hostname = $pc.hostname }
   if ($completo -or $monMudou) { [IO.File]::WriteAllText($ARQ_ESTADO, ($novo | ConvertTo-Json)) }
 }
+
+# ============================== Aviso de toner na tela ==============================
+# Nos computadores com "Aviso de toner na tela" ligado no AssisPrint, o servidor devolve no inventário as impressoras
+# da empresa abaixo do limite. O agente (conta do sistema) grava a lista e a janela numa pasta que os usuários só leem
+# e cria a tarefa "AssisPrint Aviso de toner", que abre a janela na sessão de quem está usando o computador às 10h e às 16h.
+# "Avisar toner baixo agora" no AssisPrint abre a janela na próxima coleta. Chave desligada: tarefa e pasta são removidas.
+$AVISO_PASTA = Join-Path $env:ProgramData 'AssisPrint-Aviso'
+$AVISO_TAREFA = 'AssisPrint Aviso de toner'
+$AVISO_URL = 'https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/#/inicio?pedir=toner'
+function Atualizar-Aviso-Toner($t) {
+  $arqEst = Join-Path $DADOS 'aviso-toner.json'
+  $existe = (& schtasks.exe /Query /TN $AVISO_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
+  if (-not $t -or -not $t.ligado) {
+    if ($existe) { & schtasks.exe /Delete /TN $AVISO_TAREFA /F 2>$null | Out-Null; Escrever-Log 'Aviso de toner na tela: desligado neste computador' }
+    if (Test-Path $AVISO_PASTA) { Remove-Item $AVISO_PASTA -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $arqEst) { Remove-Item $arqEst -Force -ErrorAction SilentlyContinue }
+    return
+  }
+  # pasta: sistema e administradores alteram; usuários só leem e executam
+  if (-not (Test-Path $AVISO_PASTA)) { New-Item -ItemType Directory -Path $AVISO_PASTA -Force | Out-Null }
+  & icacls.exe $AVISO_PASTA /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>$null | Out-Null
+  $script = Join-Path $AVISO_PASTA 'aviso-toner.ps1'
+  if (-not (Test-Path $script) -or [IO.File]::ReadAllText($script) -ne $AVISO_JANELA) { [IO.File]::WriteAllText($script, $AVISO_JANELA, (New-Object Text.UTF8Encoding $true)) }
+  $logo = Join-Path $AVISO_PASTA 'logo-branco.png'
+  if (-not (Test-Path $logo)) { [IO.File]::WriteAllBytes($logo, [Convert]::FromBase64String($AVISO_LOGO)) }
+  $imps = @($t.impressoras | Where-Object { $_ })
+  $dados = [ordered]@{ gerado_em = (Get-Date).ToString('o'); url = $AVISO_URL; impressoras = $imps }
+  [IO.File]::WriteAllText((Join-Path $AVISO_PASTA 'aviso.json'), ($dados | ConvertTo-Json -Depth 6 -Compress))
+
+  # tarefa para o grupo Usuários (roda na sessão de quem estiver usando o computador), às 10h e às 16h
+  if (-not $existe) {
+    $acao = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>AssisPrint: aviso de toner baixo na tela (10h e 16h). Criado pelo agente coletor da Assistech.</Description></RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger><StartBoundary>2026-01-01T10:00:00</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+    <CalendarTrigger><StartBoundary>2026-01-01T16:00:00</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>false</StartWhenAvailable><ExecutionTimeLimit>PT8H</ExecutionTimeLimit><Enabled>true</Enabled><Hidden>false</Hidden>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>conhost.exe</Command><Arguments>$([Security.SecurityElement]::Escape($acao))</Arguments></Exec></Actions>
+</Task>
+"@
+    $arqXml = Join-Path $env:TEMP 'assisprint-aviso-toner.xml'
+    [IO.File]::WriteAllText($arqXml, $xml, [Text.Encoding]::Unicode)
+    & schtasks.exe /Create /TN $AVISO_TAREFA /XML $arqXml /F 2>$null | Out-Null
+    $rc = $LASTEXITCODE; Remove-Item $arqXml -Force -ErrorAction SilentlyContinue
+    Escrever-Log $(if ($rc -eq 0) { 'Aviso de toner na tela: ligado neste computador (10h e 16h)' } else { "Aviso de toner na tela: não consegui criar a tarefa (código $rc)" })
+  }
+
+  # "Avisar toner baixo agora": abre a janela uma vez por disparo (só disparos das últimas 2 horas)
+  $est = @{}; if (Test-Path $arqEst) { try { $est = Get-Content -Raw $arqEst | ConvertFrom-Json } catch { } }
+  if ($t.disparo -and "$($t.disparo)" -ne "$($est.disparo)") {
+    $recente = $false; try { $recente = ((Get-Date).ToUniversalTime() - ([datetime]$t.disparo).ToUniversalTime()).TotalHours -lt 2 } catch { }
+    if ($recente -and $imps.Count) { & schtasks.exe /Run /TN $AVISO_TAREFA 2>$null | Out-Null; Escrever-Log "Aviso de toner na tela: aberto agora ($($imps.Count) impressora(s) abaixo do limite)" }
+    [IO.File]::WriteAllText($arqEst, (@{ disparo = "$($t.disparo)" } | ConvertTo-Json -Compress))
+  }
+}
+# janela (gravada em AssisPrint-Aviso\aviso-toner.ps1) e logo da Assistech
+$AVISO_JANELA = @'
+# AssisPrint - janela "Toner baixo" (roda na sessão de quem está usando o computador)
+# Criada pelo agente nos computadores com "Aviso de toner na tela" ligado no AssisPrint.
+# Lê aviso.json (impressoras da empresa abaixo do limite, gravado pelo agente a cada coleta) e mostra a janela no canto da tela.
+param([int]$AdiarMinutos = 30, [string]$Captura)
+
+$PASTA = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path $MyInvocation.MyCommand.Path }
+$ARQ = Join-Path $PASTA 'aviso.json'
+function Ler-Aviso {
+  try { $a = Get-Content -Raw -Encoding UTF8 $ARQ | ConvertFrom-Json } catch { return $null }
+  if (-not $a -or -not @($a.impressoras).Count) { return $null }
+  if (((Get-Date) - [datetime]$a.gerado_em).TotalHours -gt 48) { return $null }   # agente parado: dados velhos não viram aviso
+  return $a
+}
+$aviso = Ler-Aviso
+if (-not $aviso) { return }
+
+# uma janela por sessão
+$novo = $false; $trava = New-Object Threading.Mutex($true, 'Local\AssisPrintAvisoToner', [ref]$novo)
+if (-not $novo -and -not $Captura) { return }
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+$esc = { param($t) [Security.SecurityElement]::Escape([string]$t) }
+
+$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="410" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="True" FontFamily="Montserrat, Segoe UI">
+  <Border Margin="14" CornerRadius="18" Padding="0">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#4A1FE0" Offset="0"/><GradientStop Color="#2A1A9A" Offset="0.55"/><GradientStop Color="#14125A" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.Background>
+    <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="#14125A"/></Border.Effect>
+    <Grid x:Name="Corpo">
+      <Rectangle RadiusX="18" RadiusY="18" IsHitTestVisible="False">
+        <Rectangle.Fill><RadialGradientBrush Center="1,0" GradientOrigin="1,0" RadiusX="0.65" RadiusY="0.75">
+          <GradientStop Color="#5500AEEF" Offset="0"/><GradientStop Color="#0000AEEF" Offset="1"/>
+        </RadialGradientBrush></Rectangle.Fill>
+      </Rectangle>
+      <StackPanel Margin="20,16,20,18">
+        <Grid>
+          <Image x:Name="Logo" Height="22" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Border CornerRadius="8" Background="#26FFFFFF" Padding="8,2" Margin="0,0,8,0"><TextBlock Text="AssisPrint" Foreground="#9FE4FF" FontSize="11" FontWeight="Bold"/></Border>
+            <Button x:Name="Fechar" Content="&#x2715;" Width="24" Height="24" Cursor="Hand" ToolTip="Dispensar">
+              <Button.Template><ControlTemplate TargetType="Button">
+                <Border x:Name="b" CornerRadius="12" Background="Transparent"><TextBlock Text="{TemplateBinding Content}" Foreground="#CCFFFFFF" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#33FFFFFF"/></Trigger></ControlTemplate.Triggers>
+              </ControlTemplate></Button.Template>
+            </Button>
+          </StackPanel>
+        </Grid>
+        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+          <Border Width="44" Height="44" CornerRadius="12" Background="#26FFFFFF">
+            <TextBlock Text="&#xE749;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="White" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock x:Name="Titulo" Foreground="White" FontSize="19" FontWeight="Bold"/>
+            <TextBlock x:Name="Subtitulo" Foreground="#D9FFFFFF" FontSize="12.5"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="Lista" Margin="0,8,0,0"/>
+        <TextBlock x:Name="Mais" Foreground="#D9FFFFFF" FontSize="11.5" Margin="2,8,0,0" Visibility="Collapsed"/>
+        <Grid Margin="0,16,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Button x:Name="Solicitar" Grid.Column="0" Content="Solicitar toner" Height="38" Cursor="Hand">
+            <Button.Template><ControlTemplate TargetType="Button">
+              <Border x:Name="b" CornerRadius="10" Background="White"><TextBlock Text="{TemplateBinding Content}" Foreground="#4A1FE0" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+              <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#E6F7FF"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Button.Template>
+          </Button>
+          <Button x:Name="Adiar" Grid.Column="2" Height="38" Cursor="Hand">
+            <Button.Template><ControlTemplate TargetType="Button">
+              <Border x:Name="b" CornerRadius="10" Background="Transparent" BorderBrush="#80FFFFFF" BorderThickness="1"><TextBlock Text="{TemplateBinding Content}" Foreground="White" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+              <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#26FFFFFF"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Button.Template>
+          </Button>
+        </Grid>
+        <TextBlock x:Name="Rodape" Foreground="#99FFFFFF" FontSize="10.5" Margin="0,12,0,0" HorizontalAlignment="Center"/>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>
+"@
+
+$j = [Windows.Markup.XamlReader]::Parse($xaml)
+$el = @{}; foreach ($n in 'Corpo', 'Logo', 'Fechar', 'Titulo', 'Subtitulo', 'Lista', 'Mais', 'Solicitar', 'Adiar', 'Rodape') { $el[$n] = $j.FindName($n) }
+$logo = Join-Path $PASTA 'logo-branco.png'
+if (Test-Path $logo) { $el.Logo.Source = New-Object Windows.Media.Imaging.BitmapImage ([Uri]$logo) }
+$el.Adiar.Content = "Lembrar em $AdiarMinutos min"
+$MAX = 3
+
+# cartão de uma impressora: nome e setor, menor nível, barra e os toners abaixo do limite
+function Cartao($i) {
+  $pct = [int]$i.menor
+  $nome = & $esc $i.nome; $setor = if ($i.setor) { & $esc (' · ' + $i.setor) } else { '' }
+  $toners = (@($i.toners) | ForEach-Object { "$($_.nome) $([int]$_.pct)%" }) -join ' · '
+  $largura = [Math]::Max(10, 296 * [Math]::Min(100, $pct) / 100)
+  $x = @"
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="12" Background="#1FFFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="14,11" Margin="0,8,0,0">
+  <StackPanel>
+    <Grid>
+      <TextBlock Margin="0,0,46,0" TextTrimming="CharacterEllipsis" Foreground="White" FontSize="12.5"><Run FontWeight="SemiBold" Text="$nome"/><Run Foreground="#B3FFFFFF" Text="$setor"/></TextBlock>
+      <TextBlock HorizontalAlignment="Right" Foreground="White" FontSize="12.5" FontWeight="Bold" Text="$pct%"/>
+    </Grid>
+    <Border CornerRadius="5" Height="10" Background="#33FFFFFF" Margin="0,8,0,6">
+      <Border CornerRadius="5" HorizontalAlignment="Left" Width="$largura">
+        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#FF5A7A" Offset="0"/><GradientStop Color="#FF2E63" Offset="1"/></LinearGradientBrush></Border.Background>
+      </Border>
+    </Border>
+    <TextBlock Foreground="#CCFFFFFF" FontSize="11.5" TextTrimming="CharacterEllipsis" Text="$(& $esc $toners)"/>
+  </StackPanel>
+</Border>
+"@
+  return [Windows.Markup.XamlReader]::Parse($x)
+}
+
+function Preencher {
+  $a = Ler-Aviso; if ($a) { $script:aviso = $a }
+  $imps = @($script:aviso.impressoras)
+  $el.Titulo.Text = if (@($imps | Where-Object { [int]$_.menor -le 0 }).Count) { 'Toner acabando' } else { 'Toner baixo' }
+  $el.Subtitulo.Text = if ($imps.Count -eq 1) { 'Hora de solicitar um toner novo' } else { "$($imps.Count) impressoras precisam de toner" }
+  $el.Lista.Children.Clear()
+  $imps | Select-Object -First $MAX | ForEach-Object { [void]$el.Lista.Children.Add((Cartao $_)) }
+  if ($imps.Count -gt $MAX) { $r = $imps.Count - $MAX; $el.Mais.Text = "+ $r outra$(if ($r -gt 1) { 's' }) impressora$(if ($r -gt 1) { 's' }) com toner baixo no AssisPrint"; $el.Mais.Visibility = 'Visible' }
+  else { $el.Mais.Visibility = 'Collapsed' }
+  $el.Rodape.Text = "Lembrete das $(Get-Date -Format 'HH:mm') · Assistech Outsourcing de Impressão"
+}
+function Recortar { $el.Corpo.Clip = New-Object Windows.Media.RectangleGeometry ((New-Object Windows.Rect 0, 0, $el.Corpo.ActualWidth, $el.Corpo.ActualHeight)), 18, 18 }
+
+function Mostrar {
+  Preencher
+  $j.Opacity = 0; $j.Show(); $j.UpdateLayout(); Recortar
+  $area = [Windows.SystemParameters]::WorkArea
+  $j.Left = $area.Right - $j.ActualWidth
+  $fim = $area.Bottom - $j.ActualHeight
+  $j.Top = $fim + 40
+  $dur = New-Object Windows.Duration ([TimeSpan]::FromMilliseconds(420))
+  $ease = New-Object Windows.Media.Animation.CubicEase; $ease.EasingMode = 'EaseOut'
+  $sobe = New-Object Windows.Media.Animation.DoubleAnimation ($fim + 40), $fim, $dur; $sobe.EasingFunction = $ease
+  $j.BeginAnimation([Windows.Window]::TopProperty, $sobe)
+  $j.BeginAnimation([Windows.Window]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation 0, 1, $dur))
+  $som = Join-Path $env:WINDIR 'Media\Windows Notify Calendar.wav'
+  if (Test-Path $som) { try { (New-Object Media.SoundPlayer $som).Play() } catch { } }
+}
+
+if ($Captura) {   # gera uma imagem da janela (para conferir o visual) e sai
+  Preencher; $j.Left = -3000; $j.Show(); $j.UpdateLayout(); Recortar
+  $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]($j.ActualWidth * 2)), ([int]($j.ActualHeight * 2)), 192, 192, ([Windows.Media.PixelFormats]::Pbgra32)
+  $bmp.Render($j.Content); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+  $fs = [IO.File]::Create($Captura); $enc.Save($fs); $fs.Close(); $j.Close(); return
+}
+
+$app = New-Object Windows.Application
+$app.ShutdownMode = 'OnExplicitShutdown'
+$timer = New-Object Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMinutes($AdiarMinutos)
+$timer.Add_Tick({ $timer.Stop(); if (Ler-Aviso) { Mostrar } else { $app.Shutdown() } })
+$el.Fechar.Add_Click({ $app.Shutdown() })
+$el.Solicitar.Add_Click({ Start-Process ([string]$script:aviso.url); $app.Shutdown() })
+$el.Adiar.Add_Click({ $j.Hide(); $timer.Start() })
+$j.Add_Closing({ param($s, $e) $app.Shutdown() })
+Mostrar
+[void]$app.Run()
+'@
+$AVISO_LOGO = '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'
 
 # ============================== Atualização automática ==============================
 # Uma vez por hora o agente pergunta ao AssisPrint (função agente-pacote, só com o token deste computador) se há

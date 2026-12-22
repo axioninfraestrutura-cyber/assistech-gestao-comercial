@@ -124,6 +124,22 @@ async function todasLinhas(mk) {
   const tudo = [];
   for (let i = 0; ; i += 1000) { const r = chk(await mk().range(i, i + 999)); tudo.push(...r); if (r.length < 1000) return tudo; }
 }
+// Chave "Aviso de toner na tela" de cada computador com o agente (janela do Windows às 10h e 16h; agente 1.8 ou mais novo)
+function chaveTonerTela(p, edita) {
+  if (!p.id) return '<span class="muted small">—</span>';
+  return edita ? `<label class="aj-sw" title="Mostrar neste computador a janela de toner baixo (10h e 16h)"><input type="checkbox" data-toner-tela="${p.id}" ${p.aviso_toner_tela ? 'checked' : ''}><span></span></label>`
+    : p.aviso_toner_tela ? 'Ligado' : '<span class="muted">Desligado</span>';
+}
+function ligarTonerTela(raiz = document) {
+  $$('[data-toner-tela]', raiz).forEach(c => {
+    c.closest('td').onclick = ev => ev.stopPropagation();
+    c.onchange = async () => {
+      try { chk(await sb.rpc('ativo_aviso_toner', { ids: [+c.dataset.tonerTela], ligar: c.checked }));
+        toast(c.checked ? 'Aviso de toner ligado neste computador. Vale a partir da próxima coleta (até 15 min).' : 'Aviso de toner desligado neste computador'); }
+      catch (e) { c.checked = !c.checked; erro(e); }
+    };
+  });
+}
 // Campo de pesquisa padrão: lupa, botão de limpar (aparece só com texto) e foco suave
 function campoBusca({ id, valor = '', placeholder = 'Buscar', classe = '' }) {
   return `<div class="ap-busca ${classe}"><svg class="ap-busca-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="${id}" value="${esc(valor)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="${esc(placeholder)}"><button type="button" class="ap-busca-x" aria-label="Limpar pesquisa" tabindex="-1">×</button></div>`;
@@ -489,6 +505,7 @@ const Cliente = {
           <a class="btn" href="#/equipamentos">Ver meus equipamentos →</a></div>
       </div>`;
     $('#cl-chamado').onclick = () => Telas.modalChamado({ cliente_id: c }, eqs);
+    if (/[?&]pedir=toner/.test(location.hash)) { history.replaceState(null, '', '#/inicio'); Telas.modalChamado({ cliente_id: c, tipo: 'Toner' }, eqs); }   // botão "Solicitar toner" da janela do agente
     $$('.ap-kpis [data-ir]').forEach(k => k.onclick = () => { if (k.dataset.filtro) sessionStorage.setItem('ap_cl_imp', JSON.stringify({ situacao: k.dataset.filtro })); location.hash = k.dataset.ir; });
     if (Analises._disp()) {
       Analises._destruir();
@@ -633,7 +650,7 @@ const Cliente = {
     const cid = Est.eu.cliente_id;
     const [c, pcs, eventos] = await Promise.all([
       sb.from('clientes').select('id,nome,agente_visto_em,agente_maquina').eq('id', cid).single().then(chk),
-      sb.from('ativos').select('id,hostname,marca,modelo,setor,ultimo_contato,agente_versao,usuario_logado').eq('cliente_id', cid).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
+      sb.from('ativos').select('id,hostname,marca,modelo,setor,ultimo_contato,agente_versao,usuario_logado,aviso_toner_tela').eq('cliente_id', cid).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
       sb.from('agente_eventos').select('*').eq('cliente_id', cid).order('em', { ascending: false }).limit(30).then(chk)]);
     const ligado = p => p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) < 35 * 6e4;
     const parado = p => !p.ultimo_contato || Date.now() - new Date(p.ultimo_contato) > 3 * 864e5;
@@ -667,10 +684,10 @@ const Cliente = {
             <p class="small"><code>/aceitar</code> aceita o termo de uso e privacidade em nome da empresa. Para desinstalar: <b>Aplicativos instalados</b> do Windows (pede a chave).</p></details>
         </div>
         <div class="card card-pad"><h3>Computadores</h3>
-          ${pcs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Situação</th></tr></thead><tbody>
+          ${pcs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Situação</th><th title="Janela de toner baixo no Windows às 10h e 16h">Toner</th></tr></thead><tbody>
             ${pcs.map(p => `<tr${vePc ? ` class="clicavel" data-ir="#/ativo?id=${p.id}"` : ''}><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' ') || (p.agente_versao ? 'agente ' + p.agente_versao : ''))}</div></td>
               <td>${esc(p.setor || '—')}</td><td class="${parado(p) ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td>
-              <td>${ligado(p) ? '<span class="selo ok">Ligado</span>' : parado(p) ? '<span class="selo vencido">Sem enviar</span>' : '<span class="selo">Desligado</span>'}</td></tr>`).join('')}</tbody></table></div>`
+              <td>${ligado(p) ? '<span class="selo ok">Ligado</span>' : parado(p) ? '<span class="selo vencido">Sem enviar</span>' : '<span class="selo">Desligado</span>'}</td><td>${chaveTonerTela(p, true)}</td></tr>`).join('')}</tbody></table></div>`
             : '<div class="vazio">Nenhum computador com o agente ainda. Instale pelo passo a passo ao lado.</div>'}
           <h4 class="ap-sub">Instalações e desinstalações</h4>
           ${eventos.length ? `<div class="ag-eventos">${eventos.map(ev => { const [cls, t] = ACAO[ev.acao] || ['', ev.acao];
@@ -683,6 +700,7 @@ const Cliente = {
       el.classList.toggle('oculta', ocultar); el.textContent = ocultar ? 'AP-••••-••••-••••' : await pegar(); $('#ag-ver').textContent = ocultar ? 'Mostrar' : 'Ocultar'; } catch (e) { erro(e); } };
     $('#ag-copiar').onclick = async () => { try { await navigator.clipboard.writeText(await pegar()); toast('Chave copiada'); } catch (e) { erro(e); } };
     $('#ag-baixar').onclick = async () => { const b = $('#ag-baixar'); b.disabled = true; try { await baixarInstaladorExe(); } catch (e) { erro(e); } finally { b.disabled = false; } };
+    ligarTonerTela();
     $$('#vista tr[data-ir]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.ir; });
   },
 
@@ -1247,7 +1265,7 @@ const Equipe = {
     } else if (aba === 'agente') {
       const [eventos, ativosAg, tokens] = await Promise.all([
         sb.from('agente_eventos').select('*').eq('cliente_id', id).order('em', { ascending: false }).limit(40).then(chk),
-        sb.from('ativos').select('id,maquina_id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
+        sb.from('ativos').select('id,maquina_id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor,aviso_toner_tela').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
         // token de cada computador (o hash do token nunca é lido pelo navegador)
         sb.from('agente_tokens').select('id,maquina_id,maquina,criado_em,visto_em,versao,bloqueado_em,redes,usar_principal,faixas,faixas_filial,config_em').eq('cliente_id', id).then(chk),
       ]);
@@ -1352,10 +1370,10 @@ const Equipe = {
             <dt>Impressoras encontradas</dt><dd>${eqs.length}</dd>
             <dt>Computadores com o agente</dt><dd>${pcs.length} · ${pcs.filter(p => p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) < 35 * 6e4).length} ligados agora</dd>
           </dl>
-          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th><th>Situação</th>${pode('agente.gerenciar') ? '<th></th>' : ''}</tr></thead><tbody>
+          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th><th>Situação</th><th title="Janela de toner baixo no Windows às 10h e 16h">Toner</th>${pode('agente.gerenciar') ? '<th></th>' : ''}</tr></thead><tbody>
             ${pcs.map(p => `<tr${p.id ? ` class="clicavel" data-ir="#/ativo?id=${p.id}"` : ''}><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' '))}</div></td><td>${esc(p.setor || '—')}</td>
               <td class="${p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) > 3 * 864e5 ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td><td class="small">${esc(p.agente_versao || '—')}</td>
-              <td>${situacaoPc(p)}</td>${pode('agente.gerenciar') ? `<td>${p.tk ? `<button class="btn btn-sm" data-bloq="${p.tk.id}" data-bloquear="${p.tk.bloqueado_em ? 0 : 1}">${p.tk.bloqueado_em ? 'Desbloquear' : 'Bloquear'}</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+              <td>${situacaoPc(p)}</td><td>${chaveTonerTela(p, podeAlgum('toner.alertas', 'agente.gerenciar'))}</td>${pode('agente.gerenciar') ? `<td>${p.tk ? `<button class="btn btn-sm" data-bloq="${p.tk.id}" data-bloquear="${p.tk.bloqueado_em ? 0 : 1}">${p.tk.bloqueado_em ? 'Desbloquear' : 'Bloquear'}</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
             <p class="small muted" style="margin:6px 0 0">Cada computador tem um acesso só dele. <b>Bloquear</b> corta na hora: ele para de enviar, não recebe atualizações e não reinstala até ser desbloqueado.</p>` : ''}
           <h4 class="ap-sub">Instalações e desinstalações</h4>
           ${eventos.length ? `<div class="ag-eventos">${eventos.map(ev => { const [cls, t] = ACAO[ev.acao] || ['', ev.acao];
@@ -1413,6 +1431,7 @@ const Equipe = {
         };
       });
       $$('[data-faixas]', corpo).forEach(b => b.onclick = () => this.modalFaixas(tokens.find(t => t.id === +b.dataset.faixas), filiais));
+      ligarTonerTela(corpo);
       $$('[data-bloq]', corpo).forEach(b => b.onclick = async ev => {
         ev.stopPropagation();
         const bloquear = b.dataset.bloquear === '1', nome = b.closest('tr').querySelector('strong').textContent;
