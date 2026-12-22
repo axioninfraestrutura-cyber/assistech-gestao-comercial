@@ -1609,7 +1609,7 @@ body.vf-aberto { overflow: hidden; }
 .ap-marca-menu { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgba(255,255,255,.12); }
 .ap-marca-menu svg { width: 20px; height: 20px; }
 .ap-app .ap-usuario { margin-left: auto; gap: 8px; }
-.ap-app .ap-sino, .ap-app .ap-sair, .ap-app .ap-quem, .ap-app .ap-usuario .btn-tema { display: none; }
+.ap-app .ap-sair, .ap-app .ap-quem, .ap-app .ap-usuario .btn-tema { display: none; }
 .ap-avatar { display: none; }
 .ap-app .ap-avatar { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(255,255,255,.14); color: #fff; font: 700 .9rem var(--fonte); letter-spacing: .5px; padding: 0; cursor: pointer; }
 .ap-app .ap-avatar:active { background: rgba(255,255,255,.28); }
@@ -1715,8 +1715,8 @@ body.gv-travar { overflow: hidden; }
 .app-abas .app-qtd:empty { display: none; }
 .app-abas button.ativa .app-qtd { background: rgba(255,255,255,.25); color: #fff; }
 .ap-app .app-abas button { font-size: .88rem; padding: 0 4px; }
-.ap-app .toasts { z-index: 75; bottom: calc(88px + env(safe-area-inset-bottom)); }
-body.ap-app[data-tela="novo"] .toasts { bottom: calc(96px + env(safe-area-inset-bottom)); }
+.ap-app .toasts { pointer-events: none; }
+.ap-app .toasts > * { pointer-events: auto; }
 .ap-app .app-card.eqf-ok::before { background: var(--verde); }
 .ap-app .app-card.eqf-alerta::before { background: var(--amarelo); }
 .ap-app .app-card.eqf-off::before { background: var(--vermelho); }

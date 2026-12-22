@@ -560,7 +560,7 @@ const Casca = {
     if (menu.parentElement !== app) app.appendChild(menu);
     menu.className = 'ap-menu ap-nav';
     menu.innerHTML = [['chamados', ehTecnico() ? 'Meus chamados' : 'Chamados', ICO.chamados], ...(ehTecnico() ? [] : [['novo', 'Abrir', ICO.mais]]),
-      ['equipamentos', 'Equipamentos', ICO.equip], ['avisos', 'Notificações', ICO.sino]]
+      ['equipamentos', 'Equipamentos', ICO.equip]]
       .map(([r, t, i]) => `<a href="#/${r}" data-rota="${r}"${r === 'novo' ? ' class="ap-nav-novo"' : ''}>${i}<span>${t}</span>${r === 'avisos' ? '<b class="ap-nav-selo"></b>' : ''}</a>`).join('');
     Avisos.selo();
     this.desenhar();
