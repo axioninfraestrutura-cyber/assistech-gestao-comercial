@@ -431,3 +431,7 @@ begin
   insert into chamado_eventos (chamado_id, tipo, texto) values (ch.id, 'garantia', 'Reaberto pela garantia: ' || motivo);
   perform set_config('ap.garantia', '', true);
 end $$;
+
+-- 025c: lista de quem tem cada permissão só pode ser usada pelo servidor
+revoke execute on function public.usuarios_com_perm(text) from public, anon, authenticated;
+grant execute on function public.usuarios_com_perm(text) to service_role;
