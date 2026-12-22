@@ -217,8 +217,27 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle estado) { super.onSaveInstanceState(estado); web.saveState(estado); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() { super.onResume(); web.onResume(); Atualizador.emUso = true; pedirPermissaoAtualizar(); }
 
     @Override
-    protected void onPause() { web.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+    protected void onPause() {
+        web.onPause(); CookieManager.getInstance().flush();
+        // ao sair do app (nunca no meio de um atendimento) procura a versão nova e instala por cima
+        Atualizador.emUso = false; Atualizador.verificar(this, false);
+        super.onPause();
+    }
+
+    // Uma vez: pede a permissão "Instalar apps desta fonte" para o app conseguir se atualizar sozinho
+    private void pedirPermissaoAtualizar() {
+        if (Atualizador.podeInstalar(this)) return;
+        android.content.SharedPreferences p = getSharedPreferences("atualizacao", MODE_PRIVATE);
+        if (p.getBoolean("pediu", false)) return;
+        p.edit().putBoolean("pediu", true).apply();
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Atualização automática")
+            .setMessage("Para o AssisPrint se atualizar sozinho (sem baixar o APK de novo), ative \"Permitir desta fonte\" na próxima tela.")
+            .setPositiveButton("Ativar", (d, w) -> { try { startActivity(Atualizador.telaPermissao(this)); } catch (Exception ignorado) { } })
+            .setNegativeButton("Agora não", null)
+            .show();
+    }
 }

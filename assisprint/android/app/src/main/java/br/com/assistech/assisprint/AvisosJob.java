@@ -32,6 +32,7 @@ public class AvisosJob extends JobService {
     public boolean onStopJob(JobParameters params) { return true; }
 
     private void buscar() throws Exception {
+        Atualizador.verificar(this, false);   // app fechado: aproveita para procurar atualização
         SharedPreferences p = Avisos.prefs(this);
         String token = p.getString("token", null), url = p.getString("url", null), chave = p.getString("chave", null);
         if (token == null || url == null || chave == null || !url.startsWith("https://")) return;
