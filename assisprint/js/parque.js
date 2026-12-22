@@ -74,8 +74,8 @@ const Parque = (() => {
       ${hub ? abasEquip('parque') : ''}
       ${titulo ? `<div class="ap-titulo"><div><h1>${hub ? 'Computadores e TI' : todos ? 'Parque de TI' : equipe ? 'Equipamentos de TI' : 'Meus equipamentos'}</h1>
         <p class="muted">${todos ? 'Computadores, notebooks e monitores de todos os clientes' : 'Computadores, notebooks, monitores e outros equipamentos, por setor'}</p></div>
-        <div class="ap-acoes"><button class="btn" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div></div>`
-      : `<div class="ap-acoes pq-acoes-aba"><button class="btn btn-sm" id="pq-csv">⇩ Exportar planilha</button>${equipe ? '<button class="btn btn-sm btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div>`}
+        <div class="ap-acoes"><button class="btn" id="pq-csv">⇩ Exportar planilha</button>${pode('ti.editar') ? '<button class="btn btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div></div>`
+      : `<div class="ap-acoes pq-acoes-aba"><button class="btn btn-sm" id="pq-csv">⇩ Exportar planilha</button>${pode('ti.editar') ? '<button class="btn btn-sm btn-primario" id="pq-novo">+ Cadastrar equipamento</button>' : ''}</div>`}
       ${ativos.length ? `<div class="card cl-barra pq-barra">
         ${campoBusca({ id: 'pq-busca', placeholder: 'Buscar por nº do ativo, nome, usuário, marca, modelo, série ou IP' })}
         ${todos ? '<label class="cl-campo"><span>Cliente</span><select id="pq-cli"></select></label>' : ''}
@@ -207,8 +207,8 @@ const Parque = (() => {
       <div class="ap-titulo pq-cab"><div class="pq-cab-id">${ico(a.tipo, 'grande')}<div><h1>${esc(nomeAtivo(a))}</h1>
         <p class="muted">${a.patrimonio ? `<span class="pq-num pq-num-cab">Ativo ${esc(a.patrimonio)}</span> ` : ''}${[TIPOS[a.tipo], a.hostname, nomeSetor(setorDe(a))].filter(Boolean).map(esc).join(' · ')}</p>
         <div class="pq-cab-st">${selo(a)}<span class="muted small">${esc(s.d)}</span>${tagProp(a)}${a.situacao !== 'em_uso' ? `<span class="pq-tag pq-tag-at">${esc(SITU[a.situacao])}</span>` : ''}${chs.some(c => c.status !== 'Concluído') ? `<span class="pq-tag pq-tag-ch">Chamado aberto</span>` : ''}</div></div></div>
-        <div class="ap-acoes"><button class="btn btn-primario" id="pq-chamado">Abrir chamado</button>${ehEquipe() ? '<button class="btn" id="pq-editar">✎ Editar</button>' : ''}<button class="btn" id="pq-atualizar" title="Recarregar os dados">↻ Atualizar</button></div></div>
-      ${ehEquipe() && !a.vinculo ? `<div class="card pq-confirmar"><div><b>De quem é este ${esc((TIPOS[a.tipo] || 'equipamento').toLowerCase())}?</b>
+        <div class="ap-acoes">${podeAbrirChamado() || window.AP_APP && !ehTecnico() ? '<button class="btn btn-primario" id="pq-chamado">Abrir chamado</button>' : ''}${pode('ti.editar') ? '<button class="btn" id="pq-editar">✎ Editar</button>' : ''}<button class="btn" id="pq-atualizar" title="Recarregar os dados">↻ Atualizar</button></div></div>
+      ${pode('ti.editar') && !a.vinculo ? `<div class="card pq-confirmar"><div><b>De quem é este ${esc((TIPOS[a.tipo] || 'equipamento').toLowerCase())}?</b>
         <span>O agente encontrou e ainda ninguém confirmou. Diga se é da Assistech (locação, com valor mensal) ou do próprio cliente, e de qual filial é.</span></div>
         <div class="pq-confirmar-bts"><button class="btn btn-primario" id="pq-confirmar">Confirmar</button></div></div>` : ''}
       ${ehPc(a) && a.origem === 'agente' ? kpisPc(a, usos) : ''}
@@ -223,7 +223,7 @@ const Parque = (() => {
     if (aba === 'resumo') el.insertAdjacentHTML('beforeend', cartaoChamados(chs));
     if ($('#pq-editar')) $('#pq-editar').onclick = () => editar(a, a.cliente_id);
     if ($('#pq-confirmar')) $('#pq-confirmar').onclick = () => editar(a, a.cliente_id, true);
-    $('#pq-chamado').onclick = () => window.AP_APP ? (location.hash = '#/novo?at=' + a.id) : Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
+    if ($('#pq-chamado')) $('#pq-chamado').onclick = () => window.AP_APP ? (location.hash = '#/novo?at=' + a.id) : Chamados.abrir({ cliente_id: a.cliente_id, tipo: 'Manutenção', ativo_id: a.id }, []);
     $$('[data-prop]').forEach(b => b.onclick = async () => {
       try { chk(await sb.from('ativos').update({ vinculo: b.dataset.prop }).eq('id', a.id)); toast(b.dataset.prop === 'locacao' ? 'Marcado como da Assistech (locação)' : 'Marcado como do cliente'); App.navegar(true); } catch (er) { erro(er); }
     });
@@ -261,7 +261,7 @@ const Parque = (() => {
       ['Nº de série', `<span class="pq-mono">${esc(a.serie || '—')}</span>`],
       ['Setor', esc(nomeSetor(setorDe(a)))], ['Responsável', esc(a.responsavel || '—')], ['Situação', esc(SITU[a.situacao])],
       ['Propriedade', a.vinculo ? esc(propriedadeTxt(a)) : '<span class="pq-aviso">A confirmar</span>'],
-      ...(ehLocacao(a) && ehEquipe() && a.valor_locacao ? [['Valor mensal', fmtPreco(a.valor_locacao)]] : []),
+      ...(ehLocacao(a) && veValores() && a.valor_locacao ? [['Valor mensal', fmtPreco(a.valor_locacao)]] : []),
       ...(ehLocacao(a) ? [['Início da locação', a.locacao_inicio ? fmtData(a.locacao_inicio) : null], ['Fim da locação', venc(a.locacao_fim, 'locação')]] : []),
       ['Garantia até', venc(a.garantia_fim, 'garantia')],
       ['Origem dos dados', a.origem === 'agente' ? `Agente${a.agente_versao ? ' ' + esc(a.agente_versao) : ''} · inventário ${a.inventario_em ? relativo(a.inventario_em) : '—'}` : 'Cadastro manual'],
@@ -415,7 +415,7 @@ const Parque = (() => {
         <label class="campo full">Observações<textarea id="pe-obs" rows="2">${esc(a.observacoes || '')}</textarea></label>
       </div>${doAgente ? '<p class="small muted" style="margin:10px 0 0">Marca, modelo, série e configuração vêm do agente instalado no computador e se atualizam sozinhos.</p>' : '<p class="small muted" style="margin:10px 0 0">Se depois o agente for instalado neste computador, ele reconhece pelo número de série e completa os dados sozinho.</p>'}`, {
       salvar: novo ? 'Cadastrar' : confirmando ? 'Confirmar' : 'Salvar',
-      extraRodape: !novo && !confirmando ? '<button class="btn btn-perigo" id="pe-excluir" style="margin-right:auto">Excluir</button>' : '',
+      extraRodape: !novo && !confirmando && pode('ti.excluir') ? '<button class="btn btn-perigo" id="pe-excluir" style="margin-right:auto">Excluir</button>' : '',
       onSalvar: async () => {
         const v = s => ($(s)?.value ?? '').trim() || null, n = s => { const x = v(s); return x == null ? null : Number(x.replace(/\./g, '').replace(',', '.')); };
         const campos = { tipo: v('#pe-tipo'), situacao: v('#pe-situ'), patrimonio: v('#pe-pat'), setor: v('#pe-setor'), responsavel: v('#pe-resp'), vinculo: v('#pe-vinc'),

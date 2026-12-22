@@ -6,6 +6,8 @@ const MAX_FOTOS = 4;
 const numCh = id => 'Nº ' + String(id).padStart(4, '0');
 // ícones só no site; no app dos técnicos a leitura fica limpa, sem ícones
 const ic = s => window.AP_APP ? '' : s;
+// Ações no chamado: o técnico de campo atende e finaliza os dele; a equipe interna, conforme as permissões do perfil
+const podeCh = acao => ehTecnico() ? ['atender', 'finalizar'].includes(acao) : pode('chamados.' + acao);
 // Toners de um chamado: o que foi pedido por cor; pedido antigo sem cor conta 1 "não informado"
 function tonersDo(ch) {
   if (ch.tipo !== 'Toner') return null;
@@ -130,7 +132,7 @@ const Chamados = {
     const statusOps = [{ v: 'abertos', t: 'Em aberto (todos)' }, { v: 'Aberto', t: 'Aguardando atendimento' }, { v: 'Em atendimento', t: 'Em atendimento' }, { v: 'Concluído', t: 'Finalizados' }, { v: 'todos', t: 'Todos' }];
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Chamados</h1><p class="muted">${equipe ? 'Pedidos de toner, defeitos e suporte abertos pelos clientes ou pela equipe.' : 'Peça toner, informe um defeito ou tire uma dúvida com a Assistech.'}</p></div>
-        <div class="ap-acoes">${ehTecnico() ? '' : '<button class="btn" id="ch-rel">Relatório de chamados</button><button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button>'}</div></div>
+        <div class="ap-acoes">${!ehTecnico() && pode(ehCliente() ? 'portal.relatorios' : 'relatorios.ver') ? '<button class="btn" id="ch-rel">Relatório de chamados</button>' : ''}${podeAbrirChamado() ? '<button class="btn btn-primario" id="ch-novo">+ Abrir chamado</button>' : ''}</div></div>
       <div class="card card-pad ch-filtros">
         <div class="ch-busca">${campoBusca({ id: 'ch-busca', valor: termo, placeholder: 'Buscar por nº do chamado, empresa, contato, telefone ou impressora' })}
           ${termo ? '<span class="ch-busca-info">Pesquisando em todos os chamados</span>' : '<span class="ch-busca-info">Dica: digite só o número, ex.: 4 ou 0004</span>'}</div>
@@ -156,9 +158,9 @@ const Chamados = {
           <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${c.status === 'Concluído' ? 'Finalizado' : esc(c.status)}</span>
             ${c.atendente_nome && c.status === 'Aberto' ? `<div class="sub ch-quem">Direcionado para <b>${esc(c.atendente_nome)}</b></div>` : ''}${c.atendente_nome && c.status !== 'Aberto' ? `<div class="sub ch-quem">${c.status === 'Concluído' ? 'Atendido por' : '👤 Atendendo:'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
             ${c.status === 'Concluído' && c.concluido_em ? `<div class="sub">em ${fmtDataHora(c.concluido_em)}</div>` : ''}${Garantia.valida(c) ? `<div class="sub ch-gar-sub">🛡 Garantia até ${fmtData(Garantia.fim(c))}</div>` : c.status !== 'Concluído' && c.garantia_vezes ? '<div class="sub ch-gar-sub">🛡 Reaberto pela garantia</div>' : ''}</td>
-          <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">${rotAtender(c)}</button>`
-              : c.status === 'Em atendimento' ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
-            + (ehTecnico() ? '' : `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>`) : ''}</td></tr>`; }).join('')}
+          <td class="ch-acoes">${equipe ? (c.status === 'Aberto' && podeCh('atender') ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">${rotAtender(c)}</button>`
+              : c.status === 'Em atendimento' && podeCh('finalizar') ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
+            + (!podeAlgum('chamados.editar', 'chamados.excluir') ? '' : `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>`) : ''}</td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="vazio">${termo ? `Nenhum chamado encontrado para "<b>${esc(termo)}</b>".` : `Nenhum chamado ${f.status === 'abertos' ? 'em aberto' : 'com esses filtros'}.`}</div>`}</div>`;
 
     $('#ch-f-status').onchange = ev => this.mudar({ status: ev.target.value });
@@ -372,14 +374,14 @@ const Chamados = {
   async transferir(ch) {
     try {
       const [us, servs] = await Promise.all([
-        sb.from('usuarios').select('user_id,nome,papel').eq('ativo', true).in('papel', ['admin', 'tecnico', 'terceirizado']).order('nome').then(chk),
+        sb.from('usuarios').select('user_id,nome,papel').eq('ativo', true).in('papel', Object.values(Est.perfis).filter(p => p.tipo !== 'cliente').map(p => p.chave).concat(Object.keys(Est.perfis).length ? [] : ['admin', 'tecnico', 'terceirizado'])).order('nome').then(chk),
         sb.from('tecnico_servicos').select('id,user_id,descricao,valor').eq('ativo', true).order('descricao').then(chk)]);
       if (!us.length) return toast('Não há técnico cadastrado para receber o chamado.', 'erro');
       const papelTxt = { admin: 'administrador', tecnico: 'técnico', terceirizado: 'terceirizado' };
       const m = abrirModal(`Direcionar chamado ${numCh(ch.id)}`, `
         <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai atender: a pessoa recebe uma notificação e o chamado fica <b>aguardando</b> até ela tocar em <b>Começar atendimento</b>.</p>
         <div class="tr-lista">${us.map(u => `<label class="tr-op"><input type="radio" name="tr-u" value="${u.user_id}"${u.user_id === ch.atendente_id ? ' checked' : ''}>
-          <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${papelTxt[u.papel] || u.papel}</small></span></label>`).join('')}</div>
+          <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${esc(nomePapel(u.papel))}</small></span></label>`).join('')}</div>
         <div id="tr-serv" class="tr-serv hidden"></div>
         <label class="campo" style="margin-top:14px">Recado para o técnico (opcional)<textarea id="tr-obs" rows="3" placeholder="Ex.: cliente pediu visita à tarde."></textarea></label>`, {
         salvar: 'Direcionar',
@@ -418,7 +420,7 @@ const Chamados = {
   // Finalizar: o técnico gera o relatório de atendimento com fotos, vídeo, contador (automático) e assinatura do cliente
   // (ou a justificativa de por que não assinou). O administrador pode dispensar o relatório (ex.: atendimento remoto).
   async finalizar(ch) {
-    const admin = ehAdmin();
+    const admin = pode('chamados.dispensar_relatorio');   // pode dispensar o relatório
     let eq = null, at = null;
     try {
       if (ch.equipamento_id) eq = chk(await sb.from('equipamentos').select('id,apelido,modelo,serie,numero_ativo,ip,contador_total,contador_pb,contador_cor,colorida,ultima_leitura_em').eq('id', ch.equipamento_id).maybeSingle());
@@ -532,7 +534,7 @@ const Chamados = {
         <label class="campo">Status<select id="at-status">${opcoes(STATUS_CHAMADO.map(s => ({ v: s, t: s === 'Concluído' ? 'Finalizado' : s })), ch.status)}</select></label>
         <label class="campo">Tipo<select id="at-tipo">${opcoes(TIPOS_CHAMADO, ch.tipo)}</select></label>
         <label class="campo full">Resposta para o cliente<textarea id="at-resp" rows="3" placeholder="Ex.: toner enviado hoje pelo técnico.">${esc(ch.resposta || '')}</textarea></label></div>`, {
-      extraRodape: '<button class="btn btn-perigo" id="at-excluir" style="margin-right:auto">Excluir</button>',
+      extraRodape: pode('chamados.excluir') ? '<button class="btn btn-perigo" id="at-excluir" style="margin-right:auto">Excluir</button>' : '',
       onSalvar: async () => {
         const status = $('#at-status').value, mudou = status !== ch.status, alt = { status, tipo: $('#at-tipo').value, resposta: $('#at-resp').value.trim() || null };
         if (status === 'Aberto') Object.assign(alt, { atendente_id: null, atendente_nome: null, atendimento_em: null, concluido_em: null, concluido_por: null });
@@ -544,7 +546,7 @@ const Chamados = {
       }
     });
     if (ch.fotos?.length) this.carregarFotos(ch, $('#ed-fotos'));
-    $('#at-excluir').onclick = async () => {
+    if ($('#at-excluir')) $('#at-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o chamado ${numCh(ch.id)}?`)) return;
       try {
         const evFotos = (await sb.from('chamado_eventos').select('fotos').eq('chamado_id', ch.id)).data?.flatMap(e => e.fotos || []) || [];
@@ -917,7 +919,7 @@ const Garantia = {
   fim: ch => ch.concluido_em ? new Date(new Date(ch.concluido_em).getTime() + GARANTIA_DIAS * 864e5) : null,
   valida: ch => ch.status === 'Concluído' && !!ch.concluido_em && Garantia.fim(ch) > new Date(),
   // pode reabrir: cliente e equipe (não o técnico) dentro do prazo; o administrador também depois do prazo
-  podeReabrir: ch => ch.status === 'Concluído' && !ehTecnico() && (Garantia.valida(ch) || ehAdmin()),
+  podeReabrir: ch => ch.status === 'Concluído' && !ehTecnico() && pode(ehCliente() ? 'portal.chamados_reabrir' : 'chamados.reabrir') && (Garantia.valida(ch) || ehAdmin()),
   faixa(ch) {
     if (ch.status !== 'Concluído') return ch.garantia_vezes ? `<div class="ch-garantia reaberto"><span class="gr-ico">🛡</span><div><b>Reaberto pela garantia</b>
       <span>em ${fmtDataHora(ch.garantia_em)}${ch.garantia_vezes > 1 ? ` · ${ch.garantia_vezes}ª vez` : ''}${ch.atendente_nome ? ` · volta para <b>${esc(ch.atendente_nome)}</b>` : ''}</span></div></div>` : '';
@@ -964,8 +966,8 @@ Chamados.detalhe = async function (id) {
     <div class="ap-titulo"><div><a class="link small" href="#/chamados">← Chamados</a>
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
-      <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? `<button class="btn btn-primario" id="cd-atender">${rotAtender(ch)}</button>`
-        : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>') : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
+      <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' && podeCh('atender') ? `<button class="btn btn-primario" id="cd-atender">${rotAtender(ch)}</button>`
+        : ch.status === 'Em atendimento' && podeCh('finalizar') ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' && podeCh('direcionar') ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + (podeAlgum('chamados.editar', 'chamados.excluir') ? '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : '')) : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
     ${Garantia.faixa(ch)}
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
@@ -973,7 +975,7 @@ Chamados.detalhe = async function (id) {
         ${item('Tipo', esc(ch.tipo))}${t ? item('Toner', pilulasToner(t) + (ModeloToner.texto(ch) ? `<div class="sub">Modelo: ${esc(ModeloToner.texto(ch))}</div>` : '')) : ''}
         ${at ? item('Equipamento', celEquipCh(ch, null, at) + (at.vinculo === 'cliente' ? '<div class="sub">Próprio do cliente</div>' : '')) : item('Impressora', e ?`<a class="link" href="#/equip?id=${e.id}">${esc(nomeEquip(e))}</a><div class="sub">${esc([e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor, e.serie && 'Série ' + e.serie].filter(Boolean).join(' · '))}</div>` : 'Geral / não informada')}
           ${e ? item('Nº de série', esc(e.serie || '—')) + item('IP', esc(e.ip || '')) + item('Contador', e.contador_total != null ? `<b>${fmtNum(e.contador_total)}</b>${e.contador_cor ? `<div class="sub">P&B ${fmtNum(e.contador_pb || 0)} · Cor ${fmtNum(e.contador_cor)}</div>` : ''}${e.ultima_leitura_em ? `<div class="sub">lido ${relativo(e.ultima_leitura_em)}</div>` : ''}` : '') : ''}
-        ${ch.servico_desc ? item('Serviço', esc(ch.servico_desc) + (ehAdmin() && ch.servico_valor != null ? ` · <b>${fmtMoeda(ch.servico_valor)}</b>` : '')) : ''}
+        ${ch.servico_desc ? item('Serviço', esc(ch.servico_desc) + (podeAlgum('fornecedores.ver', 'chamados.direcionar') && ch.servico_valor != null ? ` · <b>${fmtMoeda(ch.servico_valor)}</b>` : '')) : ''}
         ${item('Contato', esc(ch.contato_nome || ch.solicitante || '—'))}${item('Telefone', esc(ch.contato_telefone || ''))}
         ${item('WhatsApp', ch.contato_whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${whatsChamado(ch.contato_whatsapp)}">${esc(ch.contato_whatsapp)}</a>` : '')}
         ${item('Aberto em', fmtDataHora(ch.created_at))}${item(ch.status === 'Concluído' ? 'Atendido por' : 'Atendendo', ch.atendente_nome ? ic('👤 ') + esc(ch.atendente_nome) : '')}

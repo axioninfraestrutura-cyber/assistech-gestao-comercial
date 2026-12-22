@@ -59,7 +59,7 @@ const Relatorios = {
   mudar(alt) { sessionStorage.setItem('ap_rel', JSON.stringify({ ...this.estado(), ...alt })); App.navegar(true); },
 
   async tela() {
-    const equipe = ehEquipe(), admin = ehAdmin(), st = this.estado();
+    const equipe = ehEquipe(), admin = pode('faturamento.ver'), exporta = ehCliente() || pode('relatorios.exportar'), st = this.estado();
     const clis = chk(await (equipe ? sb.from('clientes').select(CLI_REL).eq('ativo', true).order('nome') : sb.from('clientes').select(CLI_REL).eq('id', Est.eu.cliente_id)));
     if (!clis.length) { vista().innerHTML = '<div class="vazio">Nenhum contrato ativo.</div>'; return; }
     const cli = clis.find(c => c.id === st.cli) || clis[0];
@@ -102,7 +102,7 @@ const Relatorios = {
 
     vista().innerHTML = `
       <div class="ap-titulo no-print"><div><h1>Relatórios</h1><p class="muted">${equipe ? 'Escolha o relatório, a empresa, o período e as impressoras. Depois imprima ou salve em PDF.' : 'Escolha o relatório, o período e as impressoras. Depois imprima ou salve em PDF.'}</p></div>
-        <div class="ap-acoes"><button class="btn" id="rel-csv">⇩ Exportar CSV</button><button class="btn btn-primario" id="rel-imprimir">🖨 Imprimir / Salvar PDF</button></div></div>
+        <div class="ap-acoes">${exporta ? `<button class="btn" id="rel-csv">⇩ Exportar CSV</button><button class="btn btn-primario" id="rel-imprimir">🖨 Imprimir / Salvar PDF</button>` : ''}</div></div>
       <div class="card card-pad rel-controles no-print">
         <div class="ap-seg rel-tipos" id="rel-tipo">${tipos.map(t => `<button type="button" data-tipo="${t}" class="${t === tipo ? 'ativo' : ''}" ${permitido(t) ? '' : `disabled title="${motivo(t)}"`}>
           <b>${TIPOS_REL[t].nome}</b><small>${permitido(t) ? TIPOS_REL[t].desc : motivo(t)}</small></button>`).join('')}</div>
@@ -142,8 +142,8 @@ const Relatorios = {
       gravarExcl([...s]);
     });
     if ($('#rel-todas')) $('#rel-todas').onclick = () => gravarExcl([]);
-    $('#rel-imprimir').onclick = () => window.print();
-    $('#rel-csv').onclick = () => baixarCSV(csv.nome, csv.linhas);
+    if ($('#rel-imprimir')) $('#rel-imprimir').onclick = () => window.print();
+    if ($('#rel-csv')) $('#rel-csv').onclick = () => baixarCSV(csv.nome, csv.linhas);
   },
 
   // ---------- partes da folha ----------

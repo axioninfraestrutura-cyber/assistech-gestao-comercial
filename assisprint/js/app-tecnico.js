@@ -548,7 +548,7 @@ const Casca = {
     return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}:${m[5] || '00'}` : ''}` : '';
   },
   iniciais: n => String(n || '?').trim().split(/\s+/).filter(Boolean).filter((p, i, l) => i === 0 || i === l.length - 1).map(p => p[0]).join('').toUpperCase(),
-  papel: () => ({ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Técnico terceirizado' })[Est.eu?.papel] || '',
+  papel: () => Est.eu ? nomePapel(Est.eu.papel) : '',
 
   montar() {
     const eu = Est.eu; if (!eu) return;

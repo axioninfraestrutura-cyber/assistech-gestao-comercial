@@ -42,10 +42,23 @@ async function chamarUsuarios(corpo) {
   }
   return r;
 }
-const Est = { usuario: null, eu: null, canal: null };
-const ehEquipe = () => ['admin', 'tecnico', 'terceirizado'].includes(Est.eu?.papel);
-const ehTecnico = () => ['tecnico', 'terceirizado'].includes(Est.eu?.papel);   // vê só os chamados direcionados a ele
+const Est = { usuario: null, eu: null, canal: null, perfis: {} };
+// Perfis de acesso: cada acesso tem um perfil (papel) do tipo equipe (interna), tecnico (campo) ou cliente.
+// O Administrador pode tudo; os demais seguem as permissões do perfil + ajustes individuais do acesso.
+const perfilDe = papel => Est.perfis[papel] || { chave: papel, nome: papel, permissoes: {},
+  tipo: ['cliente', 'cliente_admin'].includes(papel) ? 'cliente' : ['tecnico', 'terceirizado'].includes(papel) ? 'tecnico' : 'equipe' };
+const tipoEu = () => Est.eu ? perfilDe(Est.eu.papel).tipo : null;
 const ehAdmin = () => Est.eu?.papel === 'admin';
+const ehInterno = () => tipoEu() === 'equipe';                              // equipe interna (escritório)
+const ehTecnico = () => tipoEu() === 'tecnico';                             // vê só os chamados direcionados a ele
+const ehEquipe = () => ehInterno() || ehTecnico();                          // qualquer pessoa da Assistech
+const ehCliente = () => tipoEu() === 'cliente';
+const pode = k => !!Est.eu && (ehAdmin() || (Est.eu.permissoes?.[k] ?? perfilDe(Est.eu.papel).permissoes?.[k] ?? false) === true);
+const podeAlgum = (...ks) => ks.some(pode);
+const nomePapel = papel => perfilDe(papel).nome || papel;
+// atalhos usados nas telas
+const veValores = () => ehInterno() ? pode('contratos.ver') || pode('faturamento.ver') : ehCliente() ? pode('portal.valores') : false;
+const podeAbrirChamado = () => ehInterno() ? pode('chamados.abrir') : ehCliente() ? pode('portal.chamados_abrir') : false;
 const vista = () => $('#vista');
 
 // ---------- utilidades ----------
@@ -237,14 +250,20 @@ const App = {
     Est.usuario = sessao.user;
     const eu = chk(await sb.from('usuarios').select('*').eq('user_id', sessao.user.id).maybeSingle());
     if (!eu || !eu.ativo) { await sb.auth.signOut({ scope: 'local' }); Login.mostrar('Este login não tem acesso ao AssisPrint. Fale com a Assistech.'); return; }
-    if (window.AP_APP && !['admin', 'tecnico', 'terceirizado'].includes(eu.papel)) { await sb.auth.signOut({ scope: 'local' }); Login.mostrar('Este aplicativo é só para os técnicos da Assistech. Clientes acessam pelo site do AssisPrint.'); return; }
+    try { Est.perfis = Object.fromEntries((chk(await sb.from('perfis').select('*').order('ordem')) || []).map(p => [p.chave, p])); } catch { Est.perfis = {}; }
     Est.eu = eu;
+    if (window.AP_APP && ehCliente()) { Est.eu = null; await sb.auth.signOut({ scope: 'local' }); Login.mostrar('Este aplicativo é só para os técnicos da Assistech. Clientes acessam pelo site do AssisPrint.'); return; }
     $('#tela-login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#ap-nome').textContent = eu.nome;
-    $('#ap-papel').textContent = { admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Técnico terceirizado', cliente: 'Cliente' }[eu.papel];
-    const menu = window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos']] : ehTecnico() ? [['chamados', 'Meus chamados']] : ehEquipe()
-      ? [['painel', 'Painel'], ['clientes', 'Clientes'], ['equipamentos', 'Equipamentos'], ['chamados', 'Chamados'], ['faturamento', 'Faturamento'], ['relatorios', 'Relatórios'], ...(ehAdmin() ? [['acessos', 'Acessos']] : [])]
-      : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos'], ['consumo', 'Consumo e fatura'], ['relatorios', 'Relatórios'], ['chamados', 'Chamados']];
+    $('#ap-papel').textContent = nomePapel(eu.papel);
+    const menu = (window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver') || ehTecnico()]]
+      : ehTecnico() ? [['chamados', 'Meus chamados']]
+      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')],
+          ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
+          ['relatorios', 'Relatórios', pode('relatorios.ver') && veValores()], ['acessos', 'Acessos', podeAlgum('acessos.ver', 'acessos.editar', 'perfis.editar')]]
+      : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos', podeAlgum('portal.equipamentos', 'portal.parque')], ['consumo', 'Consumo e fatura', pode('portal.consumo')],
+          ['relatorios', 'Relatórios', pode('portal.relatorios') && veValores()], ['chamados', 'Chamados'], ['acessos', 'Acessos', pode('portal.acessos')]]).filter(m => m[2] !== false);
+    Est.menu = menu.map(m => m[0]);
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
     if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
@@ -267,13 +286,24 @@ const App = {
     const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
       : ehTecnico()
       ? { chamados: () => Telas.chamados(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
-      : ehEquipe()
+      : ehInterno()
       ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'info'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
-          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
+          faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => p.get('aba') === 'perfis' || !podeAlgum('acessos.ver', 'acessos.editar') ? Permissoes.perfis() : Equipe.acessos(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
-      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), ...Conta.rotas() };
-    const rota = rotas[nome] ? nome : (window.AP_APP || ehTecnico() ? 'chamados' : ehEquipe() ? 'painel' : 'inicio');
+      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), ...Conta.rotas() };
+    // Telas liberadas por permissão (o servidor também barra: isto só evita abrir uma tela vazia)
+    const exige = window.AP_APP || ehTecnico() ? {}
+      : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'],
+          chamados: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], chamado: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], faturamento: ['faturamento.ver', 'fornecedores.ver'],
+          acessos: ['acessos.ver', 'acessos.editar', 'perfis.editar'], relatorios: ['relatorios.ver'], 'chamados-relatorio': ['relatorios.ver'], parque: ['ti.ver'], ativo: ['ti.ver'], documentos: ['documentos.ver'] }
+      : { equipamentos: ['portal.equipamentos', 'portal.parque'], equip: ['portal.equipamentos'], parque: ['portal.parque'], ativo: ['portal.parque'], consumo: ['portal.consumo'],
+          relatorios: ['portal.relatorios'], 'chamados-relatorio': ['portal.relatorios'], acessos: ['portal.acessos'], documentos: ['portal.documentos'] };
+    const liberado = r => (!exige[r] || podeAlgum(...exige[r])) && (r !== 'relatorios' || ehTecnico() || veValores());   // relatórios de cobrança mostram valores
+    rotas.semacesso = () => { vista().innerHTML = `<div class="card card-pad pm-sem"><h2>Sem acesso a esta tela</h2><p class="muted">O seu perfil (${esc(nomePapel(Est.eu.papel))}) não tem permissão para esta área. Fale com o administrador do AssisPrint.</p></div>`; };
+    const inicial = window.AP_APP || ehTecnico() ? 'chamados' : (Est.menu || []).find(r => rotas[r] && liberado(r)) || 'semacesso';
+    if (rotas[nome] && !liberado(nome) && !silencioso) toast('Seu perfil não tem acesso a esta tela.');
+    const rota = rotas[nome] && liberado(nome) ? nome : inicial;
     $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo', 'equip'].includes(rota) && a.dataset.rota === 'equipamentos') || (['chamados-relatorio', 'chamado', 'chamado-relatorio', 'novo'].includes(rota) && a.dataset.rota === 'chamados')));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
@@ -281,7 +311,7 @@ const App = {
     Est.hashAtual = location.hash;
     // no app, telas com dados guardados aparecem na hora (sem tela de "Carregando")
     if (!silencioso && !(window.AP_APP && AppTec.dados && ['chamados', 'equipamentos', 'novo', 'avisos'].includes(rota))) vista().innerHTML = window.AP_APP ? '<div class="app-esqueleto"><i></i><i></i><i></i></div>' : '<div class="vazio">Carregando…</div>';
-    try { await rotas[rota](); if (silencioso) window.scrollTo(0, rolagem); else if (window.AP_APP) window.scrollTo(0, rol[location.hash] || 0); }
+    try { await rotas[rota](); if (ehCliente() && !veValores()) ocultarValores(); if (silencioso) window.scrollTo(0, rolagem); else if (window.AP_APP) window.scrollTo(0, rol[location.hash] || 0); }
     catch (e) { erro(e); if (!silencioso) vista().innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(e.message)}</div>`; }
   },
 };
@@ -320,16 +350,16 @@ const Telas = {
         const m = Math.max(1, (Date.now() - new Date(e.instalada_em + 'T12:00:00')) / (30.44 * 864e5));
         return { valor: Math.round(e.contador_total / m), texto: 'estimada desde a instalação' };
       }
-      return { valor: null, texto: ehAdmin() ? 'informe "Instalada em" ou aguarde 1 mês' : 'disponível após 1 mês de leituras' };
+      return { valor: null, texto: pode('equipamentos.editar') ? 'informe "Instalada em" ou aguarde 1 mês' : 'disponível após 1 mês de leituras' };
     })();
     media.semMesPassado = !primeira || primeira > new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
     vista().innerHTML = `
-      <a class="voltar" href="${ehAdmin() ? `#/cliente?id=${e.cliente_id}` : '#/inicio'}">← ${ehAdmin() ? esc(cli?.nome || 'Cliente') : 'Minhas impressoras'}</a>
+      <a class="voltar" href="${ehInterno() ? `#/cliente?id=${e.cliente_id}` : ehTecnico() ? '#/chamados' : '#/equipamentos'}">← ${ehInterno() ? esc(cli?.nome || 'Cliente') : 'Minhas impressoras'}</a>
       <div class="ap-titulo"><div><h1>${esc(nomeEquip(e))} ${seloAtivo(e)} ${seloStatus(e)}</h1>
         <p class="muted">${esc([e.fabricante, e.modelo].filter(Boolean).join(' · '))}${e.setor ? ' · ' + esc(e.setor) : ''}</p></div>
-        <div class="ap-acoes">${ehAdmin() ? `<button class="btn" id="eq-leitura">+ Leitura manual</button><button class="btn" id="eq-editar">✎ Editar</button>` : ''}
-          <button class="btn btn-primario" id="eq-chamado">Abrir chamado</button></div></div>
-      ${ehAdmin() && e.confirmar ? `<div class="card pq-confirmar"><div><b>Impressora nova encontrada pelo agente</b>
+        <div class="ap-acoes">${pode('leituras.lancar') ? `<button class="btn" id="eq-leitura">+ Leitura manual</button>` : ''}${podeAlgum('equipamentos.editar', 'contratos.editar') ? `<button class="btn" id="eq-editar">✎ Editar</button>` : ''}
+          ${podeAbrirChamado() ? '<button class="btn btn-primario" id="eq-chamado">Abrir chamado</button>' : ''}</div></div>
+      ${pode('equipamentos.editar') && e.confirmar ? `<div class="card pq-confirmar"><div><b>Impressora nova encontrada pelo agente</b>
         <span>Confirme o Nº do ativo, de quem é (Assistech ou cliente)${''} e de qual filial. Se for da Assistech, informe o valor mensal.</span></div>
         <div class="pq-confirmar-bts"><button class="btn btn-primario" id="eq-confirmar">Confirmar</button></div></div>` : ''}
       ${st !== 'ok' && e.status_texto ? `<div class="msg ${st === 'erro' ? 'erro' : 'aviso'}" style="margin-bottom:14px">${esc(e.status_texto)}</div>` : ''}
@@ -361,20 +391,20 @@ const Telas = {
       <div class="card card-pad"><h3>Páginas impressas por mês</h3>${grafico(meses)}</div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Histórico de leituras</h3>
-          <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th>${e.a3 ? '<th>A3 P&B</th><th>A3 cor</th>' : ''}<th>Origem</th>${ehEquipe() ? '<th></th>' : ''}</tr></thead><tbody>
+          <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th>${e.a3 ? '<th>A3 P&B</th><th>A3 cor</th>' : ''}<th>Origem</th>${pode('leituras.lancar') ? '<th></th>' : ''}</tr></thead><tbody>
             ${leit.slice(0, 120).map(l => `<tr><td>${fmtDataHora(l.lida_em)}</td><td><strong>${fmtNum(l.total)}</strong></td><td>${l.pb != null ? fmtNum(l.pb) : '—'}</td><td>${l.cor != null ? fmtNum(l.cor) : '—'}</td>${e.a3 ? `<td>${l.a3_pb != null ? fmtNum(l.a3_pb) : '—'}</td><td>${l.a3_cor != null ? fmtNum(l.a3_cor) : '—'}</td>` : ''}
-              <td>${l.origem === 'manual' ? 'Manual' : 'Agente'}</td>${ehAdmin() ? `<td><button class="btn-icone" data-x-leit="${l.id}" title="Excluir leitura">🗑</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma leitura ainda.</td></tr>'}
+              <td>${l.origem === 'manual' ? 'Manual' : 'Agente'}</td>${pode('leituras.lancar') ? `<td><button class="btn-icone" data-x-leit="${l.id}" title="Excluir leitura">🗑</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma leitura ainda.</td></tr>'}
           </tbody></table></div></div>
         <div class="card card-pad"><h3>Alertas</h3>
           ${alertas.length ? alertas.map(a => `<div class="ap-alerta ${a.resolvido_em ? 'resolvido' : ''}"><span>${a.tipo === 'erro' ? '⚠' : '🖨'}</span>
             <div><strong>${esc(a.mensagem)}</strong><div class="small muted">${fmtDataHora(a.criado_em)}${a.resolvido_em ? ' · resolvido ' + relativo(a.resolvido_em) : ' · aberto'}</div></div></div>`).join('') : '<div class="vazio">Nenhum alerta.</div>'}
         </div>
       </div>`;
-    $('#eq-chamado').onclick = () => Telas.modalChamado({ cliente_id: e.cliente_id, equipamento_id: e.id }, [e]);
-    if (ehAdmin()) {
-      $('#eq-editar').onclick = () => Equipe.modalEquipamento(e);
+    if ($('#eq-chamado')) $('#eq-chamado').onclick = () => Telas.modalChamado({ cliente_id: e.cliente_id, equipamento_id: e.id }, [e]);
+    {
+      if ($('#eq-editar')) $('#eq-editar').onclick = () => Equipe.modalEquipamento(e);
       if ($('#eq-confirmar')) $('#eq-confirmar').onclick = () => Equipe.modalEquipamento(e, null, true);
-      $('#eq-leitura').onclick = () => Equipe.modalLeitura(e);
+      if ($('#eq-leitura')) $('#eq-leitura').onclick = () => Equipe.modalLeitura(e);
       $$('[data-x-leit]').forEach(b => b.onclick = async () => {
         if (!await confirmar('Excluir esta leitura? O consumo do mês é recalculado sem ela.')) return;
         try { chk(await sb.from('leituras').delete().eq('id', b.dataset.xLeit)); toast('Leitura excluída'); App.navegar(true); } catch (er) { erro(er); }
@@ -778,17 +808,17 @@ const Equipe = {
     const grafCard = (tit, sub, id, alto) => `<div class="card card-pad an-card"><div class="an-cab"><h3>${tit}</h3>${sub ? `<span class="muted small">${sub}</span>` : ''}</div><div class="an-graf${alto ? '' : ' an-graf-sm'}"><canvas id="${id}"></canvas></div></div>`;
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Painel</h1><p class="muted">Visão geral do parque de impressoras e do faturamento de todos os clientes.</p></div>
-        <div class="ap-acoes"><button class="btn btn-primario" id="pn-novo">+ Novo cliente</button></div></div>
+        <div class="ap-acoes">${pode('clientes.criar') ? '<button class="btn btn-primario" id="pn-novo">+ Novo cliente</button>' : ''}</div></div>
       ${blocoTrocas(trocasPendentes(eqs), cliMap)}
       <div class="kpis ap-kpis">
-        <div class="card kpi" data-ir="#/faturamento"><small>Faturamento do mês</small><strong>${fmtMoeda(fatMes)}</strong><div class="kpi-sub">${tend(fatMes, fatAnt) || '<span class="muted">estimado pelos contratos</span>'}</div></div>
+        <div class="card kpi" data-ir="#/faturamento" data-valores><small>Faturamento do mês</small><strong>${fmtMoeda(fatMes)}</strong><div class="kpi-sub">${tend(fatMes, fatAnt) || '<span class="muted">estimado pelos contratos</span>'}</div></div>
         <div class="card kpi ciano" data-ir="#/faturamento"><small>Páginas este mês</small><strong>${fmtNum(paginasMes)}</strong><div class="kpi-sub">${tend(paginasMes, paginasAnt) || `<span class="muted">${fmtNum(corMes)} coloridas</span>`}</div></div>
         <div class="card kpi verde" data-ir="#/equipamentos"><small>Equipamentos</small><strong>${fmtNum(totalEquip)}</strong><div class="kpi-sub"><span class="muted">${eqs.length} impressoras · ${ativos.length} de TI</span></div></div>
         <div class="card kpi" data-ir="#/clientes"><small>Clientes ativos</small><strong>${clis.length}</strong><div class="kpi-sub"><span class="${agentesParados.length ? 'texto-perigo' : 'muted'}">${agentesParados.length ? agentesParados.length + ' com agente parado' : 'agentes em dia'}</span></div></div>
         <div class="card kpi amarelo"><small>Alertas / toner</small><strong>${alertas.length}</strong><div class="kpi-sub"><span class="muted">${tonerBaixoEqs.size} impressora${tonerBaixoEqs.size === 1 ? '' : 's'} com toner baixo</span></div></div>
         <div class="card kpi vermelho" data-ir="#/chamados"><small>Chamados em aberto</small><strong>${chs.length}</strong><div class="kpi-sub"><span class="${chs.filter(c => c.status === 'Aberto').length ? 'texto-perigo' : 'muted'}">${chs.filter(c => c.status === 'Aberto').length} ainda não atendidos</span></div></div>
       </div>
-      <div class="cl-barra an-barra"><div class="an-periodo" role="group" aria-label="Período dos gráficos"><button data-meses="6" class="${meses === 6 ? 'ativo' : ''}">6 meses</button><button data-meses="12" class="${meses === 12 ? 'ativo' : ''}">12 meses</button></div><span class="muted small">últimos ${meses} meses · faturamento total no período ${fmtMoeda(fat12)}</span></div>
+      <div class="cl-barra an-barra"><div class="an-periodo" role="group" aria-label="Período dos gráficos"><button data-meses="6" class="${meses === 6 ? 'ativo' : ''}">6 meses</button><button data-meses="12" class="${meses === 12 ? 'ativo' : ''}">12 meses</button></div><span class="muted small">últimos ${meses} meses${veValores() ? ` · faturamento total no período ${fmtMoeda(fat12)}` : ''}</span></div>
       ${grafCard('Faturamento mensal', 'estimado pelos contratos', 'an-fat', true)}
       <div class="grid-2 an-grid">
         ${grafCard('Páginas impressas', 'P&B x coloridas', 'an-pag')}
@@ -839,7 +869,7 @@ const Equipe = {
         </div>
       </div>`;
     $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
-    $('#pn-novo').onclick = () => this.modalCliente();
+    if ($('#pn-novo')) $('#pn-novo').onclick = () => this.modalCliente();
     ligarTrocas(trocasPendentes(eqs), cliMap);
     $$('.an-periodo button').forEach(b => b.onclick = () => { sessionStorage.setItem('ap_pn', JSON.stringify({ meses: +b.dataset.meses })); App.navegar(true); });
     if (Analises._disp()) {
@@ -857,6 +887,8 @@ const Equipe = {
       Analises._novo('an-stimp', Analises.cfgRosca(impKeys.map(k => STATUS_TXT[k] || k), impKeys.map(k => stImp[k]), impKeys.map(k => corImp[k] || 'cinza')));
       Analises._novo('an-stcomp', Analises.cfgRosca(['Comunicando', 'Sem comunicação', 'Cadastro manual'], [cOn, cSem, cMan], ['verde', 'vermelho', 'cinza']));
     }
+    // sem permissão de ver valores: tira o faturamento do painel
+    if (!veValores()) { ['an-fat', 'an-fatcli'].forEach(id => document.getElementById(id)?.closest('.card')?.remove()); $$('#vista .card').filter(c => /faturamento/i.test($('h3', c)?.textContent || '')).forEach(c => c.remove()); $$('[data-valores]').forEach(el => el.remove()); }
   },
 
   async clientes() {
@@ -869,7 +901,7 @@ const Equipe = {
     const conta = (lista, id) => lista.reduce((n, x) => n + (x.cliente_id === id), 0);
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Clientes</h1><p class="muted">Empresas com contrato de outsourcing de impressão.</p></div>
-        <div class="ap-acoes"><button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
+        <div class="ap-acoes">${pode('clientes.criar') ? '<button class="btn btn-primario" id="cl-novo">+ Novo cliente</button>' : ''}</div></div>
       <div class="card card-pad ch-filtros cl-filtros">
         <div class="ch-busca">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente, CNPJ, cidade ou contato' })}</div>
         <label class="campo">Situação<select id="cl-f-sit"><option value="">Todos</option><option value="ativo">Ativos</option><option value="inativo">Inativos</option></select></label>
@@ -904,7 +936,7 @@ const Equipe = {
             <td>${atencao.length ? `<div class="cl-alertas">${atencao.join('')}</div>` : '<span class="cl-ok">✓ Tudo em dia</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="vazio">Nenhum cliente cadastrado.</td></tr>'}
       </tbody></table></div></div>`;
     $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
-    $('#cl-novo').onclick = () => this.modalCliente();
+    if ($('#cl-novo')) $('#cl-novo').onclick = () => this.modalCliente();
     // busca + filtros (guardados enquanto a aba estiver aberta)
     const F = ['sit', 'ag', 'imp', 'cob'];
     let salvos = {}; try { salvos = JSON.parse(sessionStorage.getItem('ap_cl_f') || '{}'); } catch { }
@@ -961,12 +993,12 @@ const Equipe = {
         <label class="campo full mc-c2">Observações<textarea id="mc-obs" rows="2">${esc(c.observacoes || '')}</textarea></label>
         ${c.id ? `<label class="opcao-radio full"><input type="checkbox" id="mc-ativo" ${c.ativo ? 'checked' : ''}> Cliente ativo (inativo: o agente para de enviar e o portal fica bloqueado)</label>` : ''}
       </div>`, {
-      extraRodape: c.id ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
+      extraRodape: c.id && pode('clientes.excluir') ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
           email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, ...lerEndereco(),
-          valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
-          contrato: $('#mc-contrato').value.trim() || null, observacoes: $('#mc-obs').value.trim() || null };
+          ...(pode('contratos.editar') ? { valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
+          contrato: $('#mc-contrato').value.trim() || null } : {}), observacoes: $('#mc-obs').value.trim() || null };
         if (!campos.nome) throw new Error('Informe o nome da empresa');
         if (c.id) { campos.ativo = $('#mc-ativo').checked; chk(await sb.from('clientes').update(campos).eq('id', c.id)); toast('Cliente salvo'); App.navegar(true); }
         else { const n = chk(await sb.from('clientes').insert(campos).select('id').single()); toast('Cliente cadastrado. Agora instale o agente coletor.'); location.hash = `#/cliente?id=${n.id}&aba=agente`; }
@@ -975,7 +1007,8 @@ const Equipe = {
     if (!window.AP_APP) $('#modal').classList.add('modal-cliente');   // janela larga, formulário em 4 colunas
     ligarContrato();
     ligarCep('mc', c.cep);
-    if (c.id) $('#mc-excluir').onclick = async () => {
+    travarContrato();
+    if ($('#mc-excluir')) $('#mc-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;
       try { chk(await sb.from('clientes').delete().eq('id', c.id)); fecharModal(); toast('Cliente excluído'); location.hash = '#/clientes'; } catch (e) { erro(e); }
     };
@@ -1040,19 +1073,21 @@ const Equipe = {
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
     const filMap = Object.fromEntries(filiais.map(f => [f.id, f])), nomeFil = e => e.filial_id ? filMap[e.filial_id]?.nome || 'Filial' : 'Matriz';
-    const abas = [['info', 'Informações'], ['equipamentos', 'Equipamentos'], ['consumo', 'Consumo e faturamento'], ['chamados', 'Chamados'], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    const abas = [['info', 'Informações', true], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['consumo', 'Consumo e faturamento', veValores()],
+      ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner')], ['agente', 'Agente coletor', podeAlgum('agente.gerenciar', 'equipamentos.ver')], ['portal', 'Acesso do cliente', podeAlgum('acessos.ver', 'acessos.editar')]].filter(a => a[2]);
+    if (!abas.some(a => a[0] === aba)) aba = 'info';
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
       <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
         <p class="muted">${esc([c.cnpj, c.contato, c.telefone, c.email].filter(Boolean).join(' · ') || 'Sem dados de contato')}</p></div>
-        <div class="ap-acoes"><button class="btn" id="cd-editar">✎ Editar cliente</button></div></div>
+        <div class="ap-acoes">${podeAlgum('clientes.editar', 'contratos.editar') ? '<button class="btn" id="cd-editar">✎ Editar cliente</button>' : ''}</div></div>
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="cd-aba"></div>`;
     const corpo = $('#cd-aba');
     if (aba === 'info') {
       const contatoFil = f => f.contato_proprio ? [f.contato, f.telefone, f.email].filter(Boolean).map(esc).join('<br>') || '—' : '<span class="muted">Mesmo da matriz</span>';
       corpo.innerHTML = `<div class="grid-2 ci-info">
-        <div class="card card-pad"><h3>Dados do cliente ${ehAdmin() ? '<button class="btn btn-sm" id="ci-editar">✎ Editar</button>' : ''}</h3>
+        <div class="card card-pad"><h3>Dados do cliente ${podeAlgum('clientes.editar', 'contratos.editar') ? '<button class="btn btn-sm" id="ci-editar">✎ Editar</button>' : ''}</h3>
           <dl class="ap-dados">
             <dt>Empresa</dt><dd>${esc(c.nome)} ${c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo">Inativo</span>'}</dd>
             <dt>${String(c.cnpj || '').replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'}</dt><dd>${esc(c.cnpj || '—')}</dd>
@@ -1065,21 +1100,21 @@ const Equipe = {
             <dt>Fechamento</dt><dd>Todo dia ${c.dia_fechamento ?? 1}</dd>
             ${c.observacoes ? `<dt>Observações</dt><dd>${esc(c.observacoes)}</dd>` : ''}
           </dl></div>
-        <div class="card card-pad"><h3>Filiais ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="ci-nova-filial">+ Nova filial</button>' : ''}</h3>
+        <div class="card card-pad"><h3>Filiais ${pode('clientes.editar') ? '<button class="btn btn-sm btn-primario" id="ci-nova-filial">+ Nova filial</button>' : ''}</h3>
           <p class="small muted" style="margin-top:-6px">Cada filial tem CNPJ e endereço próprios. As impressoras e equipamentos de TI podem ser ligados a uma filial, e uma faixa de IP do agente também (aba Agente coletor).</p>
-          ${filiais.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Filial</th><th>Endereço</th><th>Contato</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+          ${filiais.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Filial</th><th>Endereço</th><th>Contato</th>${pode('clientes.editar') ? '<th></th>' : ''}</tr></thead><tbody>
             ${filiais.map(f => `<tr><td><strong>${esc(f.nome)}</strong><div class="sub">${esc(f.cnpj || 'sem CNPJ')}</div></td><td class="small">${esc(f.endereco || '—')}</td>
               <td class="small">${contatoFil(f)}</td>
-              ${ehAdmin() ? `<td><button class="btn btn-sm" data-filial="${f.id}">✎ Editar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
+              ${pode('clientes.editar') ? `<td><button class="btn btn-sm" data-filial="${f.id}">✎ Editar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
             : '<div class="vazio">Nenhuma filial cadastrada. Tudo fica na matriz.</div>'}
         </div></div>`;
-      if (ehAdmin()) {
-        $('#ci-editar').onclick = () => this.modalCliente(c);
-        $('#ci-nova-filial').onclick = () => this.modalFilial({ cliente_id: id }, c);
+      {
+        if ($('#ci-editar')) $('#ci-editar').onclick = () => this.modalCliente(c);
+        if ($('#ci-nova-filial')) $('#ci-nova-filial').onclick = () => this.modalFilial({ cliente_id: id }, c);
         $$('[data-filial]', corpo).forEach(b => b.onclick = () => this.modalFilial(filMap[+b.dataset.filial], c));
       }
     } else if (aba === 'equipamentos') {
-      corpo.innerHTML = `<div class="ce-sec"><h3>Impressoras</h3><div class="ap-acoes"><button class="btn btn-sm btn-primario" id="cd-equip">+ Cadastrar impressora</button></div></div>
+      corpo.innerHTML = `<div class="ce-sec"><h3>Impressoras</h3><div class="ap-acoes">${pode('equipamentos.editar') ? '<button class="btn btn-sm btn-primario" id="cd-equip">+ Cadastrar impressora</button>' : ''}</div></div>
         <div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th>${filiais.length ? '<th>Filial</th>' : ''}<th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
         ${eqs.map(e => `<tr class="clicavel ${e.ativo ? '' : 'inativo'}" data-ir="#/equip?id=${e.id}"><td><strong>${esc(e.numero_ativo || '—')}</strong></td><td><strong>${esc(nomeEquip(e))}</strong>${e.confirmar ? ' <span class="selo aviso" title="Encontrada pelo agente: confirme na aba Agente coletor">a confirmar</span>' : ''}<div class="sub">${esc(e.modelo || '')}</div></td>${filiais.length ? `<td>${esc(nomeFil(e))}</td>` : ''}<td>${esc(e.setor || '—')}</td>
           <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td>
@@ -1167,7 +1202,7 @@ const Equipe = {
       // Encontradas pelo agente e ainda não conferidas: de quem é, se monitora e de qual filial
       const pendentes = eqs.filter(e => e.confirmar);
       const selFil = e => filiais.length ? `<select class="ag-cf-fil"><option value="">Matriz (principal)</option>${filiais.map(f => `<option value="${f.id}" ${e.filial_id === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>` : '';
-      const cardConfirmar = pendentes.length && ehAdmin() ? `<div class="card card-pad ag-confirmar"><h3>Impressoras novas para confirmar <span class="muted small">(${pendentes.length})</span></h3>
+      const cardConfirmar = pendentes.length && pode('equipamentos.editar') ? `<div class="card card-pad ag-confirmar"><h3>Impressoras novas para confirmar <span class="muted small">(${pendentes.length})</span></h3>
           <p class="small muted" style="margin-top:-6px">O agente encontrou estas impressoras na rede. Diga de quem é cada uma${filiais.length ? ' e de qual filial' : ''}. Se não fizer parte do contrato, clique em <b>Não monitorar</b>.${filiais.length ? ' A filial já vem marcada quando a faixa de IP está ligada a ela.' : ''}</p>
           <div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>IP / série</th><th>Nº do ativo</th><th>De quem é</th>${filiais.length ? '<th>Filial</th>' : ''}<th></th></tr></thead><tbody>
           ${pendentes.map(e => `<tr data-cf="${e.id}"><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc(e.modelo || '')}</div></td>
@@ -1183,19 +1218,19 @@ const Equipe = {
           ${comToken.length ? `<div class="ag-faixas-lista">${comToken.map(t => `<div class="ag-faixas-item"><div><b>${esc(t.maquina || '—')}</b>
               <div class="small muted">${t.visto_em ? 'último envio ' + relativo(t.visto_em) : 'ainda não enviou'}${t.versao ? ' · versão ' + esc(t.versao) : ''}</div>
               <div class="ag-faixas">${faixasTxt(t)}</div></div>
-              ${ehAdmin() ? `<button class="btn btn-sm" data-faixas="${t.id}">Configurar faixas</button>` : ''}</div>`).join('')}</div>`
+              ${pode('agente.gerenciar') ? `<button class="btn btn-sm" data-faixas="${t.id}">Configurar faixas</button>` : ''}</div>`).join('')}</div>`
             : '<div class="vazio">Instale o agente (ao lado) para configurar as faixas de IP.</div>'}
-          ${ehAdmin() ? '' : '<p class="small muted">Somente administradores alteram as faixas.</p>'}
+          ${pode('agente.gerenciar') ? '' : '<p class="small muted">Seu perfil não altera as faixas de IP.</p>'}
         </div>
         <div class="card card-pad"><h3>Impressoras monitoradas <span class="muted small">(${eqMonit.length})</span></h3>
           <p class="small muted" style="margin-top:-6px">Impressora da rede que não é do contrato? Clique em <b>Não monitorar</b>: ela some das listas, dos painéis e dos alertas e o agente para de gravar os dados dela.</p>
           ${eqMonit.length ? `<div class="tabela-wrap ag-monit"><table class="tabela-compacta"><tbody>${eqMonit.map(e => `<tr><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc([e.modelo, e.setor, filiais.length ? nomeFil(e) : null].filter(Boolean).join(' · '))}</div></td>
             <td class="small pq-mono">${esc(e.ip || '—')}<div class="sub">${esc(e.serie || '')}</div></td>
-            <td>${ehAdmin() ? `<button class="btn btn-sm" data-monitorar="${e.id}" data-valor="0">Não monitorar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma impressora monitorada.</div>'}
+            <td>${pode('equipamentos.editar') ? `<button class="btn btn-sm" data-monitorar="${e.id}" data-valor="0">Não monitorar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma impressora monitorada.</div>'}
           <h4 class="ap-sub">Impressoras ignoradas <span class="muted small">(${ignoradas.length})</span></h4>
           ${ignoradas.length ? `<table class="tabela-compacta"><tbody>${ignoradas.map(e => `<tr class="inativo"><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc(e.modelo || '')}</div></td>
             <td class="small pq-mono">${esc(e.ip || '—')}<div class="sub">${esc(e.serie || '')}</div></td>
-            <td>${ehAdmin() ? `<button class="btn btn-sm btn-primario" data-monitorar="${e.id}" data-valor="1">Voltar a monitorar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="muted small">Nenhuma impressora ignorada.</div>'}
+            <td>${pode('equipamentos.editar') ? `<button class="btn btn-sm btn-primario" data-monitorar="${e.id}" data-valor="1">Voltar a monitorar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="muted small">Nenhuma impressora ignorada.</div>'}
         </div></div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Instalar o agente</h3>
@@ -1206,12 +1241,12 @@ const Equipe = {
             <li>Digite a <b>chave de instalação</b> deste cliente. Sem a chave certa ele não instala e não desinstala.</li>
             <li>Marque se aquele computador também deve <b>procurar as impressoras</b> da rede: basta <b>um</b> por cliente, que fique sempre ligado. Clique em <b>Instalar</b>.</li>
           </ol>
-          ${ehAdmin() ? `<div class="ag-chave"><small>Chave de instalação de ${esc(c.nome)}</small>
+          ${pode('agente.gerenciar') ? `<div class="ag-chave"><small>Chave de instalação de ${esc(c.nome)}</small>
             <div class="ag-chave-linha"><code id="ag-chave-txt" class="oculta">AP-••••-••••-••••</code>
               <button class="btn btn-sm" id="ag-ver">Mostrar</button><button class="btn btn-sm" id="ag-copiar">Copiar</button></div>
             <span class="small muted">Só administradores veem. Ela é pedida para instalar e para desinstalar.</span></div>`
           : '<div class="msg aviso" style="margin:12px 0">A chave de instalação fica com os administradores do AssisPrint. Peça a um deles.</div>'}
-          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button>${ehAdmin() ? '<button class="btn" id="ag-nova">Gerar nova chave</button>' : ''}</div>
+          <div class="ap-acoes" style="margin-top:12px"><button class="btn btn-primario" id="ag-baixar">⇩ Baixar instalador (.exe)</button>${pode('agente.gerenciar') ? '<button class="btn" id="ag-nova">Gerar nova chave</button>' : ''}</div>
           <p class="small muted" style="margin:12px 0 0">Se o Windows mostrar <b>"O Windows protegeu o computador"</b>: <b>Mais informações → Executar assim mesmo</b>. No Chrome, se avisar sobre o arquivo, escolha <b>Manter</b>.</p>
           <details class="ag-mais"><summary>Instalação em vários computadores (sem perguntas)</summary>
             <p class="small">No Prompt de Comando como administrador, ou por GPO/ferramenta de acesso remoto:</p>
@@ -1227,10 +1262,10 @@ const Equipe = {
             <dt>Impressoras encontradas</dt><dd>${eqs.length}</dd>
             <dt>Computadores com o agente</dt><dd>${pcs.length} · ${pcs.filter(p => p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) < 35 * 6e4).length} ligados agora</dd>
           </dl>
-          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th><th>Situação</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+          ${pcs.length ? `<h4 class="ap-sub">Computadores</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Computador</th><th>Setor</th><th>Último envio</th><th>Versão</th><th>Situação</th>${pode('agente.gerenciar') ? '<th></th>' : ''}</tr></thead><tbody>
             ${pcs.map(p => `<tr${p.id ? ` class="clicavel" data-ir="#/ativo?id=${p.id}"` : ''}><td><strong>${esc(p.hostname || '—')}</strong><div class="sub">${esc([p.marca, p.modelo].filter(Boolean).join(' '))}</div></td><td>${esc(p.setor || '—')}</td>
               <td class="${p.ultimo_contato && Date.now() - new Date(p.ultimo_contato) > 3 * 864e5 ? 'texto-perigo' : ''}">${p.ultimo_contato ? relativo(p.ultimo_contato) : '—'}</td><td class="small">${esc(p.agente_versao || '—')}</td>
-              <td>${situacaoPc(p)}</td>${ehAdmin() ? `<td>${p.tk ? `<button class="btn btn-sm" data-bloq="${p.tk.id}" data-bloquear="${p.tk.bloqueado_em ? 0 : 1}">${p.tk.bloqueado_em ? 'Desbloquear' : 'Bloquear'}</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+              <td>${situacaoPc(p)}</td>${pode('agente.gerenciar') ? `<td>${p.tk ? `<button class="btn btn-sm" data-bloq="${p.tk.id}" data-bloquear="${p.tk.bloqueado_em ? 0 : 1}">${p.tk.bloqueado_em ? 'Desbloquear' : 'Bloquear'}</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
             <p class="small muted" style="margin:6px 0 0">Cada computador tem um acesso só dele. <b>Bloquear</b> corta na hora: ele para de enviar, não recebe atualizações e não reinstala até ser desbloqueado.</p>` : ''}
           <h4 class="ap-sub">Instalações e desinstalações</h4>
           ${eventos.length ? `<div class="ag-eventos">${eventos.map(ev => { const [cls, t] = ACAO[ev.acao] || ['', ev.acao];
@@ -1276,7 +1311,7 @@ const Equipe = {
           : `Desbloquear o agente do computador ${nome}? Ele volta a enviar na próxima coleta.`, { titulo: bloquear ? 'Bloquear computador' : 'Desbloquear computador', botao: bloquear ? 'Bloquear' : 'Desbloquear' })) return;
         try { chk(await sb.rpc('bloquear_agente', { t: +b.dataset.bloq, bloquear })); toast(bloquear ? 'Computador bloqueado' : 'Computador desbloqueado'); App.navegar(); } catch (e) { erro(e); }
       });
-      if (ehAdmin()) {
+      if (pode('agente.gerenciar')) {
         let chave = null;
         const pegar = async () => chave ||= chk(await sb.rpc('chave_agente', { c: id }));
         $('#ag-ver').onclick = async () => { try { const el = $('#ag-chave-txt'); const ocultar = !el.classList.contains('oculta');
@@ -1289,19 +1324,19 @@ const Equipe = {
       }
       $$('#cd-aba [data-ir]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.ir; });
     } else if (aba === 'portal') {
-      corpo.innerHTML = `<div class="card card-pad"><h3>Acesso do cliente ao AssisPrint ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="pt-novo">+ Criar acesso</button>' : ''}</h3>
+      corpo.innerHTML = `<div class="card card-pad"><h3>Acesso do cliente ao AssisPrint ${pode('acessos.editar') ? '<button class="btn btn-sm btn-primario" id="pt-novo">+ Criar acesso</button>' : ''}</h3>
         <p class="muted small" style="margin-top:-6px">Quem entra com estes logins vê só as impressoras de ${esc(c.nome)}: status, toner, páginas impressas e chamados. Endereço: <a class="link" href="${esc(location.origin + location.pathname)}" target="_blank">${esc(location.origin + location.pathname)}</a></p>
         ${acessos.length ? `<table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th></th></tr></thead><tbody>
-          ${acessos.map(u => `<tr><td><strong>${esc(u.nome)}</strong></td><td>${esc(u.email)}</td><td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
-            <td>${ehAdmin() ? `<button class="btn btn-sm" data-ed-acesso="${u.user_id}">✎ Editar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="vazio">Nenhum acesso criado para este cliente.</div>'}
-        ${ehAdmin() ? '' : '<p class="small muted">Somente administradores criam acessos.</p>'}</div>`;
-      if (ehAdmin()) {
+          ${acessos.map(u => `<tr><td><strong>${esc(u.nome)}</strong><div class="sub">${esc(nomePapel(u.papel))}</div></td><td>${esc(u.email)}</td><td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
+            <td>${pode('acessos.editar') ? `<button class="btn btn-sm" data-ed-acesso="${u.user_id}">✎ Editar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="vazio">Nenhum acesso criado para este cliente.</div>'}
+        ${pode('acessos.editar') ? '' : '<p class="small muted">Seu perfil não cria nem altera acessos.</p>'}</div>`;
+      if (pode('acessos.editar')) {
         $('#pt-novo').onclick = () => this.modalAcesso({ papel: 'cliente', cliente_id: id }, [c]);
         $$('[data-ed-acesso]').forEach(b => b.onclick = () => this.modalAcesso(acessos.find(u => u.user_id === b.dataset.edAcesso), [c]));
       }
     }
     $$('[data-ir]', corpo).forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
-    $('#cd-editar').onclick = () => this.modalCliente(c);
+    if ($('#cd-editar')) $('#cd-editar').onclick = () => this.modalCliente(c);
     if ($('#cd-equip')) $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
   },
 
@@ -1350,15 +1385,15 @@ const Equipe = {
         <label class="campo">Instalada em<input id="me-inst" type="date" value="${esc(e.instalada_em || '')}"></label>
         <label class="campo">Tipo<select id="me-cor">${opcoes([{ v: '0', t: 'Monocromática (P&B)' }, { v: '1', t: 'Colorida' }], e.colorida ? '1' : '0')}</select></label>
         <label class="campo">Tamanho de papel<select id="me-a3">${opcoes([{ v: '0', t: 'Até A4 (ofício)' }, { v: '1', t: 'Imprime A3' }], e.a3 ? '1' : '0')}</select>${e.a3_auto ? '<span class="sub">A3 detectado pelo agente</span>' : ''}</label>
-        <h4 class="full ap-sub">Valores desta impressora</h4>
-        <label class="campo">Valor mensal da impressora (R$)<input id="me-valor" data-fmt="moeda" inputmode="numeric" placeholder="ex.: 150,00" value="${valorInput(e.valor_mensal)}"></label>
-        <span></span>
-        <label class="campo">Preço por página P&B (R$)<input id="me-ppb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_pb, true)}"></label>
-        <label class="campo">Preço por página colorida (R$)<input id="me-pcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_cor, true)}"></label>
-        <label class="campo me-a3c">Preço por página A3 P&B (R$)<input id="me-pa3pb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_pb, true)}"></label>
-        <label class="campo me-a3c">Preço por página A3 colorida (R$)<input id="me-pa3cor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_cor, true)}"></label>
-        <p class="full small muted me-a3c" style="margin:-4px 0 0">Páginas A3 têm preço próprio: saem do P&B/cor normal e são cobradas por esse preço. Sem preço A3 (aqui e no contrato), contam como páginas normais.</p>
-        <p class="full small muted" style="margin:-4px 0 0">O valor mensal é somado ao contrato do cliente. Com preço por página, todas as páginas desta impressora são cobradas por esse preço (ex.: 0,015) e não entram na franquia. Vazio = as páginas entram na franquia/excedente do contrato.</p>
+        <h4 class="full ap-sub me-val">Valores desta impressora</h4>
+        <label class="campo me-val">Valor mensal da impressora (R$)<input id="me-valor" data-fmt="moeda" inputmode="numeric" placeholder="ex.: 150,00" value="${valorInput(e.valor_mensal)}"></label>
+        <span class="me-val"></span>
+        <label class="campo me-val">Preço por página P&B (R$)<input id="me-ppb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_pb, true)}"></label>
+        <label class="campo me-val">Preço por página colorida (R$)<input id="me-pcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_cor, true)}"></label>
+        <label class="campo me-a3c me-val">Preço por página A3 P&B (R$)<input id="me-pa3pb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_pb, true)}"></label>
+        <label class="campo me-a3c me-val">Preço por página A3 colorida (R$)<input id="me-pa3cor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_cor, true)}"></label>
+        <p class="full small muted me-a3c me-val" style="margin:-4px 0 0">Páginas A3 têm preço próprio: saem do P&B/cor normal e são cobradas por esse preço. Sem preço A3 (aqui e no contrato), contam como páginas normais.</p>
+        <p class="full small muted me-val" style="margin:-4px 0 0">O valor mensal é somado ao contrato do cliente. Com preço por página, todas as páginas desta impressora são cobradas por esse preço (ex.: 0,015) e não entram na franquia. Vazio = as páginas entram na franquia/excedente do contrato.</p>
         <h4 class="full ap-sub">Monitoramento e avisos</h4>
         <label class="opcao-radio full"><input type="checkbox" id="me-monitorar" ${e.monitorar !== false ? 'checked' : ''}> Monitorar esta impressora pelo agente <span class="muted small">(desmarcada: some das listas e fica em “Impressoras ignoradas”, na aba Agente coletor do cliente)</span></label>
         <label class="opcao-radio"><input type="checkbox" id="me-al-toner" ${e.alerta_toner !== false ? 'checked' : ''}> <span>Avisar <b>toner baixo</b> no sino de notificações</span></label>
@@ -1371,7 +1406,7 @@ const Equipe = {
       </div>
       <p class="small muted" style="margin:10px 0 0">O agente coletor preenche modelo, série, IP e contadores sozinho. O nome e o setor que você digitar aqui são mantidos.</p>`, {
       salvar: confirmando ? 'Confirmar' : undefined,
-      extraRodape: e.id && !confirmando ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
+      extraRodape: e.id && !confirmando && pode('equipamentos.excluir') ? '<button class="btn btn-perigo" id="me-excluir" style="margin-right:auto">Excluir</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { apelido: $('#me-apelido').value.trim() || null, setor: $('#me-setor').value.trim() || null, fabricante: $('#me-fab').value.trim() || null,
           modelo: $('#me-modelo').value.trim() || null, serie: $('#me-serie').value.trim() || null, ip: $('#me-ip').value.trim() || null,
@@ -1379,6 +1414,7 @@ const Equipe = {
           valor_mensal: lerValor('#me-valor', 'Valor mensal da impressora') ?? 0,
           valor_pagina_pb: lerValor('#me-ppb', 'Preço por página P&B'), valor_pagina_cor: lerValor('#me-pcor', 'Preço por página colorida'),
           a3: $('#me-a3').value === '1', valor_pagina_a3_pb: lerValor('#me-pa3pb', 'Preço por página A3 P&B'), valor_pagina_a3_cor: lerValor('#me-pa3cor', 'Preço por página A3 colorida') };
+        if (!pode('contratos.editar')) ['valor_mensal', 'valor_pagina_pb', 'valor_pagina_cor', 'valor_pagina_a3_pb', 'valor_pagina_a3_cor'].forEach(k => delete campos[k]);
         campos.numero_ativo = $('#me-numativo').value.trim() || null;
         if (confirmando && !$('#me-prop').value) { $('#me-prop').focus(); throw new Error('Escolha de quem é a impressora: da Assistech ou do cliente'); }
         Object.assign(campos, { propriedade: $('#me-prop').value || null, filial_id: +($('#me-fil')?.value || 0) || null, confirmar: false });
@@ -1404,7 +1440,8 @@ const Equipe = {
       g.prepend(bloco); $('#me-prop').classList.add('pe-destaque');
       sugerirProximoAtivo('#me-numativo', '#me-prop');
     }
-    const togA3 = () => $$('.me-a3c').forEach(x => x.classList.toggle('hidden', $('#me-a3').value !== '1')); $('#me-a3').onchange = togA3; togA3();
+    const pv = pode('contratos.editar'); if (!pv) $$('.me-val').forEach(x => x.classList.add('hidden'));
+    const togA3 = () => $$('.me-a3c').forEach(x => x.classList.toggle('hidden', $('#me-a3').value !== '1' || (!pv && x.classList.contains('me-val')))); $('#me-a3').onchange = togA3; togA3();
     if (e.id && $('#me-excluir')) $('#me-excluir').onclick = async () => {
       if (!await confirmar('Excluir esta impressora com todo o histórico de leituras? Para só tirar do contrato, desmarque "Ativa no contrato".')) return;
       try { chk(await sb.from('equipamentos').delete().eq('id', e.id)); fecharModal(); toast('Impressora excluída'); location.hash = `#/cliente?id=${e.cliente_id}`; } catch (er) { erro(er); }
@@ -1672,23 +1709,24 @@ const Equipe = {
     const servs = {}; listaServ.forEach(s => (servs[s.user_id] ||= []).push(s));
     const cliMap = Object.fromEntries(clis.map(c => [c.id, c]));
     vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Acessos</h1><p class="muted">Quem entra no AssisPrint. Administrador vê e direciona tudo; técnicos e terceirizados veem só os chamados direcionados a eles; cliente vê só as próprias impressoras.</p></div>
-        <div class="ap-acoes"><button class="btn btn-primario" id="ac-novo">+ Criar acesso</button></div></div>
+      <div class="ap-titulo"><div><h1>Acessos</h1><p class="muted">Quem entra no AssisPrint e com qual perfil. O perfil define as telas e o que a pessoa pode alterar.</p></div>
+        <div class="ap-acoes">${pode('acessos.editar') ? '<button class="btn btn-primario" id="ac-novo">+ Criar acesso</button>' : ''}</div></div>
+      ${Permissoes.abasAcessos('pessoas')}
       <div class="card card-pad ch-filtros cl-filtros">
         <div class="ch-busca">${campoBusca({ id: 'ac-busca', placeholder: 'Buscar por nome, e-mail ou cliente' })}</div>
-        <label class="campo">Papel<select id="ac-f-papel"><option value="">Todos</option><option value="admin">Administrador</option><option value="tecnico">Técnico</option><option value="terceirizado">Terceirizado</option><option value="cliente">Cliente</option></select></label>
+        <label class="campo">Perfil<select id="ac-f-papel"><option value="">Todos</option>${Object.values(Est.perfis).sort((a, b) => a.ordem - b.ordem).map(p => `<option value="${esc(p.chave)}">${esc(p.nome)}</option>`).join('')}</select></label>
         <label class="campo">Situação<select id="ac-f-sit"><option value="">Todas</option><option value="liberado">Liberado</option><option value="bloqueado">Bloqueado</option></select></label>
         <button class="btn btn-sm cl-limpar hidden" id="ac-limpar">Limpar filtros</button>
         <span class="muted small cl-contagem" id="ac-contagem"></span>
       </div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th></tr></thead><tbody id="ac-corpo">
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Cliente</th><th>Situação</th></tr></thead><tbody id="ac-corpo">
         ${us.map(u => `<tr class="clicavel" data-ed="${u.user_id}" title="Clique para editar${u.papel === 'terceirizado' ? ' e ver os serviços e valores' : ''}" data-busca="${esc([u.nome, u.email, u.empresa_nome, u.documento, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}${u.papel === 'terceirizado' && (u.empresa_nome || u.documento) ? `<div class="sub">${esc([u.empresa_nome, u.documento].filter(Boolean).join(' · '))}</div>` : ''}</td><td>${esc(u.email)}</td>
-          <td>${{ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Terceirizado', cliente: 'Cliente' }[u.papel]}${u.papel === 'terceirizado' ? `<div class="sub">${(servs[u.user_id] || []).length} serviço(s)</div>` : ''}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
+          <td>${esc(nomePapel(u.papel))}${u.permissoes && Object.keys(u.permissoes).length ? '<div class="sub">com ajustes</div>' : ''}${u.papel === 'terceirizado' ? `<div class="sub">${(servs[u.user_id] || []).length} serviço(s)</div>` : ''}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
           <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
-    $('#ac-novo').onclick = () => this.modalAcesso({ papel: 'tecnico' }, clis);
+    if ($('#ac-novo')) $('#ac-novo').onclick = () => this.modalAcesso({ papel: 'tecnico' }, clis);
     // clicar na linha abre o acesso (e, para terceirizado, os serviços e valores no mesmo lugar)
-    $$('#ac-corpo tr[data-ed]').forEach(tr => tr.onclick = () => this.modalAcesso(us.find(u => u.user_id === tr.dataset.ed), clis));
+    if (pode('acessos.editar')) $$('#ac-corpo tr[data-ed]').forEach(tr => tr.onclick = () => this.modalAcesso(us.find(u => u.user_id === tr.dataset.ed), clis));
     // busca + filtros de papel e situação (guardados enquanto a aba estiver aberta)
     const F = ['papel', 'sit'];
     let salvos = {}; try { salvos = JSON.parse(sessionStorage.getItem('ap_ac_f') || '{}'); } catch { }
@@ -1718,7 +1756,7 @@ const Equipe = {
   // Acesso (login) da pessoa. Para o técnico terceirizado, os serviços com valor fixo ficam no mesmo formulário:
   // aparecem ao direcionar um chamado para ele e o valor entra no fechamento de fornecedores.
   async modalAcesso(u, clis) {
-    const novo = !u.user_id, eu = u.user_id === Est.usuario.id;
+    const novo = !u.user_id, eu = u.user_id === Est.usuario.id, aj = Permissoes.ajustes(u);
     let servicos = [];
     if (!novo) try { servicos = chk(await sb.from('tecnico_servicos').select('*').eq('user_id', u.user_id).order('ativo', { ascending: false }).order('descricao')); } catch (e) { return erro(e); }
     const linhaSv = s => `<div class="sv-linha" data-id="${s.id || ''}">
@@ -1729,7 +1767,7 @@ const Equipe = {
     const m = abrirModal(novo ? 'Criar acesso' : `Acesso · ${u.nome}`, `<div class="grid-form">
         <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
         <label class="campo">E-mail de login *<input id="ma-email" type="email" data-fmt="email" required placeholder="nome@empresa.com.br" value="${esc(u.email || '')}"></label>
-        <label class="campo">Papel<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes([{ v: 'cliente', t: 'Cliente (vê só as próprias impressoras)' }, { v: 'tecnico', t: 'Técnico da Assistech (vê só os chamados direcionados)' }, { v: 'terceirizado', t: 'Técnico terceirizado (serviços com valor fixo)' }, { v: 'admin', t: 'Administrador da Assistech (vê e direciona tudo)' }], u.papel)}</select></label>
+        <label class="campo full">Perfil de acesso<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes(Permissoes.opcoesPerfil(['equipe', 'tecnico', 'cliente'], u.papel), u.papel)}</select><span class="sub" id="ma-papel-tipo"></span></label>
         <label class="campo ma-terc" id="ma-emp-campo">Nome da empresa<input id="ma-empresa" placeholder="Ex.: JS Manutenção de Impressoras" value="${esc(u.empresa_nome || '')}"></label>
         <label class="campo ma-terc" id="ma-doc-campo">CPF ou CNPJ<input id="ma-doc" data-fmt="cnpj" inputmode="numeric" placeholder="000.000.000-00 ou 00.000.000/0000-00" value="${esc(u.documento || '')}"></label>
         <label class="campo" id="ma-cli-campo">Cliente<select id="ma-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), u.cliente_id || '', 'Escolha o cliente')}</select></label>
@@ -1739,6 +1777,7 @@ const Equipe = {
           <label class="opcao-radio full"><input type="checkbox" id="ma-ativo" ${u.ativo ? 'checked' : ''} ${eu ? 'disabled' : ''}> Acesso liberado</label>`}
         <label class="campo" id="ma-senha-campo">${novo ? 'Senha provisória *' : 'Nova senha (em branco = manter)'}<input id="ma-senha" type="password" autocomplete="new-password"></label>
         <label class="campo" id="ma-senha2-campo">Repita a senha<input id="ma-senha2" type="password" autocomplete="new-password"></label>
+        ${eu ? '' : `<div class="full">${aj.html}</div>`}
       </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>
       <div class="ma-servicos hidden" id="ma-serv">
         <h3>Serviços e valores</h3>
@@ -1749,7 +1788,7 @@ const Equipe = {
         <p class="small muted" style="margin:8px 0 0">Serviços já usados em chamados não são apagados: desmarque "Ativo" para não oferecê-los mais.</p>
       </div>`, {
       salvar: novo ? 'Criar acesso' : 'Salvar',
-      extraRodape: !novo && !eu ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
+      extraRodape: !novo && !eu && pode('acessos.editar') ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const modo = novo ? $('input[name="ma-modo"]:checked').value : null;
         const s1 = $('#ma-senha').value, s2 = $('#ma-senha2').value;
@@ -1764,7 +1803,7 @@ const Equipe = {
             return { ...l, valor: Math.round(v * 100) / 100 };
           });
         const corpo = { acao: novo ? 'criar' : 'editar', user_id: u.user_id, nome: $('#ma-nome').value.trim(), email: $('#ma-email').value.trim(),
-          papel, cliente_id: +$('#ma-cli').value || null, modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
+          papel, cliente_id: perfilDe(papel).tipo === 'cliente' ? +$('#ma-cli').value || null : null, permissoes: eu ? u.permissoes : aj.ler(), modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
           ativo: novo ? true : $('#ma-ativo').checked, site: location.origin + location.pathname };
         const { data, error } = await chamarUsuarios(corpo); await erroFn(error, data);
         const uid = u.user_id || data?.id;
@@ -1783,8 +1822,10 @@ const Equipe = {
     $('#sv-add').onclick = () => { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); $$('#sv-lista .sv-desc').pop().focus(); };
     ligarSv();
     const ajustar = () => {
-      const papel = $('#ma-papel').value, cli = papel === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
+      const papel = $('#ma-papel').value, pf = perfilDe(papel), cli = pf.tipo === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
       $('#ma-serv').classList.toggle('hidden', papel !== 'terceirizado');
+      $('#ma-papel-tipo').textContent = TIPO_PERFIL[pf.tipo] + (pf.tipo === 'tecnico' ? ' · vê só os chamados direcionados a ele' : pf.tipo === 'cliente' ? ' · vê só a própria empresa' : '');
+      if (!eu) aj.ligar(papel);
       $$('.ma-terc', m).forEach(c => c.classList.toggle('hidden', papel !== 'terceirizado'));
       if (papel === 'terceirizado' && !$$('#sv-lista .sv-linha').length) { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); }
       const conv = novo && $('input[name="ma-modo"]:checked')?.value === 'convite';
@@ -1883,6 +1924,26 @@ function lerPaginas(sel, rotulo) {
 }
 // Formulário do contrato: botão com/sem franquia, campos que aparecem em cada modo e resumo do valor
 const modoContrato = () => $('#mc-modo .ativo')?.dataset.modo || 'franquia';
+// Cliente sem "Ver valores (R$)": tira da tela o valor do mês e as faturas, deixando só as quantidades de páginas
+function ocultarValores(raiz = vista()) {
+  $$('.kpi.verde', raiz).forEach(el => el.remove());
+  $$('.card', raiz).filter(c => /^Fatura\b/.test($('h3', c)?.textContent.trim() || '')).forEach(el => el.remove());
+  $$('table', raiz).forEach(t => {
+    const cols = $$('thead th', t).map((th, i) => /R\$|valor|preço/i.test(th.textContent) ? i : -1).filter(i => i >= 0);
+    if (cols.length) $$('tr', t).forEach(tr => cols.slice().reverse().forEach(i => tr.children[i]?.remove()));
+  });
+}
+// Sem "contratos.editar": a parte de contrato do cadastro do cliente fica só para leitura (ou some, sem "contratos.ver")
+function travarContrato() {
+  if (pode('contratos.editar')) return;
+  const ve = pode('contratos.ver'), h = $$('#modal .grid-form > h4').find(x => x.textContent.trim() === 'Contrato');
+  if (!h) return;
+  for (let el = h; el && !el.querySelector('#mc-obs'); el = el.nextElementSibling) {
+    if (!ve) { el.classList.add('hidden'); continue; }
+    $$('input, select, textarea, button', el).forEach(x => { x.disabled = true; });
+  }
+  if (ve) h.insertAdjacentHTML('beforeend', ' <span class="selo">só leitura</span>');
+}
 function ligarContrato() {
   const atualizar = () => {
     const modo = modoContrato();

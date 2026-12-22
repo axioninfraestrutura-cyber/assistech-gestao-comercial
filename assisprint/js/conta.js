@@ -31,6 +31,7 @@ const Conta = {
     if (window.AP_APP || !$('#ap-conta')) return;
     this.desenharTopo();
     $('#cm-docs span').textContent = ehEquipe() ? 'Documentos dos clientes' : 'Meus documentos';
+    $('#cm-docs').classList.toggle('hidden', !(ehCliente() ? pode('portal.documentos') : pode('documentos.ver')));
     if (!ehEquipe() && Est.eu.cliente_id) {
       sb.from('clientes').select('nome').eq('id', Est.eu.cliente_id).maybeSingle().then(r => { Est.empresa = r.data?.nome || ''; $('#cm-empresa').textContent = Est.empresa; });
     }
@@ -60,7 +61,7 @@ const Conta = {
     const eu = Est.eu, cliente = !ehEquipe() && eu.cliente_id;
     const emp = cliente ? chk(await sb.from('clientes').select('nome,cnpj,contato,email,telefone,endereco,modalidade,contrato,dia_fechamento,franquia_pb,franquia_cor').eq('id', eu.cliente_id).maybeSingle()) : null;
     const item = (rot, val) => `<div class="pf-item"><span>${rot}</span><strong>${val ? esc(val) : '<i class="muted">não informado</i>'}</strong></div>`;
-    const papel = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' }[eu.papel];
+    const papel = nomePapel(eu.papel);
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Meus dados</h1><p class="muted">Seus dados de acesso${emp ? ' e os dados da empresa' : ''}.</p></div></div>
       <div class="pf-grade">
@@ -226,7 +227,7 @@ const Documentos = {
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>${eq ? 'Documentos dos clientes' : 'Meus documentos'}</h1>
         <p class="muted">${eq ? 'Contratos, aditivos e outros arquivos que cada cliente vê em “Meus documentos”.' : 'Contratos, aditivos, propostas e outros documentos que a Assistech compartilhou com a sua empresa.'}</p></div>
-        ${eq ? '<div class="ap-acoes"><button class="btn btn-primario" id="dc-novo">+ Anexar documento</button></div>' : ''}</div>
+        ${eq && pode('documentos.editar') ? '<div class="ap-acoes"><button class="btn btn-primario" id="dc-novo">+ Anexar documento</button></div>' : ''}</div>
       <div class="card dc-filtros">
         ${campoBusca({ id: 'dc-busca', valor: this.filtro.busca, placeholder: 'Buscar documento' + (eq ? ' ou cliente' : '') })}
         ${eq ? `<select id="dc-cliente"><option value="">Todos os clientes</option>${clientes.map(c => `<option value="${c.id}"${String(c.id) === String(this.filtro.cliente) ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>` : ''}
@@ -267,7 +268,7 @@ const Documentos = {
       <div class="dc-acoes">
         ${/\.(pdf|jpe?g|png|webp|gif)$/i.test(d.arquivo) ? '<button class="btn btn-sm" data-acao="ver">Visualizar</button>' : ''}
         <button class="btn btn-sm" data-acao="baixar">Baixar</button>
-        ${ehEquipe() ? '<button class="btn btn-sm btn-link-perigo" data-acao="excluir" title="Excluir documento">Excluir</button>' : ''}
+        ${pode('documentos.editar') ? '<button class="btn btn-sm btn-link-perigo" data-acao="excluir" title="Excluir documento">Excluir</button>' : ''}
       </div>
     </article>`;
   },
