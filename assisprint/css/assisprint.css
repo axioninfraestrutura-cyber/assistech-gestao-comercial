@@ -1587,3 +1587,10 @@ body.vf-aberto { overflow: hidden; }
 .cl-inativo td { opacity: .55; }
 #pe-vinc.pe-destaque { border-color: var(--amarelo); box-shadow: 0 0 0 3px var(--amarelo-claro); }
 .ag-confirmar .ag-cf-ativo { width: 130px; padding: 6px 8px; }
+/* Confirmar equipamento de TI: bloco de confirmação no topo do formulário */
+.pe-conf { grid-column: 1 / -1; border: 1px solid var(--amarelo); background: var(--amarelo-claro, #fff4d6); border-radius: 12px; padding: 12px 14px 14px; margin-bottom: 4px; }
+.pe-conf-tit { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; color: var(--titulo); }
+.pe-conf-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; }
+.pe-conf-grid .campo { margin: 0; }
+.pe-sugestao { margin-top: 4px; background: none; border: 0; padding: 0; color: var(--roxo); font: inherit; font-size: 12px; cursor: pointer; text-align: left; text-decoration: underline; }
+@media (max-width: 900px) { .pe-conf-grid { grid-template-columns: 1fr 1fr; } }

@@ -441,7 +441,25 @@ const Parque = (() => {
     if (clientes) $('#pe-cli').addEventListener('change', () => encherFilial('pe-fil', fils, $('#pe-cli').value, null));
     const verLoc = () => $$('.pe-loc').forEach(l => { l.style.display = $('#pe-vinc').value === 'locacao' ? '' : 'none'; });
     $('#pe-vinc').onchange = verLoc; verLoc();
-    if (confirmando) { $('#pe-vinc').classList.add('pe-destaque'); setTimeout(() => $('#pe-vinc')?.focus(), 120); }
+    if (confirmando) {
+      // o que precisa ser confirmado vai para um bloco no topo: Nº do ativo, de quem é, filial e locação
+      const g = $('#modal .grid-form'), bloco = document.createElement('div');
+      bloco.className = 'pe-conf full';
+      bloco.innerHTML = '<div class="pe-conf-tit"><b>Confirmação</b><span class="muted small">Etiqueta do ativo, de quem é e de qual filial. Se for da Assistech, informe o valor mensal da locação.</span></div><div class="pe-conf-grid"></div>';
+      const grade = $('.pe-conf-grid', bloco);
+      [$('#pe-pat').closest('label'), $('#pe-vinc').closest('label'), $('#pe-fil-campo'), ...$$('.pe-loc')].filter(Boolean).forEach(el => grade.appendChild(el));
+      g.prepend(bloco);
+      $('#pe-vinc').classList.add('pe-destaque');
+      // sugere o próximo nº de ativo livre (maior número já usado em impressoras e equipamentos + 1)
+      if (!a.patrimonio) Promise.all([sb.from('ativos').select('patrimonio').not('patrimonio', 'is', null), sb.from('equipamentos').select('numero_ativo').not('numero_ativo', 'is', null)]).then(([r1, r2]) => {
+        const nums = [...(r1.data || []).map(x => x.patrimonio), ...(r2.data || []).map(x => x.numero_ativo)].map(s => String(s || '').trim()).filter(s => /^\d+$/.test(s));
+        if (!nums.length || !$('#pe-pat')) return;
+        const maior = nums.reduce((m, s) => (+s > +m ? s : m)), prox = String(+maior + 1).padStart(maior.length, '0');
+        $('#pe-pat').closest('label').insertAdjacentHTML('beforeend', `<button type="button" class="pe-sugestao" id="pe-sug">Usar o próximo livre: <b>${prox}</b></button>`);
+        $('#pe-sug').onclick = () => { $('#pe-pat').value = prox; $('#pe-sug').remove(); $('#pe-vinc').focus(); };
+      }).catch(() => {});
+      setTimeout(() => $('#pe-pat')?.focus(), 120);
+    }
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
       if (!await confirmar(`Excluir ${nomeAtivo(a)}? O histórico dele também é apagado. Se o agente ainda estiver instalado, o computador volta a aparecer na próxima coleta. Para tirar da lista sem apagar, use a situação "Devolvido".`, { titulo: 'Excluir equipamento', botao: 'Excluir' })) return;
       try { chk(await sb.from('ativos').delete().eq('id', a.id)); fecharModal(); toast('Equipamento excluído'); location.hash = ehEquipe() ? `#/cliente?id=${a.cliente_id}&aba=equipamentos` : '#/parque'; } catch (e) { erro(e); }
