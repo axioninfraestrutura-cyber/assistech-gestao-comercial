@@ -1594,3 +1594,130 @@ body.vf-aberto { overflow: hidden; }
 .pe-conf-grid .campo { margin: 0; }
 .pe-sugestao { margin-top: 4px; background: none; border: 0; padding: 0; color: var(--roxo); font: inherit; font-size: 12px; cursor: pointer; text-align: left; text-decoration: underline; }
 @media (max-width: 900px) { .pe-conf-grid { grid-template-columns: 1fr 1fr; } }
+
+/* =====================================================================
+   App dos técnicos — casca nova: topo, barra lateral, menu de baixo, termo de uso
+   ===================================================================== */
+.ap-app svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* topo */
+.ap-app .ap-topo { height: auto; min-height: 58px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; flex-wrap: nowrap;
+  background: radial-gradient(circle at 100% 0, rgba(0,174,239,.35) 0, transparent 45%), linear-gradient(120deg, #17135e, #2b1fb0); }
+.ap-app .ap-marca { display: inline-flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; margin-left: -2px; border-radius: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ap-app .ap-marca:active { background: rgba(255,255,255,.12); }
+.ap-app .ap-marca span { display: inline; font-size: 1.12rem; }
+.ap-app .ap-marca img { height: 24px; }
+.ap-marca-menu { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgba(255,255,255,.12); }
+.ap-marca-menu svg { width: 20px; height: 20px; }
+.ap-app .ap-usuario { margin-left: auto; gap: 8px; }
+.ap-app .ap-sino, .ap-app .ap-sair, .ap-app .ap-quem, .ap-app .ap-usuario .btn-tema { display: none; }
+.ap-avatar { display: none; }
+.ap-app .ap-avatar { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(255,255,255,.14); color: #fff; font: 700 .9rem var(--fonte); letter-spacing: .5px; padding: 0; cursor: pointer; }
+.ap-app .ap-avatar:active { background: rgba(255,255,255,.28); }
+
+/* menu de baixo */
+.ap-app .ap-menu.ap-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; order: 0; display: flex; justify-content: space-around; align-items: stretch; gap: 0; overflow: visible;
+  padding: 6px 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); background: var(--superficie); border-top: 1px solid var(--borda); box-shadow: 0 -6px 20px rgba(20,18,90,.08); }
+.ap-app .ap-nav a { position: relative; flex: 1; max-width: 140px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 4px; border-radius: 12px; background: none;
+  color: var(--muted); font: 600 .72rem var(--fonte); text-decoration: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+.ap-app .ap-nav a svg { width: 24px; height: 24px; transition: transform .15s ease; }
+.ap-app .ap-nav a.ativo { color: var(--roxo); background: none; }
+.ap-app .ap-nav a.ativo::before { content: ''; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--roxo); }
+.ap-app .ap-nav a.ativo svg { transform: translateY(-1px); stroke-width: 2.3; }
+.ap-app .ap-nav a:active svg { transform: scale(.9); }
+.ap-app .ap-nav .ap-nav-novo { color: var(--roxo); }
+.ap-app .ap-nav .ap-nav-novo svg { width: 42px; height: 42px; padding: 9px; margin-top: -18px; border-radius: 50%; background: linear-gradient(135deg, var(--roxo), #2b1fb0); color: #fff; stroke-width: 2.6; box-shadow: 0 6px 16px rgba(74,31,224,.35); border: 3px solid var(--superficie); box-sizing: content-box; }
+.ap-app .ap-nav .ap-nav-novo.ativo::before { display: none; }
+.ap-nav-selo { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #ef4444; color: #fff; font: 700 11px/18px var(--fonte); text-align: center; box-shadow: 0 0 0 2px var(--superficie); }
+.ap-nav-selo:empty { display: none; }
+.ap-app .ap-vista { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+body.ap-app[data-tela="novo"] .ap-nav { display: none; }
+body.ap-app[data-tela="novo"] .ap-vista { padding-bottom: 24px; }
+
+/* barra lateral */
+.ap-gaveta { position: fixed; inset: 0; z-index: 70; visibility: hidden; pointer-events: none; }
+.ap-gaveta.aberta { visibility: visible; pointer-events: auto; }
+.gv-fundo { position: absolute; inset: 0; background: rgba(10,8,40,.5); opacity: 0; transition: opacity .25s ease; }
+.ap-gaveta.aberta .gv-fundo { opacity: 1; }
+.gv-painel { position: absolute; top: 0; bottom: 0; left: 0; width: min(86vw, 340px); display: flex; flex-direction: column; overflow-y: auto; background: var(--superficie); box-shadow: 8px 0 30px rgba(10,8,40,.3);
+  transform: translateX(-102%); transition: transform .28s cubic-bezier(.2,.8,.2,1); border-radius: 0 20px 20px 0; }
+.ap-gaveta.aberta .gv-painel { transform: none; }
+.gv-topo { position: relative; padding: 18px 18px 16px; padding-top: max(18px, env(safe-area-inset-top)); color: #fff;
+  background: radial-gradient(circle at 90% 0, rgba(0,174,239,.45) 0, transparent 50%), linear-gradient(150deg, #2b1fb0, #17135e); }
+.gv-logo { height: 30px; display: block; margin-bottom: 18px; }
+.gv-x { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 10px; width: 40px; height: 40px; border: 0; border-radius: 12px; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; }
+.gv-x svg { width: 20px; height: 20px; }
+.gv-perfil { display: flex; align-items: center; gap: 14px; }
+.gv-avatar { flex: none; display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: rgba(255,255,255,.16); border: 2px solid rgba(255,255,255,.45); font: 700 1.25rem var(--fonte); letter-spacing: .5px; }
+.gv-quem { display: grid; gap: 2px; min-width: 0; }
+.gv-quem strong { font-size: 1.08rem; line-height: 1.25; }
+.gv-quem small { font-size: .8rem; opacity: .85; }
+.gv-quem small:first-of-type { justify-self: start; padding: 1px 9px; border-radius: 999px; background: rgba(111,214,255,.22); color: #bfeeff; font-weight: 700; opacity: 1; }
+.gv-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-numeros { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.gv-numeros div { padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.1); display: grid; gap: 1px; }
+.gv-numeros b { font-size: 1.35rem; line-height: 1.1; }
+.gv-numeros span { font-size: .74rem; opacity: .8; }
+.gv-links { display: grid; gap: 2px; padding: 10px 10px 6px; }
+.gv-links a, .gv-links button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: none; color: var(--texto);
+  font: 600 .97rem var(--fonte); text-decoration: none; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; position: relative; }
+.gv-links a:active, .gv-links button:active { background: var(--hover); }
+.gv-links svg { width: 22px; height: 22px; color: var(--roxo); flex: none; }
+.gv-links span { flex: 1; }
+.gv-links .ap-nav-selo { position: static; box-shadow: none; }
+.gv-links hr { border: 0; border-top: 1px solid var(--borda); margin: 6px 8px; }
+.gv-chave { width: 42px; height: 24px; border-radius: 999px; background: var(--borda); position: relative; transition: background-color .2s; flex: none; }
+.gv-chave::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+[aria-checked="true"] > .gv-chave { background: var(--roxo); }
+[aria-checked="true"] > .gv-chave::after { transform: translateX(18px); }
+.gv-rodape { margin-top: auto; padding: 12px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--borda); display: grid; gap: 14px; }
+.ap-app .gv-sair { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; color: var(--vermelho); border-color: color-mix(in srgb, var(--vermelho) 40%, transparent); background: var(--vermelho-claro); }
+.gv-sair svg { width: 20px; height: 20px; }
+.gv-versao { display: grid; gap: 2px; text-align: center; font-size: .76rem; color: var(--muted); }
+.gv-versao b { color: var(--titulo); font-size: .84rem; }
+body.gv-travar { overflow: hidden; }
+
+/* lista de chamados */
+.ap-app .app-cab-ola { align-items: flex-end; }
+.app-ola { display: block; color: var(--muted); font-size: .92rem; font-weight: 500; margin-bottom: 2px; }
+.ap-app .app-cab h1 { font-size: 1.55rem; letter-spacing: -.4px; }
+.ap-app .app-cab .btn-primario { min-height: 42px; padding: 0 14px; border-radius: 12px; }
+.app-resumo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 14px; }
+.app-resumo:empty { display: none; }
+.app-resumo button { display: grid; gap: 2px; justify-items: start; padding: 12px; border: 1px solid var(--borda); border-radius: 14px; background: var(--superficie); box-shadow: var(--sombra); text-align: left; cursor: pointer; position: relative; overflow: hidden; }
+.app-resumo button::after { content: ''; position: absolute; right: -14px; top: -14px; width: 44px; height: 44px; border-radius: 50%; background: currentColor; opacity: .08; }
+.app-resumo b { font-size: 1.55rem; line-height: 1.05; font-weight: 800; }
+.app-resumo span { font-size: .74rem; color: var(--muted); font-weight: 600; line-height: 1.2; }
+.app-resumo .rs-ag { color: var(--vermelho); } .app-resumo .rs-at { color: #d97706; } .app-resumo .rs-ok { color: #059669; }
+.app-resumo button:active { transform: scale(.97); }
+.ap-app .app-busca { padding-left: 44px; background: var(--superficie) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a89a6' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E") no-repeat 14px center / 20px; }
+.ap-app .app-card { padding: 14px 16px 14px 18px; border-radius: 18px; }
+.ap-app .app-card-topo { gap: 8px; margin-bottom: 6px; }
+.app-quando { margin-left: auto; color: var(--muted); font-size: .8rem; font-weight: 500; }
+.ap-app .app-empresa { font-size: 1.06rem; }
+.app-linha-tipo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.app-linha-tipo .app-tipo { margin: 0; padding: 3px 10px; border-radius: 8px; background: var(--roxo-claro); color: var(--roxo); font-size: .82rem; font-weight: 700; }
+.app-equip { font-size: .86rem; color: var(--muted); }
+.ap-app .app-desc { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fundo); font-size: .93rem; -webkit-line-clamp: 2; }
+.app-rodape-card { display: flex; flex-wrap: wrap; gap: 4px 0; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--borda); font-size: .84rem; color: var(--muted); }
+.app-rodape-card > span + span::before { content: '·'; margin: 0 8px; }
+.app-rodape-card b { color: var(--texto); font-weight: 600; }
+.ap-app .app-botoes { margin-top: 12px; }
+
+/* termo de uso */
+.ap-app .modal-termo .modal-corpo { padding-top: 6px; }
+.termo { max-width: 680px; margin: 0 auto; line-height: 1.55; font-size: .95rem; color: var(--texto); }
+.termo h4 { margin: 18px 0 4px; font-size: 1rem; color: var(--titulo); }
+.termo p { margin: 0 0 6px; }
+.termo-sub { color: var(--muted); font-size: .86rem; }
+.termo-aviso { margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; background: var(--roxo-claro); color: var(--roxo); font-weight: 600; }
+.termo-ok { margin-top: 18px !important; color: #059669; font-weight: 700; }
+.app-abas .app-qtd { display: inline-grid; place-items: center; flex-direction: row; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px; border: 0; border-radius: 999px; background: var(--roxo-claro); color: var(--roxo); font-size: .72rem; font-weight: 700; opacity: 1; vertical-align: 1px; }
+.app-abas .app-qtd:empty { display: none; }
+.app-abas button.ativa .app-qtd { background: rgba(255,255,255,.25); color: #fff; }
+.ap-app .app-abas button { font-size: .88rem; padding: 0 4px; }
+.ap-app .toasts { z-index: 75; bottom: calc(88px + env(safe-area-inset-bottom)); }
+body.ap-app[data-tela="novo"] .toasts { bottom: calc(96px + env(safe-area-inset-bottom)); }
+.ap-app .app-card.eqf-ok::before { background: var(--verde); }
+.ap-app .app-card.eqf-alerta::before { background: var(--amarelo); }
+.ap-app .app-card.eqf-off::before { background: var(--vermelho); }
+.ap-app .app-card.eqf-neutro::before { background: var(--borda); }

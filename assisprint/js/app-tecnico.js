@@ -4,8 +4,11 @@
 // - Abrir chamado em tela cheia (empresa → impressora → tipo → toner → contato → fotos).
 // - Equipamentos com busca por ativo, modelo, série, IP, setor ou empresa.
 
+const saudacao = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
+const juntarUnicos = l => l.filter((x, i) => x && l.findIndex(y => String(y).toLowerCase() === String(x).toLowerCase()) === i);
+
 const AppTec = {
-  dados: null,          // { chs, eqs, clis, sups, quando }
+  dados: null,         // { chs, eqs, clis, sups, quando }
   carregando: null,
 
   // Busca tudo de uma vez (4 consultas em paralelo). Com cache novo (< 20 s) e sem "forcar", não vai ao servidor.
@@ -47,7 +50,8 @@ const AppTec = {
     const abas = ehTecnico() ? [['abertos', 'Para atender'], ['Concluído', 'Finalizados'], ['todos', 'Todos']] : [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
     const filtrosAtivos = !!(st.tipo || st.cli);
     vista().innerHTML = `
-      <div class="app-cab"><h1>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</h1>${ehTecnico() ? '' : '<a class="btn btn-primario" href="#/novo">Abrir chamado</a>'}</div>
+      <div class="app-cab app-cab-ola"><div><small class="app-ola">${saudacao()}, ${esc((Est.eu?.nome || '').split(' ')[0])}</small><h1>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</h1></div>${ehTecnico() ? '' : '<a class="btn btn-primario" href="#/novo">+ Abrir chamado</a>'}</div>
+      <div class="app-resumo" id="app-resumo"></div>
       <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
       <div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${st.aba === v ? 'ativa' : ''}">${t}<span class="app-qtd" data-qtd="${v}"></span></button>`).join('')}</div>
       <details class="app-filtros"${filtrosAtivos ? ' open' : ''}><summary>Filtros</summary>
@@ -75,6 +79,7 @@ const AppTec = {
       const card = ev.target.closest('.app-card'); if (card) location.hash = '#/chamado?id=' + card.dataset.ch;
     };
     this.redesenhar = () => { if (document.getElementById('app-cartoes')) this.cartoesChamados(st); };
+    $('#app-resumo').onclick = ev => { const b = ev.target.closest('[data-ir-aba]'); if (b) $(`[data-aba="${b.dataset.irAba}"]`)?.click(); };
     this.cartoesChamados(st, true);
   },
   cartoesChamados(st, primeira = false) {
@@ -95,19 +100,26 @@ const AppTec = {
     const rotStatus = s => s === 'Concluído' ? 'Finalizado' : s === 'Aberto' ? 'Aguardando' : s;
     const resumo = c => { const t = tonersDo(c); if (!t) return esc(c.tipo);
       return `Toner · ${Object.entries(t.porCor).map(([k, n]) => `${n} ${k === 'nao_informado' ? 'sem cor informada' : nomeCor(k).toLowerCase()}`).join(', ')}`; };
-    const hoje = new Date().toDateString();
+    // resumo do dia (com os mesmos filtros de tipo e empresa)
+    const hoje = new Date().toDateString(), vis = chs.filter(filtrar);
+    const nAg = vis.filter(c => c.status === 'Aberto').length, nAt = vis.filter(c => c.status === 'Em atendimento').length;
+    const nHoje = vis.filter(c => c.status === 'Concluído' && new Date(c.concluido_em || c.updated_at || 0).toDateString() === hoje).length;
+    $('#app-resumo').innerHTML = `<button type="button" class="rs-ag" data-ir-aba="abertos"><b>${nAg}</b><span>Aguardando</span></button>
+      <button type="button" class="rs-at" data-ir-aba="abertos"><b>${nAt}</b><span>Em atendimento</span></button>
+      <button type="button" class="rs-ok" data-ir-aba="Concluído"><b>${nHoje}</b><span>Finalizados hoje</span></button>`;
     const quando = d => { const x = new Date(d), h = x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       return (x.toDateString() === hoje ? 'Hoje' : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ', ' + h; };
     const html = lista.slice(0, 150).map(c => { const e = eqMap[c.equipamento_id], at = atMap[c.ativo_id];
+      const equip = at ? juntarUnicos([nomeAtivo(at), at.patrimonio && 'Ativo ' + at.patrimonio, at.setor]) : e ? juntarUnicos([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor]) : [];
+      const contato = c.contato_nome || c.solicitante;
       return `<article class="app-card st-${STATUS_CHAMADO.indexOf(c.status)}${c.id === numBusca ? ' achado' : ''}" data-ch="${c.id}">
-        <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
+        <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-quando">${quando(c.created_at)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
         <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
-        <div class="app-tipo">${resumo(c)}</div>
-        ${at ? `<div class="app-info">${esc([nomeAtivo(at), at.patrimonio && 'Ativo ' + at.patrimonio, at.setor].filter(Boolean).join(' · '))}</div>`
-          : e ? `<div class="app-info">${esc([nomeEquip(e), e.numero_ativo && 'Ativo ' + e.numero_ativo, e.setor].filter(Boolean).join(' · '))}</div>` : ''}
+        <div class="app-linha-tipo"><span class="app-tipo">${resumo(c)}</span>${equip.length ? `<span class="app-equip">${esc(equip.join(' · '))}</span>` : ''}</div>
         ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
-        <div class="app-info">${quando(c.created_at)}${c.contato_nome || c.solicitante ? ' · ' + esc(c.contato_nome || c.solicitante) : ''}${c.fotos?.length ? ` · ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}` : ''}</div>
-        ${c.atendente_nome && c.status !== 'Aberto' ? `<div class="app-info">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
+        ${contato || c.fotos?.length || (c.atendente_nome && c.status !== 'Aberto') ? `<div class="app-rodape-card">
+          ${contato ? `<span>${esc(contato)}</span>` : ''}${c.fotos?.length ? `<span>${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}</span>` : ''}
+          ${c.atendente_nome && c.status !== 'Aberto' ? `<span class="app-tec">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></span>` : ''}</div>` : ''}
         ${c.status !== 'Concluído' || c.contato_whatsapp ? `<div class="app-botoes">
           ${c.status === 'Aberto' ? `<button class="btn btn-primario" data-atender="${c.id}">Atender</button>` : c.status === 'Em atendimento' ? `<button class="btn btn-sucesso" data-finalizar="${c.id}">Finalizar</button>` : ''}
           ${c.contato_whatsapp ? `<a class="btn" href="${whatsChamado(c.contato_whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>` : c.contato_telefone ? `<a class="btn" href="tel:${digitosFmt(c.contato_telefone)}">Ligar</a>` : ''}
@@ -175,7 +187,7 @@ const AppTec = {
     const alvo = $('#app-cartoes');
     alvo.classList.toggle('entrando', primeira);
     alvo.innerHTML = lista.slice(0, 200).map(a => { const s = Parque.agora(a), pai = a._pai;
-      return `<article class="app-card app-eq app-at" data-at="${a.id}">
+      return `<article class="app-card app-eq app-at eqf-${{ uso: 'ok', on: 'ok', livre: 'ok', off: 'off' }[s.k] || 'neutro'}" data-at="${a.id}">
         <div class="app-card-topo"><span class="app-num">${a.patrimonio ? 'Ativo ' + esc(a.patrimonio) : 'Sem nº de ativo'}</span><span class="pq-st pq-st-${s.k}"><i></i>${esc(s.t)}</span></div>
         <div class="app-empresa app-at-nome">${Parque.ico(a.tipo)}<span>${esc(nomeAtivo(a))}</span></div>
         <div class="app-tipo">${esc(cliMap[a.cliente_id]?.nome || '')}</div>
@@ -194,11 +206,11 @@ const AppTec = {
     $('#app-contagem').textContent = `${lista.length} impressora${lista.length === 1 ? '' : 's'}`;
     const alvo = $('#app-cartoes');
     alvo.classList.toggle('entrando', primeira);
-    alvo.innerHTML = lista.slice(0, 200).map(e => `<article class="app-card app-eq" data-eq="${e.id}">
+    alvo.innerHTML = lista.slice(0, 200).map(e => `<article class="app-card app-eq eqf-${{ ok: 'ok', erro: 'off', offline: 'off', semcom: 'off', desconhecido: 'neutro' }[statusReal(e)] || 'alerta'}" data-eq="${e.id}">
         <div class="app-card-topo"><span class="app-num">${e.numero_ativo ? 'Ativo ' + esc(e.numero_ativo) : 'Sem nº de ativo'}</span>${seloStatus(e)}</div>
         <div class="app-empresa">${esc(nomeEquip(e))}</div>
         <div class="app-tipo">${esc(cliMap[e.cliente_id]?.nome || '')}</div>
-        <div class="app-info">${esc([e.setor, e.serie && 'Série ' + e.serie, e.ip].filter(Boolean).join(' · ') || '—')}</div>
+        <div class="app-info">${esc(juntarUnicos([nomeEquip(e), e.setor, e.serie && 'Série ' + e.serie, e.ip]).slice(1).join(' · ') || '—')}</div>
         ${(supPor[e.id] || []).some(s => s.cor) ? `<div class="app-eq-toner">${tonersCompactos(supPor[e.id])}</div>` : ''}
         <div class="app-info">${e.contador_total != null ? fmtNum(e.contador_total) + ' páginas' : 'Sem leitura'}${e.ultima_leitura_em ? ' · lido ' + relativo(e.ultima_leitura_em) : ''}${abertos.has(e.id) ? ' · <b>chamado em aberto</b>' : ''}</div>
         ${ehTecnico() ? '' : `<div class="app-botoes"><a class="btn" href="#/novo?cli=${e.cliente_id}&eq=${e.id}">Abrir chamado</a></div>`}
@@ -502,4 +514,167 @@ if (window.AP_APP) {
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') Avisos.sair(); });
   // volta ao app (tela desbloqueada): confere se chegou algo enquanto o tempo real estava parado
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Est.usuario) { Avisos.carregar().catch(() => {}); Avisos.registrarAparelho(Est.usuario.id).catch(() => {}); } });
+}
+
+// ============================== Casca do app ==============================
+// Barra lateral (toque no logo): perfil, atalhos, modo escuro, termo de uso, sair e versão.
+// Menu fixo embaixo (Chamados, Equipamentos, Notificações) e o termo de uso aceito no primeiro acesso.
+const TERMO_VERSAO = '2026-12';
+const ICO = {
+  chamados: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/></svg>',
+  equip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>',
+  sino: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  mais: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  lua: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+  girar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+  sair: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/></svg>',
+  fechar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
+};
+
+const Casca = {
+  aberta: false,
+  versaoApk: () => (navigator.userAgent.match(/AssisPrintApp\/([\d.]+)/) || [])[1] || '',
+  // data da última atualização das telas (vem do ?v= do arquivo)
+  versaoWeb() {
+    const s = document.querySelector('script[src*="app-tecnico.js"]')?.getAttribute('src') || '', m = s.match(/v=(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` às ${m[4]}:${m[5] || '00'}` : ''}` : '';
+  },
+  iniciais: n => String(n || '?').trim().split(/\s+/).filter(Boolean).filter((p, i, l) => i === 0 || i === l.length - 1).map(p => p[0]).join('').toUpperCase(),
+  papel: () => ({ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Técnico terceirizado' })[Est.eu?.papel] || '',
+
+  montar() {
+    const eu = Est.eu; if (!eu) return;
+    const app = document.getElementById('app');
+    // topo: logo abre a barra lateral; à direita, as iniciais (também abrem)
+    const marca = app.querySelector('.ap-marca');
+    marca.setAttribute('role', 'button'); marca.setAttribute('aria-label', 'Abrir menu');
+    if (!marca.querySelector('.ap-marca-menu')) marca.insertAdjacentHTML('afterbegin', `<i class="ap-marca-menu">${ICO.menu}</i>`);
+    marca.onclick = ev => { ev.preventDefault(); this.abrir(); };
+    let av = document.getElementById('ap-avatar');
+    if (!av) { app.querySelector('.ap-usuario').insertAdjacentHTML('beforeend', '<button class="ap-avatar" id="ap-avatar" aria-label="Perfil"></button>'); av = document.getElementById('ap-avatar'); }
+    av.textContent = this.iniciais(eu.nome); av.onclick = () => this.abrir();
+    // menu de baixo
+    const menu = document.getElementById('ap-menu');
+    if (menu.parentElement !== app) app.appendChild(menu);
+    menu.className = 'ap-menu ap-nav';
+    menu.innerHTML = [['chamados', ehTecnico() ? 'Meus chamados' : 'Chamados', ICO.chamados], ...(ehTecnico() ? [] : [['novo', 'Abrir', ICO.mais]]),
+      ['equipamentos', 'Equipamentos', ICO.equip], ['avisos', 'Notificações', ICO.sino]]
+      .map(([r, t, i]) => `<a href="#/${r}" data-rota="${r}"${r === 'novo' ? ' class="ap-nav-novo"' : ''}>${i}<span>${t}</span>${r === 'avisos' ? '<b class="ap-nav-selo"></b>' : ''}</a>`).join('');
+    Avisos.selo();
+    this.desenhar();
+    this.marcarTela();
+    if (!this.ligado) {
+      this.ligado = true;
+      window.addEventListener('hashchange', () => this.marcarTela());
+      window.addEventListener('popstate', () => { if (this.aberta && !history.state?.apGaveta) this.fechar(true); });
+    }
+    // termo de uso: aceite no primeiro acesso (por pessoa, neste aparelho)
+    if (localStorage.getItem('ap_termo_' + eu.user_id) !== TERMO_VERSAO) setTimeout(() => this.termo(true), 500);
+  },
+  marcarTela() { document.body.dataset.tela = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'chamados'; },
+
+  desenhar() {
+    const eu = Est.eu, d = AppTec.dados, meu = Est.usuario?.id, mes = new Date().toISOString().slice(0, 7);
+    const comigo = d ? d.chs.filter(c => c.atendente_id === meu && c.status === 'Em atendimento').length : null;
+    const feitos = d ? d.chs.filter(c => c.atendente_id === meu && c.status === 'Concluído' && String(c.concluido_em || c.updated_at || '').slice(0, 7) === mes).length : null;
+    const apk = this.versaoApk(), web = this.versaoWeb(), escuro = document.documentElement.dataset.tema === 'escuro';
+    const logo = (document.querySelector('.ap-marca img')?.getAttribute('src') || '../../assets/simbolo-branco.png').replace('simbolo-branco', 'logo-branco');
+    let g = document.getElementById('ap-gaveta');
+    if (!g) { document.body.insertAdjacentHTML('beforeend', '<div id="ap-gaveta" class="ap-gaveta" aria-hidden="true"><div class="gv-fundo" data-gv-fechar></div><aside class="gv-painel" role="dialog" aria-label="Menu"></aside></div>'); g = document.getElementById('ap-gaveta'); }
+    g.querySelector('.gv-painel').innerHTML = `
+      <div class="gv-topo">
+        <img src="${esc(logo)}" alt="Assistech" class="gv-logo">
+        <button class="gv-x" data-gv-fechar aria-label="Fechar menu">${ICO.fechar}</button>
+        <div class="gv-perfil">
+          <span class="gv-avatar">${esc(this.iniciais(eu.nome))}</span>
+          <div class="gv-quem"><strong>${esc(eu.nome)}</strong><small>${esc(this.papel())}</small><small class="gv-email">${esc(eu.email || Est.usuario?.email || '')}</small></div>
+        </div>
+        ${d ? `<div class="gv-numeros"><div><b>${comigo}</b><span>em atendimento</span></div><div><b>${feitos}</b><span>finalizados no mês</span></div></div>` : ''}
+      </div>
+      <nav class="gv-links">
+        <a href="#/chamados" data-gv-ir>${ICO.chamados}<span>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</span></a>
+        ${ehTecnico() ? '' : `<a href="#/novo" data-gv-ir>${ICO.mais}<span>Abrir chamado</span></a>`}
+        <a href="#/equipamentos" data-gv-ir>${ICO.equip}<span>Equipamentos</span></a>
+        <a href="#/avisos" data-gv-ir>${ICO.sino}<span>Notificações</span><b class="ap-nav-selo"></b></a>
+        <hr>
+        <button type="button" id="gv-tema" role="switch" aria-checked="${escuro}">${ICO.lua}<span>Modo escuro</span><i class="gv-chave"></i></button>
+        <button type="button" id="gv-sincronizar">${ICO.girar}<span>Atualizar dados agora</span></button>
+        <button type="button" id="gv-termo">${ICO.doc}<span>Termo de uso</span></button>
+      </nav>
+      <div class="gv-rodape">
+        <button type="button" class="btn gv-sair" id="gv-sair">${ICO.sair}<span>Sair da conta</span></button>
+        <div class="gv-versao">
+          <b>AssisPrint Técnicos</b>
+          <span>${apk ? 'Versão ' + esc(apk) : 'Versão web'}${web ? ' · atualizado em ' + esc(web) : ''}</span>
+          <span>© ${new Date().getFullYear()} Assistech Outsourcing de TI</span>
+        </div>
+      </div>`;
+    Avisos.selo();
+    $$('[data-gv-fechar]', g).forEach(b => b.onclick = () => this.fechar());
+    $$('[data-gv-ir]', g).forEach(a => a.onclick = ev => { ev.preventDefault(); const h = a.getAttribute('href'); this.fechar(); setTimeout(() => { location.hash = h; }, 60); });
+    $('#gv-tema').onclick = () => { Tema.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro'); $('#gv-tema').setAttribute('aria-checked', document.documentElement.dataset.tema === 'escuro'); };
+    $('#gv-sincronizar').onclick = async ev => { const b = ev.currentTarget; b.disabled = true; try { await AppTec.carregar(true); AppTec.redesenhar?.(); this.desenhar(); toast('Dados atualizados'); } catch (e) { erro(e); b.disabled = false; } };
+    $('#gv-termo').onclick = () => { this.fechar(); setTimeout(() => this.termo(), 60); };
+    $('#gv-sair').onclick = async () => { if (!await confirmar('Sair da sua conta neste aparelho?', { titulo: 'Sair', botao: 'Sair' })) return; this.fechar(); document.getElementById('ap-sair').click(); };
+    // arrastar para a esquerda fecha
+    const p = g.querySelector('.gv-painel'); let x0 = null;
+    p.ontouchstart = ev => { x0 = ev.touches[0].clientX; };
+    p.ontouchmove = ev => { if (x0 == null) return; const dx = Math.min(0, ev.touches[0].clientX - x0); p.style.transform = `translateX(${dx}px)`; p.style.transition = 'none'; };
+    p.ontouchend = ev => { if (x0 == null) return; const dx = ev.changedTouches[0].clientX - x0; x0 = null; p.style.transform = ''; p.style.transition = ''; if (dx < -70) this.fechar(); };
+  },
+  abrir() {
+    if (this.aberta) return;
+    this.desenhar();
+    const g = document.getElementById('ap-gaveta');
+    g.classList.add('aberta'); g.setAttribute('aria-hidden', 'false'); document.body.classList.add('gv-travar');
+    this.aberta = true; history.pushState({ apGaveta: 1 }, '');
+  },
+  fechar(peloVoltar = false) {
+    if (!this.aberta) return;
+    const g = document.getElementById('ap-gaveta');
+    g.classList.remove('aberta'); g.setAttribute('aria-hidden', 'true'); document.body.classList.remove('gv-travar');
+    this.aberta = false; if (!peloVoltar && history.state?.apGaveta) history.back();
+  },
+
+  // ---------- Termo de uso ----------
+  termo(aceitar = false) {
+    const uid = Est.eu?.user_id;
+    const html = `<article class="termo">
+      <p class="termo-sub">Aplicativo <b>AssisPrint Técnicos</b> · Assistech Outsourcing de TI<br>Versão do termo: dezembro de 2026</p>
+      ${aceitar ? '<div class="termo-aviso">Antes de continuar, leia e aceite as regras de uso do aplicativo.</div>' : ''}
+      <h4>1. Para que serve o aplicativo</h4>
+      <p>O AssisPrint Técnicos é a ferramenta de trabalho da equipe técnica da Assistech para receber, atender, registrar e finalizar chamados dos clientes, consultar impressoras, computadores e demais equipamentos, e receber avisos sobre os atendimentos.</p>
+      <h4>2. Acesso pessoal</h4>
+      <p>O login é pessoal e intransferível. Não compartilhe sua senha nem deixe o aplicativo aberto em aparelho de outra pessoa. Tudo o que é feito com o seu acesso fica registrado no seu nome (atendimentos, andamentos, fotos e finalizações).</p>
+      <h4>3. Uso permitido</h4>
+      <p>Use o aplicativo apenas para os atendimentos da Assistech. Registre informações verdadeiras: horário, o que foi feito, peças e suprimentos trocados. Não é permitido usar os dados do aplicativo para outros fins, copiá-los ou repassá-los a terceiros.</p>
+      <h4>4. Dados dos clientes e sigilo</h4>
+      <p>Nomes, endereços, telefones, equipamentos e chamados dos clientes são confidenciais e tratados conforme a Lei Geral de Proteção de Dados (Lei nº 13.709/2018). Acesse somente o necessário para o atendimento e não divulgue essas informações, nem depois de encerrado o seu vínculo com a Assistech.</p>
+      <h4>5. Fotos e registros</h4>
+      <p>As fotos anexadas aos chamados servem para comprovar o atendimento e ficam visíveis para a Assistech e para o cliente. Fotografe apenas o equipamento e o serviço. Evite pessoas, documentos, telas com informações do cliente ou qualquer conteúdo sigiloso.</p>
+      <h4>6. Permissões do aparelho</h4>
+      <p>O aplicativo usa a internet, a câmera e a galeria (para fotos dos chamados) e as notificações (para avisar sobre chamados novos ou atualizados). Para receber avisos com o aplicativo fechado, o aparelho recebe um código próprio, que não é a sua senha e é apagado quando você sai da conta.</p>
+      <h4>7. Atualizações</h4>
+      <p>O aplicativo é atualizado pela Assistech para corrigir problemas e trazer melhorias. Algumas atualizações acontecem sozinhas; outras pedem a instalação de uma nova versão. Mantenha sempre a versão mais recente.</p>
+      <h4>8. Responsabilidades</h4>
+      <p>Você é responsável pelo uso do seu acesso e pelas informações que registra. O mau uso, o compartilhamento de dados de clientes ou o descumprimento deste termo podem levar ao bloqueio do acesso, sem prejuízo das demais medidas cabíveis.</p>
+      <h4>9. Fim do acesso</h4>
+      <p>O acesso pode ser suspenso ou encerrado pela Assistech a qualquer momento, por exemplo ao término do contrato ou da prestação de serviço. Ao sair da conta, os dados guardados no aparelho são apagados.</p>
+      <h4>10. Dúvidas</h4>
+      <p>Em caso de dúvida sobre este termo, sobre os seus dados ou para relatar um problema de segurança (como perda do celular), fale com o administrador do sistema na Assistech.</p>
+      ${!aceitar && uid && localStorage.getItem('ap_termo_' + uid) === TERMO_VERSAO ? '<p class="termo-ok">✓ Você aceitou este termo neste aparelho.</p>' : ''}
+    </article>`;
+    abrirModal('Termo de uso', html, aceitar ? { salvar: 'Li e aceito', onSalvar: () => { localStorage.setItem('ap_termo_' + uid, TERMO_VERSAO); toast('Termo de uso aceito'); } } : {});
+    $('#modal').classList.add('modal-termo');
+  },
+};
+
+if (window.AP_APP) {
+  const tempoRealCasca = App.tempoReal.bind(App);
+  App.tempoReal = function () { tempoRealCasca(); Casca.montar(); };
+  // o selo de notificações também aparece no menu de baixo e na barra lateral
+  const seloOrig = Avisos.selo.bind(Avisos);
+  Avisos.selo = function () { seloOrig(); const n = this.naoLidas(); $$('.ap-nav-selo').forEach(b => { b.textContent = n > 99 ? '99+' : n || ''; }); };
 }
