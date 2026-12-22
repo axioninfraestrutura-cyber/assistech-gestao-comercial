@@ -1032,6 +1032,7 @@ const Equipe = {
           <details class="ag-mais"><summary>Instalação em vários computadores (sem perguntas)</summary>
             <p class="small">No Prompt de Comando como administrador, ou por GPO/ferramenta de acesso remoto:</p>
             <code class="ag-cmd">AssisPrint-Agente.exe /silencioso /aceitar /chave AP-XXXX-XXXX-XXXX /impressoras nao</code>
+            <p class="small">O que coletar: <code>/computador sim|nao</code> (informações deste computador) e <code>/impressoras sim|nao</code> (impressoras da rede). Ao menos um deve ficar em <code>sim</code>.</p>
             <p class="small"><code>/aceitar</code> aceita o termo de uso e privacidade em nome da empresa (o texto pode ser salvo com <code>AssisPrint-Agente.exe /termo</code>).</p>
             <p class="small">Impressoras em outra rede/VLAN: <code>/faixas 10.0.5.1-254</code>. Para desinstalar: <b>Aplicativos instalados</b> do Windows, ou o instalador com <code>/remover</code> (pede a chave).</p></details>
         </div>

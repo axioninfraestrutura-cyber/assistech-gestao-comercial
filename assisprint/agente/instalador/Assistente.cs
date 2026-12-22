@@ -21,7 +21,7 @@ class Assistente : Form
     const int W = 560, H = 460, M = 40, LARG = W - 2 * M;   // área de conteúdo e margens
 
     public int Codigo = 1;
-    readonly bool remover; readonly string faixas, impressorasArg;
+    readonly bool remover; readonly string faixas, impressorasArg, computadorArg;
     readonly string[] passos; readonly List<Panel> paginas = new List<Panel>();
     int atual; bool ocupado, terminou;
     Panel lateral, conteudo, rodape; Button btVoltar, btAvancar, btCancelar;
@@ -33,13 +33,13 @@ class Assistente : Form
 
     // páginas e controles
     Panel pgBoas, pgTermo, pgChave, pgOpcoes, pgProgresso, pgFim;
-    CheckBox ckLi, ckAut, ckMostrar, ckImpressoras;
+    CheckBox ckLi, ckAut, ckMostrar, ckImpressoras, ckComputador;
     TextBox txChave, txLog; Label lbChaveSt, lbCliente, lbOutro, lbEtapa, lbFimTit, lbFimTxt; LinkLabel lkLog;
     RichTextBox rtTermo; ProgressBar barra; int fimTipo;   // 1 ok, 2 aviso, 3 erro
 
-    public Assistente(bool remover, string chave, string faixas, string impressoras)
+    public Assistente(bool remover, string chave, string faixas, string impressoras, string computador)
     {
-        this.remover = remover; this.faixas = faixas; this.impressorasArg = impressoras;
+        this.remover = remover; this.faixas = faixas; this.impressorasArg = impressoras; this.computadorArg = computador;
         passos = remover ? new[] { "Chave de instalação", "Remoção", "Concluído" }
                          : new[] { "Boas-vindas", "Termo de uso", "Chave de instalação", "Opções", "Instalação", "Concluído" };
         instaladoAntes = Instalador.Instalado(); clienteAntes = Instalador.ClienteInstalado();
@@ -114,8 +114,9 @@ class Assistente : Form
             "•  Envia ao AssisPrint o inventário deste computador e dos monitores ligados nele.\n" +
             "•  Mostra se o equipamento está ligado e em uso, para agilizar o suporte técnico.\n" +
             "•  Pode também encontrar as impressoras da rede (contadores e níveis de toner).\n" +
+            "•  Você escolhe o que coletar: este computador, as impressoras ou os dois.\n" +
             "•  Roda em segundo plano, sem janelas, a cada 15 minutos.",
-            M, 154, LARG, 100, 10f, FontStyle.Regular, Titulo);
+            M, 154, LARG, 106, 10f, FontStyle.Regular, Titulo);
         var c = Caixa(pgBoas, M, 262, LARG, 74, RoxoClaro, Roxo);
         Rotulo(c, "Você vai precisar da chave de instalação da empresa (formato AP-XXXX-XXXX-XXXX), fornecida pela Assistech. Na próxima tela você lê e aceita o termo de uso e privacidade.",
             16, 10, LARG - 28, 56, 9.75f, FontStyle.Regular, Titulo);
@@ -194,10 +195,13 @@ class Assistente : Form
         Rotulo(c, Environment.MachineName, 126, 37, LARG - 140, 22, 9.75f, FontStyle.Regular, Titulo);
         Rotulo(c, "Instalar em", 16, 64, 110, 22, 9f, FontStyle.Regular, Cinza);
         Rotulo(c, Instalador.PastaProg, 126, 63, LARG - 140, 22, 9.75f, FontStyle.Regular, Titulo);
-        ckImpressoras = new CheckBox { Text = "Este computador também procura as impressoras da rede", Bounds = new Rectangle(M, 236, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo };
+        Rotulo(pgOpcoes, "O que este agente vai coletar:", M, 228, LARG, 22, 9.25f, FontStyle.Bold, Cinza);
+        ckComputador = new CheckBox { Text = "Informações deste computador", Bounds = new Rectangle(M, 252, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo, Checked = true };
+        pgOpcoes.Controls.Add(ckComputador);
+        Rotulo(pgOpcoes, "Hardware, programas, rede, uso e os monitores ligados nele.", M + 20, 278, LARG - 20, 22, 9.25f, FontStyle.Regular, Cinza);
+        ckImpressoras = new CheckBox { Text = "Impressoras da rede (contadores e níveis de toner)", Bounds = new Rectangle(M, 308, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo };
         pgOpcoes.Controls.Add(ckImpressoras);
-        lbOutro = Rotulo(pgOpcoes, "", M + 20, 264, LARG - 20, 64, 9.25f, FontStyle.Regular, Cinza);
-        Rotulo(pgOpcoes, "O inventário deste computador e dos monitores ligados nele é sempre enviado.", M, 340, LARG, 22, 9.25f, FontStyle.Regular, Cinza);
+        lbOutro = Rotulo(pgOpcoes, "", M + 20, 334, LARG - 20, 60, 9.25f, FontStyle.Regular, Cinza);
     }
 
     void MontarProgresso(string titulo, string sub)
@@ -325,6 +329,7 @@ class Assistente : Form
         bool padrao = outro == null || string.Equals(outro, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
         if (impressorasArg != null) padrao = impressorasArg.StartsWith("s") || impressorasArg == "1" || impressorasArg.StartsWith("y");
         ckImpressoras.Checked = padrao;
+        if (computadorArg != null) ckComputador.Checked = Instalador.Sim(computadorArg);
         lbOutro.Text = outro != null && !string.Equals(outro, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
             ? "O computador " + outro + " já procura as impressoras desta empresa. Só marque se este computador for fazer isso no lugar dele."
             : "Marque em apenas um computador por rede, de preferência um que fique ligado o dia todo. As impressoras precisam estar com o SNMP ativo (comunidade \"public\").";
@@ -332,9 +337,10 @@ class Assistente : Form
 
     void Instalar()
     {
-        bool buscar = ckImpressoras.Checked;
+        bool buscar = ckImpressoras.Checked, inventario = ckComputador.Checked;
+        if (!buscar && !inventario) { MessageBox.Show(this, "Marque ao menos uma opção: as informações deste computador ou as impressoras da rede.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         Ir(paginas.IndexOf(pgProgresso));
-        Executar(delegate { return Instalador.InstalarCom(resp, chaveOk, buscar, faixas, Relatar); });
+        Executar(delegate { return Instalador.InstalarCom(resp, chaveOk, buscar, inventario, faixas, Relatar); });
     }
 
     delegate int Trabalho();

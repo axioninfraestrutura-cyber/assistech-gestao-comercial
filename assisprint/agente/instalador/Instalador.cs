@@ -8,6 +8,7 @@
 // Opções (instalação remota em vários computadores, sem telas):
 //   /silencioso /aceitar /chave AP-XXXX-XXXX-XXXX   instala sem perguntar; /aceitar = aceita o termo de uso e privacidade
 //   /impressoras sim|nao                            este computador procura as impressoras da rede?
+//   /computador sim|nao                             envia o inventário deste computador e dos monitores? (padrão: sim)
 //   /faixas 10.0.5.1-254,10.0.6.0/24                redes a procurar (padrão: a rede deste computador)
 //   /remover                                        desinstala (pede a chave; com /silencioso use /chave)
 //   /termo                                          salva o termo de uso e privacidade na Área de Trabalho
@@ -62,7 +63,7 @@ static class Instalador
         {
             try { return Pacote.Executar(); } catch { return 1; }
         }
-        bool remover = false, silencioso = false, aceitar = false, termo = false; string faixas = null, chave = null, impressoras = null;
+        bool remover = false, silencioso = false, aceitar = false, termo = false; string faixas = null, chave = null, impressoras = null, computador = null;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i].TrimStart('/', '-').ToLowerInvariant();
@@ -73,13 +74,14 @@ static class Instalador
             else if (a == "faixas" && i + 1 < args.Length) faixas = args[++i];
             else if (a == "chave" && i + 1 < args.Length) chave = args[++i];
             else if (a == "impressoras" && i + 1 < args.Length) impressoras = args[++i].ToLowerInvariant();
+            else if (a == "computador" && i + 1 < args.Length) computador = args[++i].ToLowerInvariant();
         }
         int r;
 #if DEMO
         if (args.Length > 1 && args[0] == "/fotos")
         {
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-            new Assistente(remover, null, null, null).Fotografar(args[1]);
+            new Assistente(remover, null, null, null, null).Fotografar(args[1]);
             return 0;
         }
 #endif
@@ -93,13 +95,13 @@ static class Instalador
         {
             AttachConsole(-1);
             try { Console.OutputEncoding = Encoding.UTF8; } catch { }
-            r = Silencioso(remover, chave, faixas, impressoras, aceitar);
+            r = Silencioso(remover, chave, faixas, impressoras, computador, aceitar);
         }
         else
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            var f = new Assistente(remover, chave, faixas, impressoras);
+            var f = new Assistente(remover, chave, faixas, impressoras, computador);
             Application.Run(f);
             r = f.Codigo;
         }
@@ -107,8 +109,10 @@ static class Instalador
         return r;
     }
 
+    public static bool Sim(string v) { return v.StartsWith("s") || v == "1" || v.StartsWith("y"); }
+
     // ------------------------------------------------------------------ sem telas (/silencioso)
-    static int Silencioso(bool remover, string chave, string faixas, string impressoras, bool aceitar)
+    static int Silencioso(bool remover, string chave, string faixas, string impressoras, string computador, bool aceitar)
     {
         Relato rel = delegate(string t, int tipo) { Console.WriteLine((tipo == 3 ? "  ERRO: " : tipo == 2 ? "  AVISO: " : "  ") + t); };
         try
@@ -127,7 +131,8 @@ static class Instalador
             Dictionary<string, object> resp = ConferirChave(n, DadosTermo(true, "instalação silenciosa"), out st);
             if (st != 200) { rel(st == 0 ? "Sem conexão com o AssisPrint." : (Texto(resp, "erro") ?? "Chave recusada."), 3); return 1; }
             bool buscar = impressoras != null ? (impressoras.StartsWith("s") || impressoras == "1" || impressoras.StartsWith("y")) : Texto(resp, "coletor_impressoras") == null;
-            return InstalarCom(resp, n, buscar, faixas, rel);
+            bool inventario = computador == null || Sim(computador);
+            return InstalarCom(resp, n, buscar, inventario, faixas, rel);
         }
         catch (Exception e) { rel(e.Message, 3); return 1; }
     }
@@ -175,8 +180,9 @@ static class Instalador
     public static string ClienteInstalado() { return Texto(LerJson(Path.Combine(Pasta, "config.json")), "cliente"); }
 
     // ------------------------------------------------------------------ instalar (depois da chave aceita)
-    public static int InstalarCom(Dictionary<string, object> resp, string chaveOk, bool buscar, string faixas, Relato rel)
+    public static int InstalarCom(Dictionary<string, object> resp, string chaveOk, bool buscar, bool inventario, string faixas, Relato rel)
     {
+        if (!buscar && !inventario) throw new Exception("Escolha ao menos uma coleta: as impressoras da rede ou este computador.");
         string url = Texto(LerConfigEmbutida(), "url") ?? URL_PADRAO;
         string cliente = Texto(resp, "cliente"), token = Texto(resp, "token");
         string cfgArq = Path.Combine(Pasta, "config.json");
@@ -213,7 +219,7 @@ static class Instalador
         cfg["cliente"] = cliente;
         cfg["chave_hash"] = Sha256(chaveOk);
         cfg["impressoras"] = buscar;
-        cfg["inventario"] = true;
+        cfg["inventario"] = inventario;
         cfg["termo_versao"] = Termo.VERSAO;
         if (faixas != null) cfg["faixas"] = faixas.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
         if (!cfg.ContainsKey("faixas")) cfg["faixas"] = new string[0];
@@ -258,7 +264,7 @@ static class Instalador
         rel("Tarefa agendada criada: envia a cada 15 minutos, também na bateria, ao ligar o computador e quando ele acorda.", 1);
 
         // primeira coleta, já enviando ao AssisPrint
-        rel(buscar ? "Lendo este computador e procurando impressoras" : "Lendo este computador e enviando ao AssisPrint", 4);
+        rel(buscar && inventario ? "Lendo este computador e procurando impressoras" : buscar ? "Procurando as impressoras da rede" : "Lendo este computador e enviando ao AssisPrint", 4);
         rel(buscar ? "Isso leva cerca de 1 minuto." : "Isso leva cerca de 40 segundos.", 0);
         int antes = File.Exists(Log) ? File.ReadAllLines(Log).Length : 0;
         int r = Rodar(exeDestino, "/executar", true);
