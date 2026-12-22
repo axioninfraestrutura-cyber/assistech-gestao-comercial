@@ -41,6 +41,9 @@ function reduzirFoto(arq) {
   });
 }
 
+// chamado direcionado para mim e ainda aguardando: o botão diz "Começar atendimento"
+const rotAtender = c => c.atendente_id && c.atendente_id === Est.usuario?.id ? 'Começar atendimento' : 'Atender';
+
 const Chamados = {
   filtros() { try { return { status: 'abertos', tipo: '', cli: '', ...JSON.parse(sessionStorage.getItem('ap_ch_f') || '{}') }; } catch { return { status: 'abertos', tipo: '', cli: '' }; } },
   mudar(alt) { sessionStorage.setItem('ap_ch_f', JSON.stringify({ ...this.filtros(), ...alt, foco: 'busca' in alt })); App.navegar(true); },
@@ -97,9 +100,9 @@ const Chamados = {
             ${c.fotos?.length ? `<div><button class="btn-link" data-fotos="${c.id}">📷 ${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}</button></div>` : ''}
             ${c.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(c.resposta)}</div>` : ''}</td>
           <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${c.status === 'Concluído' ? 'Finalizado' : esc(c.status)}</span>
-            ${c.atendente_nome && c.status !== 'Aberto' ? `<div class="sub ch-quem">${c.status === 'Concluído' ? 'Atendido por' : '👤 Atendendo:'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
+            ${c.atendente_nome && c.status === 'Aberto' ? `<div class="sub ch-quem">Direcionado para <b>${esc(c.atendente_nome)}</b></div>` : ''}${c.atendente_nome && c.status !== 'Aberto' ? `<div class="sub ch-quem">${c.status === 'Concluído' ? 'Atendido por' : '👤 Atendendo:'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
             ${c.status === 'Concluído' && c.concluido_em ? `<div class="sub">em ${fmtDataHora(c.concluido_em)}</div>` : ''}</td>
-          <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">Atender</button>`
+          <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">${rotAtender(c)}</button>`
               : c.status === 'Em atendimento' ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
             + (ehTecnico() ? '' : `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>`) : ''}</td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="vazio">${termo ? `Nenhum chamado encontrado para "<b>${esc(termo)}</b>".` : `Nenhum chamado ${f.status === 'abertos' ? 'em aberto' : 'com esses filtros'}.`}</div>`}</div>`;
@@ -304,7 +307,7 @@ const Chamados = {
   async atender(ch) {
     try {
       chk(await sb.from('chamados').update({ status: 'Em atendimento', atendente_id: Est.usuario.id, atendente_nome: Est.eu.nome, atendimento_em: new Date().toISOString() }).eq('id', ch.id));
-      toast(`Você está atendendo o chamado ${numCh(ch.id)}`); App.navegar(true);
+      toast(`Atendimento do chamado ${numCh(ch.id)} iniciado`); App.navegar(true);
     } catch (e) { erro(e); }
   },
   // Direciona o chamado para um técnico (interno ou terceirizado). O terceirizado recebe junto o serviço e o valor
@@ -317,7 +320,7 @@ const Chamados = {
       if (!us.length) return toast('Não há técnico cadastrado para receber o chamado.', 'erro');
       const papelTxt = { admin: 'administrador', tecnico: 'técnico', terceirizado: 'terceirizado' };
       const m = abrirModal(`Direcionar chamado ${numCh(ch.id)}`, `
-        <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai atender; a pessoa recebe uma notificação e passa a ver o chamado no aplicativo.</p>
+        <p class="muted" style="margin:0 0 12px">${ch.atendente_nome ? 'Hoje com <b>' + esc(ch.atendente_nome) + '</b>. ' : ''}Escolha quem vai atender: a pessoa recebe uma notificação e o chamado fica <b>aguardando</b> até ela tocar em <b>Começar atendimento</b>.</p>
         <div class="tr-lista">${us.map(u => `<label class="tr-op"><input type="radio" name="tr-u" value="${u.user_id}"${u.user_id === ch.atendente_id ? ' checked' : ''}>
           <span><b>${esc(u.nome)}</b>${u.user_id === Est.usuario.id ? ' (eu)' : ''}<small class="muted"> · ${papelTxt[u.papel] || u.papel}</small></span></label>`).join('')}</div>
         <div id="tr-serv" class="tr-serv hidden"></div>
@@ -326,7 +329,8 @@ const Chamados = {
         onSalvar: async m => {
           const id = $('input[name="tr-u"]:checked', m)?.value; if (!id) throw new Error('Escolha o técnico.');
           const u = us.find(x => x.user_id === id), obs = $('#tr-obs', m).value.trim();
-          const campos = { atendente_id: u.user_id, atendente_nome: u.nome, status: 'Em atendimento', atendimento_em: ch.atendimento_em || new Date().toISOString(),
+          const continua = u.user_id === ch.atendente_id && ch.status === 'Em atendimento';   // mesma pessoa já atendendo: segue em atendimento
+          const campos = { atendente_id: u.user_id, atendente_nome: u.nome, status: continua ? 'Em atendimento' : 'Aberto', atendimento_em: continua ? ch.atendimento_em : null,
             servico_id: null, servico_desc: null, servico_valor: null };
           if (u.papel === 'terceirizado') {
             const sid = $('#tr-servico', m)?.value;
@@ -865,7 +869,7 @@ Chamados.detalhe = async function (id) {
     <div class="ap-titulo"><div><a class="link small" href="#/chamados">← Chamados</a>
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
-      <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? '<button class="btn btn-primario" id="cd-atender">Atender</button>'
+      <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? `<button class="btn btn-primario" id="cd-atender">${rotAtender(ch)}</button>`
         : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>') : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">

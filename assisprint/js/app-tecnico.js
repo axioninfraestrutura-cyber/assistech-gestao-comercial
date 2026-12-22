@@ -117,11 +117,11 @@ const AppTec = {
         <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
         <div class="app-linha-tipo"><span class="app-tipo">${resumo(c)}</span>${equip.length ? `<span class="app-equip">${esc(equip.join(' · '))}</span>` : ''}</div>
         ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
-        ${contato || c.fotos?.length || (c.atendente_nome && c.status !== 'Aberto') ? `<div class="app-rodape-card">
+        ${contato || c.fotos?.length || c.atendente_nome ? `<div class="app-rodape-card">
           ${contato ? `<span>${esc(contato)}</span>` : ''}${c.fotos?.length ? `<span>${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}</span>` : ''}
-          ${c.atendente_nome && c.status !== 'Aberto' ? `<span class="app-tec">${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b></span>` : ''}</div>` : ''}
+          ${c.atendente_nome ? `<span class="app-tec">${c.status === 'Aberto' ? (c.atendente_id === eu ? '<b>Direcionado para você</b>' : `Direcionado para <b>${esc(c.atendente_nome)}</b>`) : `${c.status === 'Concluído' ? 'Atendido por' : 'Com'} <b>${esc(c.atendente_nome)}</b>`}</span>` : ''}</div>` : ''}
         ${c.status !== 'Concluído' || c.contato_whatsapp ? `<div class="app-botoes">
-          ${c.status === 'Aberto' ? `<button class="btn btn-primario" data-atender="${c.id}">Atender</button>` : c.status === 'Em atendimento' ? `<button class="btn btn-sucesso" data-finalizar="${c.id}">Finalizar</button>` : ''}
+          ${c.status === 'Aberto' ? `<button class="btn btn-primario" data-atender="${c.id}">${rotAtender(c)}</button>` : c.status === 'Em atendimento' ? `<button class="btn btn-sucesso" data-finalizar="${c.id}">Finalizar</button>` : ''}
           ${c.contato_whatsapp ? `<a class="btn" href="${whatsChamado(c.contato_whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>` : c.contato_telefone ? `<a class="btn" href="tel:${digitosFmt(c.contato_telefone)}">Ligar</a>` : ''}
         </div>` : ''}
       </article>`; }).join('');
