@@ -1,6 +1,6 @@
 // AssisPrint — recebe as leituras do agente coletor instalado na rede do cliente.
 // O agente se identifica com o token do cliente (cabeçalho x-agente-token). Não usa login.
-// Corpo: { maquina, versao, impressoras: [{ ip, mac, fabricante, modelo, serie, total, pb, cor, status, status_texto,
+// Corpo: { maquina, versao, impressoras: [{ ip, mac, fabricante, modelo, serie, total, pb, cor, a3, a3_pb, a3_cor, status, status_texto,
 //          suprimentos: [{ nome, cor, nivel, capacidade }] }] }
 // Ou { acao: "config", maquina_id, redes: ["192.168.0.1-254"] } — o agente (1.6+) pergunta onde procurar impressoras.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -17,7 +17,7 @@ const json = (body: unknown, status = 200) =>
 type Sup = { nome?: string; cor?: string; nivel?: number; capacidade?: number };
 type Imp = {
   ip?: string; mac?: string; fabricante?: string; modelo?: string; serie?: string;
-  total?: number; pb?: number; cor?: number; status?: string; status_texto?: string; suprimentos?: Sup[];
+  total?: number; pb?: number; cor?: number; a3?: boolean; a3_pb?: number; a3_cor?: number; status?: string; status_texto?: string; suprimentos?: Sup[];
 };
 
 const txt = (v: unknown, max = 120) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -101,6 +101,8 @@ Deno.serve(async (req) => {
     if (eq && eq.monitorar === false) { ignoradas++; continue; }
 
     const total = num(p.total), pb = num(p.pb), cor = num(p.cor);
+    // A3: o agente detecta pelo tamanho máximo de papel; contadores A3 quando o fabricante informa
+    const a3pb = num(p.a3_pb), a3cor = num(p.a3_cor), a3 = p.a3 === true || a3pb !== null || a3cor !== null;
     const sups = (Array.isArray(p.suprimentos) ? p.suprimentos : []).slice(0, 20).map((s) => {
       const nivel = typeof s.nivel === "number" ? s.nivel : null, cap = typeof s.capacidade === "number" ? s.capacidade : null;
       // SNMP: -3 = "ainda tem", -2 = desconhecido; só calcula % com valores reais
@@ -119,6 +121,9 @@ Deno.serve(async (req) => {
       ...(pb !== null ? { contador_pb: pb } : {}),
       ...(cor !== null ? { contador_cor: cor } : {}),
       ...(colorida ? { colorida: true } : {}),
+      ...(a3 ? { a3: true, a3_auto: true } : {}),
+      ...(a3pb !== null ? { contador_a3_pb: a3pb } : {}),
+      ...(a3cor !== null ? { contador_a3_cor: a3cor } : {}),
     };
 
     const COLS = "id, serie, ip, mac, colorida, ativo, monitorar, alerta_toner, alerta_cilindro, limite_toner, limite_cilindro";
@@ -154,7 +159,7 @@ Deno.serve(async (req) => {
       const { data: ult } = await db.from("leituras").select("total, lida_em").eq("equipamento_id", eq.id).order("lida_em", { ascending: false }).limit(1).maybeSingle();
       const velha = !ult || Date.now() - new Date(ult.lida_em).getTime() > 6 * 3600e3;
       if (!ult || ult.total !== total || velha) {
-        await db.from("leituras").insert({ equipamento_id: eq.id, total, pb, cor, origem: "agente", lida_em: agora });
+        await db.from("leituras").insert({ equipamento_id: eq.id, total, pb, cor, a3_pb: a3pb, a3_cor: a3cor, origem: "agente", lida_em: agora });
         leituras++;
       }
     }

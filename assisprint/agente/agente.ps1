@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.6.0'
+$VERSAO = '1.7.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -245,6 +245,30 @@ function Ler-Toner-HP([string]$ip) {
   return $res
 }
 
+# A3: a impressora informa o maior papel que aceita (Printer-MIB). A3 = 297 x 420 mm.
+# Caminhos de papel (prtMediaPath) e, se não vier, as bandejas (prtInput: tamanho máximo e nome do papel).
+function Detectar-A3([string]$ip) {
+  $mm = {
+    param($valor, $unidade)
+    if (-not ($valor -is [long]) -or $valor -le 0) { return $null }
+    switch ([int]$unidade) { 3 { return $valor * 25.4 / 10000 } 4 { return $valor / 1000 } default { return $null } }
+  }
+  foreach ($t in @(@('1.3.6.1.2.1.43.13.4.1.2', '1.3.6.1.2.1.43.13.4.1.4', '1.3.6.1.2.1.43.13.4.1.5'), @('1.3.6.1.2.1.43.8.2.1.3', '1.3.6.1.2.1.43.8.2.1.6', '1.3.6.1.2.1.43.8.2.1.7'))) {
+    $un = Snmp-Walk $ip $t[0] 12
+    if (-not $un.Count) { continue }
+    $a = Snmp-Walk $ip $t[1] 12; $b = Snmp-Walk $ip $t[2] 12
+    foreach ($k in $un.Keys) {
+      $x = & $mm $a[$k] $un[$k]; $y = & $mm $b[$k] $un[$k]
+      if ($null -ne $x -and $null -ne $y) {
+        $maior = [math]::Max($x, $y); $menor = [math]::Min($x, $y)
+        if ($maior -ge 400 -and $menor -ge 270) { return $true }
+      }
+    }
+  }
+  foreach ($n in (Snmp-Walk $ip '1.3.6.1.2.1.43.8.2.1.12' 12).Values) { if ((Texto $n) -match '\bA3\b|11 ?x ?17|ledger|tabloid') { return $true } }
+  return $false
+}
+
 function Ler-Impressora([string]$ip) {
   $v = Snmp-Get $ip @($OID.sysDescr, $OID.modelo, $OID.serie, $OID.contador, $OID.devStatus, $OID.prtStatus, $OID.erros, $OID.painel)
   if (-not $v) { return $null }
@@ -298,9 +322,16 @@ function Ler-Impressora([string]$ip) {
   # P&B e cor: em impressora monocromática, tudo é P&B. Em colorida, use contadores do fabricante (config.json -> contadores_extras).
   if (-not $temCor -and $null -ne $total) { $imp.pb = $total }
   foreach ($extra in @($script:cfg.contadores_extras)) {
-    if (-not $extra -or -not $extra.fabricante -or "$fab $modelo" -notmatch $extra.fabricante) { continue }
+    if (-not $extra -or -not $extra.fabricante -or "$fab $modelo" -notmatch $extra.fabricante -or -not ($extra.oid_pb -or $extra.oid_cor)) { continue }
     $e = Snmp-Get $ip @($extra.oid_pb, $extra.oid_cor | Where-Object { $_ })
     if ($e) { if ($extra.oid_pb -and $e[$extra.oid_pb] -is [long]) { $imp.pb = $e[$extra.oid_pb] }; if ($extra.oid_cor -and $e[$extra.oid_cor] -is [long]) { $imp.cor = $e[$extra.oid_cor] } }
+  }
+  # A3: detecta pelo tamanho máximo de papel; contadores A3 quando o fabricante informa (contadores_extras: oid_a3_pb / oid_a3_cor)
+  if (Detectar-A3 $ip) { $imp.a3 = $true }
+  foreach ($extra in @($script:cfg.contadores_extras)) {
+    if (-not $extra -or -not $extra.fabricante -or "$fab $modelo" -notmatch $extra.fabricante -or -not ($extra.oid_a3_pb -or $extra.oid_a3_cor)) { continue }
+    $e = Snmp-Get $ip @($extra.oid_a3_pb, $extra.oid_a3_cor | Where-Object { $_ })
+    if ($e) { if ($extra.oid_a3_pb -and $e[$extra.oid_a3_pb] -is [long]) { $imp.a3_pb = $e[$extra.oid_a3_pb]; $imp.a3 = $true }; if ($extra.oid_a3_cor -and $e[$extra.oid_a3_cor] -is [long]) { $imp.a3_cor = $e[$extra.oid_a3_cor]; $imp.a3 = $true } }
   }
   return $imp
 }

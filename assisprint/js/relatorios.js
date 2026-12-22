@@ -10,7 +10,7 @@ const TIPOS_REL = {
 };
 // Empresas com franquia não emitem o relatório de impressão por impressora (ele mostra o preço de cada página).
 const tiposDoCliente = c => c?.modalidade === 'pagina' ? ['locacao', 'impressao'] : ['locacao', 'franquia'];
-const CLI_REL = 'id,nome,cnpj,endereco,contrato,modalidade,franquia_pb,franquia_cor,valor_mensal,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento';
+const CLI_REL = 'id,nome,cnpj,endereco,contrato,modalidade,franquia_pb,franquia_cor,valor_mensal,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,valor_a3_pb,valor_a3_cor,dia_fechamento';
 const isoDia = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const numRel = v => v === null || v === undefined ? '—' : fmtNum(v);
 const moedaRel = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -26,14 +26,16 @@ async function contadoresPeriodo(cId, per) {
   const r = chk(await sb.rpc('consumo_detalhe', { c: cId, de: per.de.toISOString(), ate: per.ate.toISOString() }));
   const dif = (f, i) => Math.max((Number(f) || 0) - (Number(i) || 0), 0), porEq = {};
   for (const x of r) {
-    const s = separar({ total: dif(x.fim_total, x.ini_total), pb: dif(x.fim_pb, x.ini_pb), cor: dif(x.fim_cor, x.ini_cor) });
+    const difA3 = (f, i) => f != null && i != null ? dif(f, i) : 0;
+    const s = separar({ total: dif(x.fim_total, x.ini_total), pb: dif(x.fim_pb, x.ini_pb), cor: dif(x.fim_cor, x.ini_cor), a3_pb: difA3(x.fim_a3_pb, x.ini_a3_pb), a3_cor: difA3(x.fim_a3_cor, x.ini_a3_cor) });
     const separa = (Number(x.fim_pb) || 0) + (Number(x.fim_cor) || 0) > 0;   // impressora informa P&B e cor separados
     porEq[x.equipamento_id] = { ...s, ini: x.leitura_inicial, fim: x.leitura_final,
-      pbIni: separa ? x.ini_pb : x.ini_total, pbFim: separa ? x.fim_pb : x.fim_total, corIni: x.ini_cor, corFim: x.fim_cor, temCor: (Number(x.fim_cor) || 0) > 0 };
+      pbIni: separa ? x.ini_pb : x.ini_total, pbFim: separa ? x.fim_pb : x.fim_total, corIni: x.ini_cor, corFim: x.fim_cor, temCor: (Number(x.fim_cor) || 0) > 0,
+      a3pbIni: x.ini_a3_pb, a3pbFim: x.fim_a3_pb, a3corIni: x.ini_a3_cor, a3corFim: x.fim_a3_cor };
   }
   return porEq;
 }
-const somarCons = (porEq, eqs) => eqs.reduce((t, e) => { const x = porEq[e.id] || {}; t.pb += x.pb || 0; t.cor += x.cor || 0; t.total += x.total || 0; return t; }, { porEq, pb: 0, cor: 0, total: 0 });
+const somarCons = (porEq, eqs) => eqs.reduce((t, e) => { const x = porEq[e.id] || {}; t.pb += x.pb || 0; t.cor += x.cor || 0; t.total += x.total || 0; t.a3pb += x.a3pb || 0; t.a3cor += x.a3cor || 0; return t; }, { porEq, pb: 0, cor: 0, total: 0, a3pb: 0, a3cor: 0 });
 
 // Preço da página de cada impressora: o próprio, ou o do contrato sem franquia; null = entra na franquia
 const precoPagina = (c, e, tipo) => {
@@ -43,9 +45,13 @@ const precoPagina = (c, e, tipo) => {
 };
 function custosImpressora(c, e, x = {}) {
   const ppb = precoPagina(c, e, 'pb'), pcor = precoPagina(c, e, 'cor');
-  const paginas = (ppb !== null ? (x.pb || 0) * ppb : 0) + (pcor !== null ? (x.cor || 0) * pcor : 0);
+  // A3 com preço: cobrado à parte e fora do P&B/cor normal
+  const pa3pb = precoA3(c, e, 'pb'), pa3cor = precoA3(c, e, 'cor');
+  const a3pb = pa3pb !== null ? Math.min(x.a3pb || 0, x.pb || 0) : 0, a3cor = pa3cor !== null ? Math.min(x.a3cor || 0, x.cor || 0) : 0;
+  const pbA4 = (x.pb || 0) - a3pb, corA4 = (x.cor || 0) - a3cor;
+  const paginas = (ppb !== null ? pbA4 * ppb : 0) + (pcor !== null ? corA4 * pcor : 0) + a3pb * (pa3pb || 0) + a3cor * (pa3cor || 0);
   const fixo = e.ativo !== false ? Number(e.valor_mensal || 0) : 0;
-  return { ppb, pcor, paginas, fixo, total: paginas + fixo };
+  return { ppb, pcor, pa3pb, pa3cor, a3pb, a3cor, pbA4, corA4, paginas, fixo, total: paginas + fixo };
 }
 
 const Relatorios = {
@@ -169,9 +175,14 @@ const Relatorios = {
   // Bloco de uma impressora com os contadores (modelo "Fatura de Locação" da Assistech)
   blocoImpressora(c, e, x = {}, custos, modoFranquia) {
     const dt = v => v ? fmtDataHora(v) : '—';
-    const custo = (pag, preco) => preco === null ? '<i>na franquia</i>' : `${moedaRel(pag * preco)} <i>CPP ${fmtPreco(preco)}</i>`;
-    const linhas = [['P&B', x.pbIni, x.pbFim, x.pb, custos.ppb]];
-    if (x.temCor || e.colorida || x.cor) linhas.push(['Color.', x.corIni, x.corFim, x.cor, custos.pcor]);
+    const custo = (pag, preco) => preco === undefined ? '<i>sem preço A3: conta como página normal</i>' : preco === null ? '<i>na franquia</i>' : `${moedaRel(pag * preco)} <i>CPP ${fmtPreco(preco)}</i>`;
+    const comA3 = e.a3 || x.a3pb || x.a3cor;
+    const linhas = [[comA3 ? 'P&B A4' : 'P&B', x.pbIni, x.pbFim, custos.pbA4 ?? x.pb, custos.ppb]];
+    if (x.temCor || e.colorida || x.cor) linhas.push([comA3 ? 'Color. A4' : 'Color.', x.corIni, x.corFim, custos.corA4 ?? x.cor, custos.pcor]);
+    if (comA3) {
+      linhas.push(['A3 P&B', x.a3pbIni, x.a3pbFim, x.a3pb || 0, custos.pa3pb ?? undefined]);
+      if (x.temCor || e.colorida || x.cor) linhas.push(['A3 color.', x.a3corIni, x.a3corFim, x.a3cor || 0, custos.pa3cor ?? undefined]);
+    }
     return `<div class="rf-imp">
       <div class="rf-imp-topo"><div class="rf-mod">${esc(e.modelo || nomeEquip(e))}${e.apelido && e.apelido !== e.modelo ? `<small>${esc(e.apelido)}</small>` : ''}</div>
         <div><span class="rf-rot2">Nº de série</span>${esc(e.serie || '—')}</div><div><span class="rf-rot2">Nº do ativo</span>${esc(e.numero_ativo || '—')}</div><div><span class="rf-rot2">Departamento</span>${esc(e.setor || '—')}</div></div>
@@ -280,7 +291,7 @@ const Relatorios = {
 
   // ---------- 4. Geral: todas as empresas (administrador) ----------
   async geral(clis, periodoDe, rotuloMes, perDatas) {
-    const todosEqs = chk(await sb.from('equipamentos').select('id,cliente_id,ativo,valor_mensal,valor_pagina_pb,valor_pagina_cor'));
+    const todosEqs = chk(await sb.from('equipamentos').select('id,cliente_id,ativo,valor_mensal,valor_pagina_pb,valor_pagina_cor,a3,valor_pagina_a3_pb,valor_pagina_a3_cor'));
     const linhas = await Promise.all(clis.map(async c => {
       const p = periodoDe(c), eqs = todosEqs.filter(e => e.cliente_id === c.id), cons = await consumo(c.id, p.de, p.ate), fat = calcularFatura(c, cons, eqs);
       return { c, p, n: eqs.filter(e => e.ativo !== false).length, locacao: Number(c.valor_mensal || 0) + fat.fixoImp, pb: cons.pb, cor: cons.cor, impressao: fat.porPagina + fat.excedente + fat.franquia, total: fat.total };
@@ -312,6 +323,7 @@ const TEXTO_ISS = 'A atividade de locação de bens móveis não está sujeita a
 const slug = t => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40);
 const linhaCSVImp = ({ e, x, k }) => ({ Ativo: e.numero_ativo || '', Impressora: e.modelo || nomeEquip(e), 'Série': e.serie || '', Departamento: e.setor || '',
   'P&B inicial': x.pbIni ?? '', 'P&B final': x.pbFim ?? '', 'Páginas P&B': x.pb || 0, 'Cor inicial': x.corIni ?? '', 'Cor final': x.corFim ?? '', 'Páginas cor': x.cor || 0,
+  'A3 P&B inicial': x.a3pbIni ?? '', 'A3 P&B final': x.a3pbFim ?? '', 'Páginas A3 P&B': x.a3pb || 0, 'A3 cor inicial': x.a3corIni ?? '', 'A3 cor final': x.a3corFim ?? '', 'Páginas A3 cor': x.a3cor || 0,
   'Data inicial': x.ini ? fmtDataHora(x.ini) : '', 'Data final': x.fim ? fmtDataHora(x.fim) : '',
   'Custo das páginas': k.paginas.toFixed(2), 'Custo fixo': k.fixo.toFixed(2), 'Custo total': k.total.toFixed(2) });
 // CNPJ/CPF com pontuação (aceita como foi digitado: só números ou já formatado)

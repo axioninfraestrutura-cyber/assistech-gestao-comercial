@@ -45,10 +45,10 @@ const AppTec = {
     await this.comDados(() => this.telaChamados(), forcar);
   },
   telaChamados() {
-    const st = this.estado('app_ch', { aba: 'abertos', busca: '', tipo: '', cli: '' });
+    const st = this.estado('app_ch', { aba: 'abertos', busca: '', tipo: '', cli: '', sit: '' });
     const { clis } = this.dados;
     const abas = ehTecnico() ? [['abertos', 'Para atender'], ['Concluído', 'Finalizados'], ['todos', 'Todos']] : [['abertos', 'Abertos'], ['meus', 'Meus'], ['Concluído', 'Finalizados'], ['todos', 'Todos']];
-    const filtrosAtivos = !!(st.tipo || st.cli);
+    const filtrosAtivos = !!(st.tipo || st.cli || st.sit);
     vista().innerHTML = `
       <div class="app-cab app-cab-ola"><div><small class="app-ola">${saudacao()}, ${esc((Est.eu?.nome || '').split(' ')[0])}</small><h1>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</h1></div>${ehTecnico() ? '' : '<a class="btn btn-primario" href="#/novo">+ Abrir chamado</a>'}</div>
       <div class="app-resumo" id="app-resumo"></div>
@@ -56,6 +56,7 @@ const AppTec = {
       <div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${st.aba === v ? 'ativa' : ''}">${t}<span class="app-qtd" data-qtd="${v}"></span></button>`).join('')}</div>
       <details class="app-filtros"${filtrosAtivos ? ' open' : ''}><summary>Filtros</summary>
         <div class="app-filtros-campos">
+          <label class="campo">Situação<select id="app-f-sit">${opcoes(SITUACOES_CH, st.sit)}</select></label>
           <label class="campo">Tipo<select id="app-f-tipo">${opcoes([{ v: '', t: 'Todos os tipos' }, ...TIPOS_CHAMADO.map(t => ({ v: t, t: t === 'Toner' ? 'Solicitação de toner' : t }))], st.tipo)}</select></label>
           <label class="campo">Empresa<select id="app-f-cli">${opcoes([{ v: '', t: 'Todas as empresas' }, ...clis.map(c => ({ v: String(c.id), t: c.nome }))], String(st.cli || ''))}</select></label>
         </div></details>
@@ -64,6 +65,7 @@ const AppTec = {
       <div class="app-cartoes" id="app-cartoes"></div>`;
     const salvar = () => this.guardar('app_ch', st);
     $$('[data-aba]').forEach(b => b.onclick = () => { st.aba = b.dataset.aba; salvar(); $$('[data-aba]').forEach(x => x.classList.toggle('ativa', x === b)); this.cartoesChamados(st); window.scrollTo({ top: 0 }); });
+    $('#app-f-sit').onchange = ev => { st.sit = ev.target.value; salvar(); this.cartoesChamados(st); };
     $('#app-f-tipo').onchange = ev => { st.tipo = ev.target.value; salvar(); this.cartoesChamados(st); };
     $('#app-f-cli').onchange = ev => { st.cli = ev.target.value; salvar(); this.cartoesChamados(st); };
     const busca = $('#app-busca');
@@ -94,12 +96,13 @@ const AppTec = {
     // quantidade em cada aba (com os mesmos filtros)
     for (const [aba, fn] of Object.entries(porAba)) { const el = $(`[data-qtd="${aba}"]`); if (el) { const n = chs.filter(c => fn(c) && filtrar(c) && casa(c)).length; el.textContent = aba === 'todos' || !n ? '' : n; } }
     // com busca, procura em todos os chamados
-    const lista = chs.filter(c => (termo ? true : porAba[st.aba](c)) && filtrar(c) && casa(c)).sort((a, b) => (b.id === numBusca) - (a.id === numBusca));
-    $('#app-contagem').textContent = termo ? `${lista.length} encontrado${lista.length === 1 ? '' : 's'} em todos os chamados` : `${lista.length} chamado${lista.length === 1 ? '' : 's'}`;
+    const sit = situacaoCh(st.sit);
+    const lista = chs.filter(c => (termo || sit ? true : porAba[st.aba](c)) && (!sit || sit.f(c)) && filtrar(c) && casa(c)).sort((a, b) => (b.id === numBusca) - (a.id === numBusca));
+    $('#app-contagem').textContent = sit && !termo ? `${lista.length} chamado${lista.length === 1 ? '' : 's'} · ${sit.t.toLowerCase()} (em todos os status)` : termo ? `${lista.length} encontrado${lista.length === 1 ? '' : 's'} em todos os chamados` : `${lista.length} chamado${lista.length === 1 ? '' : 's'}`;
     $('#app-toner').innerHTML = st.tipo === 'Toner' ? Chamados.resumoToner(lista, cliMap, eqMap) : '';
     const rotStatus = s => s === 'Concluído' ? 'Finalizado' : s === 'Aberto' ? 'Aguardando' : s;
     const resumo = c => { const t = tonersDo(c); if (!t) return esc(c.tipo);
-      return `Toner · ${Object.entries(t.porCor).map(([k, n]) => `${n} ${k === 'nao_informado' ? 'sem cor informada' : nomeCor(k).toLowerCase()}`).join(', ')}`; };
+      return `Toner · ${Object.entries(t.porCor).map(([k, n]) => `${n} ${k === 'nao_informado' ? 'sem cor informada' : nomeCor(k).toLowerCase()}${c.toner?.modelos?.[k] ? ' (' + esc(c.toner.modelos[k]) + ')' : ''}`).join(', ')}`; };
     // resumo do dia (com os mesmos filtros de tipo e empresa)
     const hoje = new Date().toDateString(), vis = chs.filter(filtrar);
     const nAg = vis.filter(c => c.status === 'Aberto').length, nAt = vis.filter(c => c.status === 'Em atendimento').length;
@@ -251,7 +254,7 @@ const AppTec = {
           <h3><b class="app-n">4</b><span id="nv-desc-tit">Detalhes</span></h3>
           <div class="campo" id="nv-toner"><span>Quantidade de toner</span>
             <div class="app-qtds">${CORES_TONER.map(([k, n]) => `<div class="app-qtd ct-${k}" data-cor="${k}"><span>${n}</span>
-              <div class="app-passo"><button type="button" data-menos="${k}" aria-label="Menos ${n}">−</button><output id="nv-q-${k}">${k === 'preto' ? 1 : 0}</output><button type="button" data-mais="${k}" aria-label="Mais ${n}">+</button></div></div>`).join('')}</div></div>
+              <div class="app-passo"><button type="button" data-menos="${k}" aria-label="Menos ${n}">−</button><output id="nv-q-${k}">${k === 'preto' ? 1 : 0}</output><button type="button" data-mais="${k}" aria-label="Mais ${n}">+</button></div>${ModeloToner.campo(k, 'nv')}</div>`).join('')}</div></div>
           <label class="campo"><span id="nv-desc-rot">Observação (opcional)</span><textarea id="nv-desc" rows="3"></textarea></label>
         </section>
         <section class="app-bloco">
@@ -333,6 +336,7 @@ const AppTec = {
       $('#nv-desc-rot').textContent = st.tipo === 'Toner' ? 'Observação (opcional)' : 'Descreva o problema';
       $('#nv-desc').placeholder = ti() ? 'Ex.: o notebook não liga / a tela do monitor está piscando.' : st.tipo === 'Toner' ? 'Ex.: deixar com a recepção.' : 'Ex.: papel atolando na bandeja 2, erro no visor…';
       $$('.app-qtd').forEach(l => { l.style.display = l.dataset.cor === 'preto' || !eq || eq.colorida !== false ? '' : 'none'; });
+      if (st.tipo === 'Toner') ModeloToner.carregar(eq?.id, 'nv');
     };
     $('#nv-cli').onchange = () => { st.eq = ''; st.at = ''; preencherEqs(); };
     $('#nv-tipos').onclick = ev => { const b = ev.target.closest('[data-tipo]'); if (!b) return; const antes = ti(); st.tipo = b.dataset.tipo; $$('#nv-tipos button').forEach(x => x.classList.toggle('ativa', x === b)); if (antes !== ti()) preencherEqs(); else atualizar(); };
@@ -341,6 +345,7 @@ const AppTec = {
       const k = b.dataset.mais || b.dataset.menos, o = $('#nv-q-' + k);
       o.value = o.textContent = Math.max(0, Math.min(20, (+o.textContent || 0) + (b.dataset.mais ? 1 : -1)));
     };
+    ModeloToner.ligar($('#nv-toner'));
     $('#nv-mesmo').onchange = ev => { $('#nv-whats').disabled = ev.target.checked; if (ev.target.checked) $('#nv-whats').value = $('#nv-tel').value; };
     $('#nv-tel').addEventListener('input', () => { if ($('#nv-mesmo').checked) $('#nv-whats').value = $('#nv-tel').value; });
     $('#nv-voltar').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/chamados'; };
@@ -358,6 +363,7 @@ const AppTec = {
         if (st.tipo === 'Toner') {
           toner = {}; for (const [k] of CORES_TONER) { const n = +$('#nv-q-' + k).textContent || 0; if (n && $(`.app-qtd[data-cor="${k}"]`).style.display !== 'none') toner[k] = n; }
           if (!Object.keys(toner).length) throw new Error('Informe a quantidade de pelo menos um toner.');
+          ModeloToner.ler('nv', toner);
         }
         let descricao = $('#nv-desc').value.trim();
         if (!descricao && st.tipo !== 'Toner') { $('#nv-desc').focus(); throw new Error('Descreva o problema.'); }

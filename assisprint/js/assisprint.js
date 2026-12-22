@@ -2,7 +2,7 @@
 // Equipe (admin/técnico): clientes, equipamentos, leituras, consumo, faturamento, chamados, agente coletor e acessos.
 // Cliente: as impressoras dele, páginas impressas, nível de toner e chamados.
 const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
-const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,cep,logradouro,numero,complemento,bairro,cidade,uf,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
+const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,cep,logradouro,numero,complemento,bairro,cidade,uf,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,valor_a3_pb,valor_a3_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
 const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
 const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
 const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Manutenção', 'Suporte', 'Outro'];
@@ -137,12 +137,14 @@ function periodoMes(ano, mes, dia = 1) {
 }
 const nomeMes = (a, m) => new Date(a, m, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase());
 // P&B e cor: impressoras que não separam os contadores contam tudo como P&B
-function separar(c) { const pb = Number(c.pb) || 0, cor = Number(c.cor) || 0, tot = Number(c.total) || 0; return pb || cor ? { pb, cor, total: Math.max(tot, pb + cor) } : { pb: tot, cor: 0, total: tot }; }
+// A3: páginas A3 P&B e cor (parte do P&B e da cor), quando a impressora informa
+function separar(c) { const pb = Number(c.pb) || 0, cor = Number(c.cor) || 0, tot = Number(c.total) || 0, a3pb = Number(c.a3_pb) || 0, a3cor = Number(c.a3_cor) || 0;
+  return pb || cor ? { pb, cor, total: Math.max(tot, pb + cor), a3pb: Math.min(a3pb, pb), a3cor: Math.min(a3cor, cor) } : { pb: tot, cor: 0, total: tot, a3pb: Math.min(a3pb, tot), a3cor: 0 }; }
 async function consumo(cliente, de, ate) {
   const r = chk(await sb.rpc('consumo', { c: cliente, de: de.toISOString(), ate: ate.toISOString() }));
-  const porEq = {}; let pb = 0, cor = 0, total = 0;
-  for (const x of r) { const s = separar(x); porEq[x.equipamento_id] = { ...s, ini: x.leitura_inicial, fim: x.leitura_final }; pb += s.pb; cor += s.cor; total += s.total; }
-  return { porEq, pb, cor, total };
+  const porEq = {}; let pb = 0, cor = 0, total = 0, a3pb = 0, a3cor = 0;
+  for (const x of r) { const s = separar(x); porEq[x.equipamento_id] = { ...s, ini: x.leitura_inicial, fim: x.leitura_final }; pb += s.pb; cor += s.cor; total += s.total; a3pb += s.a3pb; a3cor += s.a3cor; }
+  return { porEq, pb, cor, total, a3pb, a3cor };
 }
 function grafico(meses) {
   const max = Math.max(1, ...meses.map(m => m.total));
@@ -303,7 +305,8 @@ const Telas = {
       const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1), k = `${d.getFullYear()}-${d.getMonth()}`;
       const ant = Object.keys(porMes).filter(x => { const [a, m] = x.split('-').map(Number); return a * 12 + m < d.getFullYear() * 12 + d.getMonth(); }).sort((x, y) => { const [a1, m1] = x.split('-').map(Number), [a2, m2] = y.split('-').map(Number); return a1 * 12 + m1 - (a2 * 12 + m2); }).pop();
       const fim = porMes[k], ini = ant ? porMes[ant] : leit.length ? leit[leit.length - 1] : null;
-      const s = fim && ini ? separar({ total: Math.max(0, (fim.total || 0) - (ini.total || 0)), pb: Math.max(0, (fim.pb || 0) - (ini.pb || 0)), cor: Math.max(0, (fim.cor || 0) - (ini.cor || 0)) }) : { total: 0, pb: 0, cor: 0 };
+      const s = fim && ini ? separar({ total: Math.max(0, (fim.total || 0) - (ini.total || 0)), pb: Math.max(0, (fim.pb || 0) - (ini.pb || 0)), cor: Math.max(0, (fim.cor || 0) - (ini.cor || 0)),
+        a3_pb: fim.a3_pb != null && ini.a3_pb != null ? Math.max(0, fim.a3_pb - ini.a3_pb) : 0, a3_cor: fim.a3_cor != null && ini.a3_cor != null ? Math.max(0, fim.a3_cor - ini.a3_cor) : 0 }) : { total: 0, pb: 0, cor: 0, a3pb: 0, a3cor: 0 };
       meses.push({ ...s, rotulo: nomeMes(d.getFullYear(), d.getMonth()), curto: d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') });
     }
     const st = statusReal(e);
@@ -333,7 +336,7 @@ const Telas = {
       ${st === 'semcom' ? `<div class="msg aviso" style="margin-bottom:14px">Sem comunicação desde ${fmtDataHora(e.ultima_leitura_em)}. A impressora pode estar desligada, fora da rede, ou o computador do agente desligado.</div>` : ''}
       <div class="kpis ap-kpis">
         <div class="card kpi"><small>Contador total</small><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong><span>${e.ultima_leitura_em ? 'lido ' + relativo(e.ultima_leitura_em) : 'sem leitura'}</span></div>
-        <div class="card kpi ciano"><small>Páginas este mês</small><strong>${fmtNum(meses[11].total)}</strong><span>${e.colorida ? fmtNum(meses[11].cor) + ' coloridas' : 'P&B'}</span></div>
+        <div class="card kpi ciano"><small>Páginas este mês</small><strong>${fmtNum(meses[11].total)}</strong><span>${e.colorida ? fmtNum(meses[11].cor) + ' coloridas' : 'P&B'}${e.a3 ? ' · ' + fmtNum(meses[11].a3pb + meses[11].a3cor) + ' A3' : ''}</span></div>
         <div class="card kpi"><small>Mês passado</small>${media.semMesPassado ? '<strong>—</strong><span>monitoramento começou depois</span>' : `<strong>${fmtNum(meses[10].total)}</strong><span>${e.colorida ? fmtNum(meses[10].cor) + ' coloridas' : 'P&B'}</span>`}</div>
         <div class="card kpi"><small>Média mensal</small><strong>${media.valor != null ? fmtNum(media.valor) : '—'}</strong><span>${esc(media.texto)}</span></div>
       </div>
@@ -348,6 +351,8 @@ const Telas = {
             <dt>IP</dt><dd>${esc(e.ip || '—')}</dd>
             <dt>MAC</dt><dd>${esc(e.mac || '—')}</dd>
             <dt>Tipo</dt><dd>${e.colorida ? 'Colorida' : 'Monocromática (P&B)'}</dd>
+            <dt>Papel</dt><dd>${e.a3 ? `Imprime A3${e.a3_auto ? ' <span class="muted small">(detectado pelo agente)</span>' : ''}` : 'Até A4 (ofício)'}</dd>
+            ${e.a3 ? `<dt>Contador A3</dt><dd>${e.contador_a3_pb != null ? fmtNum(e.contador_a3_pb) + ' P&B' : '—'}${e.contador_a3_cor != null ? ' · ' + fmtNum(e.contador_a3_cor) + ' cor' : ''}</dd>` : ''}
             <dt>Setor / local</dt><dd>${esc(e.setor || '—')}</dd>
             <dt>Instalada em</dt><dd>${e.instalada_em ? fmtData(e.instalada_em) : '—'}</dd>
             ${e.observacoes ? `<dt>Observações</dt><dd>${esc(e.observacoes)}</dd>` : ''}
@@ -356,8 +361,8 @@ const Telas = {
       <div class="card card-pad"><h3>Páginas impressas por mês</h3>${grafico(meses)}</div>
       <div class="grid-2">
         <div class="card card-pad"><h3>Histórico de leituras</h3>
-          <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th><th>Origem</th>${ehEquipe() ? '<th></th>' : ''}</tr></thead><tbody>
-            ${leit.slice(0, 120).map(l => `<tr><td>${fmtDataHora(l.lida_em)}</td><td><strong>${fmtNum(l.total)}</strong></td><td>${l.pb != null ? fmtNum(l.pb) : '—'}</td><td>${l.cor != null ? fmtNum(l.cor) : '—'}</td>
+          <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th>${e.a3 ? '<th>A3 P&B</th><th>A3 cor</th>' : ''}<th>Origem</th>${ehEquipe() ? '<th></th>' : ''}</tr></thead><tbody>
+            ${leit.slice(0, 120).map(l => `<tr><td>${fmtDataHora(l.lida_em)}</td><td><strong>${fmtNum(l.total)}</strong></td><td>${l.pb != null ? fmtNum(l.pb) : '—'}</td><td>${l.cor != null ? fmtNum(l.cor) : '—'}</td>${e.a3 ? `<td>${l.a3_pb != null ? fmtNum(l.a3_pb) : '—'}</td><td>${l.a3_cor != null ? fmtNum(l.a3_cor) : '—'}</td>` : ''}
               <td>${l.origem === 'manual' ? 'Manual' : 'Agente'}</td>${ehAdmin() ? `<td><button class="btn-icone" data-x-leit="${l.id}" title="Excluir leitura">🗑</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma leitura ainda.</td></tr>'}
           </tbody></table></div></div>
         <div class="card card-pad"><h3>Alertas</h3>
@@ -590,7 +595,7 @@ const Cliente = {
   async faturamento() {
     const c = Est.eu.cliente_id;
     const modo = sessionStorage.getItem('ap_cf_modo') || 'mes';
-    const cli = chk(await sb.from('clientes').select('id,nome,dia_fechamento,modalidade,franquia_pb,franquia_cor,valor_mensal,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor').eq('id', c).maybeSingle());
+    const cli = chk(await sb.from('clientes').select('id,nome,dia_fechamento,modalidade,franquia_pb,franquia_cor,valor_mensal,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,valor_a3_pb,valor_a3_cor').eq('id', c).maybeSingle());
     if (!cli) { vista().innerHTML = '<div class="vazio">Contrato não encontrado. Fale com a Assistech.</div>'; return; }
     const hoje = new Date(), dia = cli.dia_fechamento || 1;
     const mesPadrao = (() => { const d = new Date(hoje.getFullYear(), hoje.getMonth() - (hoje.getDate() < dia ? 1 : 0), 1); return `${d.getFullYear()}-${d.getMonth()}`; })();
@@ -621,6 +626,7 @@ const Cliente = {
       <div class="kpis ap-kpis">
         <div class="card kpi"><small>Páginas P&B</small><strong>${fmtNum(cons.pb)}</strong><span>${fat && !porPag && cli.franquia_pb ? `franquia de ${fmtNum(cli.franquia_pb)}` : 'no período'}</span></div>
         <div class="card kpi ciano"><small>Páginas coloridas</small><strong>${fmtNum(cons.cor)}</strong><span>${fat && !porPag && cli.franquia_cor ? `franquia de ${fmtNum(cli.franquia_cor)}` : 'no período'}</span></div>
+        ${cons.a3pb || cons.a3cor ? `<div class="card kpi"><small>Páginas A3</small><strong>${fmtNum(cons.a3pb + cons.a3cor)}</strong><span>${fmtNum(cons.a3pb)} P&B · ${fmtNum(cons.a3cor)} cor${fat && fat.valorA3 ? ' · ' + fmtMoeda(fat.valorA3) : ''}</span></div>` : ''}
         ${fat ? `<div class="card kpi ${fat.excPb || fat.excCor ? 'amarelo' : ''}"><small>${porPag ? 'Cobrança' : 'Uso da franquia P&B'}</small><strong>${porPag ? 'Por página' : cli.franquia_pb ? Math.round(fat.poolPb * 100 / cli.franquia_pb) + '%' : '—'}</strong><span>${porPag ? fmtPreco(cli.valor_excedente_pb) + ' a página P&B' : fat.excPb ? fmtNum(fat.excPb) + ' páginas acima' : 'dentro da franquia'}</span></div>
         <div class="card kpi verde"><small>Valor do mês</small><strong>${fmtMoeda(fat.total)}</strong><span>${hoje <= per.ate ? 'parcial: o mês ainda não fechou' : 'mês fechado'}</span></div>`
         : `<div class="card kpi"><small>Total de páginas</small><strong>${fmtNum(cons.total)}</strong><span>${Math.max(1, Math.round((per.ate - per.de) / 864e5))} dias</span></div>
@@ -695,15 +701,16 @@ function ligarFiltroImpressoras({ chave, eqs, cons, mensal, csv, csvNome }) {
 
 // Tabela de páginas por impressora no período (equipe e cliente)
 function tabelaConsumo(eqs, cons) {
-  return `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th><th>Setor</th><th>Série</th><th>Leitura inicial</th><th>Leitura final</th><th>P&B</th><th>Cor</th><th>Total</th></tr></thead><tbody>
+  const a3 = eqs.reduce((s, e) => { const x = cons.porEq[e.id] || {}; s.pb += x.a3pb || 0; s.cor += x.a3cor || 0; return s; }, { pb: 0, cor: 0 }), temA3 = eqs.some(e => e.a3) || a3.pb || a3.cor;
+  return `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th><th>Setor</th><th>Série</th><th>Leitura inicial</th><th>Leitura final</th><th>P&B</th><th>Cor</th>${temA3 ? '<th>A3 P&B</th><th>A3 cor</th>' : ''}<th>Total</th></tr></thead><tbody>
     ${eqs.map(e => { const x = cons.porEq[e.id] || {}; return `<tr><td><strong>${esc(e.numero_ativo || '—')}</strong></td><td>${esc(nomeEquip(e))}</td><td>${esc(e.setor || '')}</td><td class="small">${esc(e.serie || '')}</td>
-      <td class="small">${x.ini ? fmtDataHora(x.ini) : '—'}</td><td class="small">${x.fim ? fmtDataHora(x.fim) : '—'}</td><td>${fmtNum(x.pb)}</td><td>${fmtNum(x.cor)}</td><td><strong>${fmtNum(x.total)}</strong></td></tr>`; }).join('') || '<tr><td colspan="9" class="vazio">Nenhuma impressora.</td></tr>'}
-    <tr class="ap-total"><td colspan="6">Total</td><td>${fmtNum(cons.pb)}</td><td>${fmtNum(cons.cor)}</td><td>${fmtNum(cons.total)}</td></tr>
+      <td class="small">${x.ini ? fmtDataHora(x.ini) : '—'}</td><td class="small">${x.fim ? fmtDataHora(x.fim) : '—'}</td><td>${fmtNum(x.pb)}</td><td>${fmtNum(x.cor)}</td>${temA3 ? `<td>${e.a3 || x.a3pb ? fmtNum(x.a3pb || 0) : '—'}</td><td>${e.a3 || x.a3cor ? fmtNum(x.a3cor || 0) : '—'}</td>` : ''}<td><strong>${fmtNum(x.total)}</strong></td></tr>`; }).join('') || '<tr><td colspan="11" class="vazio">Nenhuma impressora.</td></tr>'}
+    <tr class="ap-total"><td colspan="6">Total</td><td>${fmtNum(cons.pb)}</td><td>${fmtNum(cons.cor)}</td>${temA3 ? `<td>${fmtNum(a3.pb)}</td><td>${fmtNum(a3.cor)}</td>` : ''}<td>${fmtNum(cons.total)}</td></tr>
   </tbody></table></div>`;
 }
 const linhasConsumoCSV = (eqs, cons) => eqs.map(e => { const x = cons.porEq[e.id] || {};
   return { Ativo: e.numero_ativo || '', Impressora: nomeEquip(e), Modelo: e.modelo, Setor: e.setor, 'Série': e.serie, IP: e.ip, 'Leitura inicial': x.ini ? fmtDataHora(x.ini) : '', 'Leitura final': x.fim ? fmtDataHora(x.fim) : '',
-    'Páginas P&B': x.pb || 0, 'Páginas cor': x.cor || 0, 'Total de páginas': x.total || 0 }; });
+    'Páginas P&B': x.pb || 0, 'Páginas cor': x.cor || 0, 'Páginas A3 P&B': x.a3pb || 0, 'Páginas A3 cor': x.a3cor || 0, 'Total de páginas': x.total || 0 }; });
 
 // ============================== Equipe Assistech ==============================
 const Equipe = {
@@ -712,7 +719,7 @@ const Equipe = {
     const meses = stPn.meses === 6 ? 6 : 12;
     const [clis, eqs, alertas, chs, sups, ativos] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
-      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo,monitorar,valor_mensal,valor_pagina_pb,valor_pagina_cor,ip,ip_conferido,serie,numero_ativo,contador_total,created_at').eq('ativo', true).neq('monitorar', false).then(chk),
+      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,status,status_texto,ultima_leitura_em,ativo,monitorar,valor_mensal,valor_pagina_pb,valor_pagina_cor,a3,valor_pagina_a3_pb,valor_pagina_a3_cor,ip,ip_conferido,serie,numero_ativo,contador_total,created_at').eq('ativo', true).neq('monitorar', false).then(chk),
       sb.from('alertas').select('*').is('resolvido_em', null).order('criado_em', { ascending: false }).limit(100).then(chk),
       sb.from('chamados').select('*').neq('status', 'Concluído').order('created_at', { ascending: false }).limit(50).then(chk),
       sb.from('suprimentos').select('equipamento_id,nome,percentual,cor').then(chk),
@@ -727,7 +734,7 @@ const Equipe = {
     const consMes = {}, consAnt = {}, fatCliMes = {};
     serie.forEach(({ c, rows }) => {
       const eqsC = eqs.filter(e => e.cliente_id === c.id); const byMes = {};
-      rows.forEach(r => { const s = separar(r); (byMes[r.mes] ||= { porEq: {}, pb: 0, cor: 0, total: 0 }); const b = byMes[r.mes]; b.porEq[r.equipamento_id] = { pb: s.pb, cor: s.cor }; b.pb += s.pb; b.cor += s.cor; b.total += s.total; });
+      rows.forEach(r => { const s = separar(r); (byMes[r.mes] ||= { porEq: {}, pb: 0, cor: 0, total: 0 }); const b = byMes[r.mes]; b.porEq[r.equipamento_id] = { pb: s.pb, cor: s.cor, a3pb: s.a3pb, a3cor: s.a3cor }; b.pb += s.pb; b.cor += s.cor; b.total += s.total; });
       mesesArr.forEach(m => { const b = byMes[m] || { porEq: {}, pb: 0, cor: 0, total: 0 }; const i = idx[m]; const f = calcularFatura(c, b, eqsC); pagPb[i] += b.pb; pagCor[i] += b.cor; fatMensal[i] += f.total; fatFixo[i] += f.fixo; });
       consMes[c.id] = byMes[mesesArr[n - 1]] || { porEq: {}, pb: 0, cor: 0, total: 0 };
       consAnt[c.id] = byMes[mesesArr[n - 2]] || { porEq: {}, pb: 0, cor: 0, total: 0 };
@@ -945,6 +952,9 @@ const Equipe = {
         <label class="campo" data-so="franquia">Preço por página da franquia colorida (R$)<input id="mc-vfcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,40" value="${valorInput(c.valor_franquia_cor)}"></label>
         <label class="campo"><span data-so="franquia">Preço por página excedente P&B (R$)</span><span data-so="pagina">Preço por página P&B (R$)</span><input id="mc-epb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,015" value="${valorInput(c.valor_excedente_pb)}"></label>
         <label class="campo"><span data-so="franquia">Preço por página excedente colorida (R$)</span><span data-so="pagina">Preço por página colorida (R$)</span><input id="mc-ecor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,50" value="${valorInput(c.valor_excedente_cor)}"></label>
+        <label class="campo">Preço por página A3 P&B (R$)<input id="mc-a3pb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,030 (vazio = A3 conta como página normal)" value="${valorInput(c.valor_a3_pb, true)}"></label>
+        <label class="campo">Preço por página A3 colorida (R$)<input id="mc-a3cor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,80 (vazio = A3 conta como página normal)" value="${valorInput(c.valor_a3_cor, true)}"></label>
+        <p class="full small muted" style="margin:-4px 0 0">Vale para as impressoras que imprimem A3 (detectadas pelo agente ou marcadas na impressora). As páginas A3 saem da franquia e são cobradas por este preço; a impressora pode ter um preço A3 próprio.</p>
         <div class="full ap-resumo-contrato" id="mc-resumo"></div>
         <label class="campo">Dia do fechamento<input id="mc-dia" type="number" min="1" max="28" value="${c.dia_fechamento ?? 1}"></label>
         <p class="small muted" style="margin:22px 0 0">Impressoras com valor próprio (em ✎ Editar impressora) são somadas a este contrato.</p>
@@ -1339,11 +1349,15 @@ const Equipe = {
         <label class="campo">IP<input id="me-ip" data-fmt="ip" inputmode="decimal" placeholder="192.168.0.46" value="${esc(e.ip || '')}"></label>
         <label class="campo">Instalada em<input id="me-inst" type="date" value="${esc(e.instalada_em || '')}"></label>
         <label class="campo">Tipo<select id="me-cor">${opcoes([{ v: '0', t: 'Monocromática (P&B)' }, { v: '1', t: 'Colorida' }], e.colorida ? '1' : '0')}</select></label>
+        <label class="campo">Tamanho de papel<select id="me-a3">${opcoes([{ v: '0', t: 'Até A4 (ofício)' }, { v: '1', t: 'Imprime A3' }], e.a3 ? '1' : '0')}</select>${e.a3_auto ? '<span class="sub">A3 detectado pelo agente</span>' : ''}</label>
         <h4 class="full ap-sub">Valores desta impressora</h4>
         <label class="campo">Valor mensal da impressora (R$)<input id="me-valor" data-fmt="moeda" inputmode="numeric" placeholder="ex.: 150,00" value="${valorInput(e.valor_mensal)}"></label>
         <span></span>
         <label class="campo">Preço por página P&B (R$)<input id="me-ppb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_pb, true)}"></label>
         <label class="campo">Preço por página colorida (R$)<input id="me-pcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_cor, true)}"></label>
+        <label class="campo me-a3c">Preço por página A3 P&B (R$)<input id="me-pa3pb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_pb, true)}"></label>
+        <label class="campo me-a3c">Preço por página A3 colorida (R$)<input id="me-pa3cor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa o preço A3 do contrato" value="${valorInput(e.valor_pagina_a3_cor, true)}"></label>
+        <p class="full small muted me-a3c" style="margin:-4px 0 0">Páginas A3 têm preço próprio: saem do P&B/cor normal e são cobradas por esse preço. Sem preço A3 (aqui e no contrato), contam como páginas normais.</p>
         <p class="full small muted" style="margin:-4px 0 0">O valor mensal é somado ao contrato do cliente. Com preço por página, todas as páginas desta impressora são cobradas por esse preço (ex.: 0,015) e não entram na franquia. Vazio = as páginas entram na franquia/excedente do contrato.</p>
         <h4 class="full ap-sub">Monitoramento e avisos</h4>
         <label class="opcao-radio full"><input type="checkbox" id="me-monitorar" ${e.monitorar !== false ? 'checked' : ''}> Monitorar esta impressora pelo agente <span class="muted small">(desmarcada: some das listas e fica em “Impressoras ignoradas”, na aba Agente coletor do cliente)</span></label>
@@ -1363,7 +1377,8 @@ const Equipe = {
           modelo: $('#me-modelo').value.trim() || null, serie: $('#me-serie').value.trim() || null, ip: $('#me-ip').value.trim() || null,
           instalada_em: $('#me-inst').value || null, colorida: $('#me-cor').value === '1', observacoes: $('#me-obs').value.trim() || null,
           valor_mensal: lerValor('#me-valor', 'Valor mensal da impressora') ?? 0,
-          valor_pagina_pb: lerValor('#me-ppb', 'Preço por página P&B'), valor_pagina_cor: lerValor('#me-pcor', 'Preço por página colorida') };
+          valor_pagina_pb: lerValor('#me-ppb', 'Preço por página P&B'), valor_pagina_cor: lerValor('#me-pcor', 'Preço por página colorida'),
+          a3: $('#me-a3').value === '1', valor_pagina_a3_pb: lerValor('#me-pa3pb', 'Preço por página A3 P&B'), valor_pagina_a3_cor: lerValor('#me-pa3cor', 'Preço por página A3 colorida') };
         campos.numero_ativo = $('#me-numativo').value.trim() || null;
         if (confirmando && !$('#me-prop').value) { $('#me-prop').focus(); throw new Error('Escolha de quem é a impressora: da Assistech ou do cliente'); }
         Object.assign(campos, { propriedade: $('#me-prop').value || null, filial_id: +($('#me-fil')?.value || 0) || null, confirmar: false });
@@ -1389,6 +1404,7 @@ const Equipe = {
       g.prepend(bloco); $('#me-prop').classList.add('pe-destaque');
       sugerirProximoAtivo('#me-numativo', '#me-prop');
     }
+    const togA3 = () => $$('.me-a3c').forEach(x => x.classList.toggle('hidden', $('#me-a3').value !== '1')); $('#me-a3').onchange = togA3; togA3();
     if (e.id && $('#me-excluir')) $('#me-excluir').onclick = async () => {
       if (!await confirmar('Excluir esta impressora com todo o histórico de leituras? Para só tirar do contrato, desmarque "Ativa no contrato".')) return;
       try { chk(await sb.from('equipamentos').delete().eq('id', e.id)); fecharModal(); toast('Impressora excluída'); location.hash = `#/cliente?id=${e.cliente_id}`; } catch (er) { erro(er); }
@@ -1400,14 +1416,16 @@ const Equipe = {
         <label class="campo">Data e hora<input id="ml-data" type="datetime-local" value="${paraInputDT(new Date())}"></label>
         <label class="campo">Contador total *<input id="ml-total" type="number" min="0" value="${e.contador_total ?? ''}"></label>
         ${e.colorida ? `<label class="campo">Contador P&B<input id="ml-pb" type="number" min="0"></label><label class="campo">Contador colorido<input id="ml-cor" type="number" min="0"></label>` : ''}
+        ${e.a3 ? `<label class="campo">Contador A3 P&B<input id="ml-a3pb" type="number" min="0" value="${e.contador_a3_pb ?? ''}"></label>${e.colorida ? `<label class="campo">Contador A3 colorido<input id="ml-a3cor" type="number" min="0" value="${e.contador_a3_cor ?? ''}"></label>` : ''}` : ''}
       </div><p class="small muted" style="margin:10px 0 0">Use quando a impressora não tem rede/SNMP ou para corrigir uma leitura. Copie o contador da página de configuração da impressora.</p>`, {
       salvar: 'Registrar leitura',
       onSalvar: async () => {
         const total = +$('#ml-total').value; if (!$('#ml-total').value || total < 0) throw new Error('Informe o contador total');
         const pb = e.colorida && $('#ml-pb').value ? +$('#ml-pb').value : (e.colorida ? null : total), cor = e.colorida && $('#ml-cor').value ? +$('#ml-cor').value : null;
         const lida_em = deInputDT($('#ml-data').value) || new Date().toISOString();
-        chk(await sb.from('leituras').insert({ equipamento_id: e.id, total, pb, cor, origem: 'manual', autor_id: Est.usuario.id, lida_em }));
-        if (!e.ultima_leitura_em || new Date(lida_em) >= new Date(e.ultima_leitura_em)) chk(await sb.from('equipamentos').update({ contador_total: total, contador_pb: pb, contador_cor: cor, ultima_leitura_em: lida_em }).eq('id', e.id));
+        const num = s => $(s) && $(s).value !== '' ? +$(s).value : null, a3_pb = num('#ml-a3pb'), a3_cor = num('#ml-a3cor');
+        chk(await sb.from('leituras').insert({ equipamento_id: e.id, total, pb, cor, a3_pb, a3_cor, origem: 'manual', autor_id: Est.usuario.id, lida_em }));
+        if (!e.ultima_leitura_em || new Date(lida_em) >= new Date(e.ultima_leitura_em)) chk(await sb.from('equipamentos').update({ contador_total: total, contador_pb: pb, contador_cor: cor, ...(a3_pb !== null ? { contador_a3_pb: a3_pb } : {}), ...(a3_cor !== null ? { contador_a3_cor: a3_cor } : {}), ultima_leitura_em: lida_em }).eq('id', e.id));
         toast('Leitura registrada'); App.navegar(true);
       }
     });
@@ -1524,7 +1542,7 @@ const Equipe = {
     const guardar = () => sessionStorage.setItem('ap_ft', JSON.stringify(st));
     const [clis, todosEqs, todosAtivos] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('ativo', true).order('nome').then(chk),
-      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,serie,numero_ativo,ativo,monitorar,valor_mensal,valor_pagina_pb,valor_pagina_cor').then(chk),
+      sb.from('equipamentos').select('id,cliente_id,apelido,modelo,setor,serie,numero_ativo,ativo,monitorar,valor_mensal,valor_pagina_pb,valor_pagina_cor,a3,valor_pagina_a3_pb,valor_pagina_a3_cor').then(chk),
       sb.from('ativos').select('id,cliente_id,tipo,marca,modelo,serie,patrimonio,vinculo,valor_locacao,situacao').neq('situacao', 'devolvido').then(chk)]);
     const [anoAnt, mesAnt] = mes === 0 ? [ano - 1, 11] : [ano, mes - 1];
     const linhas = await Promise.all(clis.map(async c => {
@@ -1643,7 +1661,7 @@ const Equipe = {
     $('#ft-mes').onchange = ev => { location.hash = '#/faturamento?mes=' + ev.target.value; };
     $('#ft-csv').onclick = () => baixarCSV(`${nomeArq}.csv`, linhas.map(({ c, p, cons, fat, valorTi, locados, total, nImp }) => ({
       Cliente: c.nome, CNPJ: c.cnpj || '', 'Início': fmtData(p.de), 'Fim': fmtData(p.ate), 'Tipo de cobrança': c.modalidade === 'pagina' ? 'Sem franquia (por página)' : 'Com franquia',
-      Impressoras: nImp, 'Páginas P&B': cons.pb, 'Páginas cor': cons.cor, 'Franquia P&B': c.franquia_pb || 0, 'Excedente P&B': fat.excPb, 'Franquia cor': c.franquia_cor || 0, 'Excedente cor': fat.excCor,
+      Impressoras: nImp, 'Páginas P&B': cons.pb, 'Páginas cor': cons.cor, 'Páginas A3 P&B': cons.a3pb || 0, 'Páginas A3 cor': cons.a3cor || 0, 'Valor das páginas A3': (fat.valorA3 || 0).toFixed(2), 'Franquia P&B': c.franquia_pb || 0, 'Excedente P&B': fat.excPb, 'Franquia cor': c.franquia_cor || 0, 'Excedente cor': fat.excCor,
       'Contrato e franquia': (Number(c.valor_mensal || 0) + fat.franquia).toFixed(2), 'Aluguel das impressoras': fat.fixoImp.toFixed(2), 'Páginas por preço próprio': fat.porPagina.toFixed(2),
       'Valor excedente': fat.excedente.toFixed(2), 'Subtotal impressão': fat.total.toFixed(2), 'Equipamentos de TI em locação': locados.length, 'Locação de TI': valorTi.toFixed(2), 'Total': total.toFixed(2) })));
   },
@@ -1884,9 +1902,10 @@ function ligarContrato() {
   atualizar();
 }
 function lerContrato() {
-  if (modoContrato() === 'pagina') return { modalidade: 'pagina', franquia_pb: 0, franquia_cor: 0, valor_franquia_pb: 0, valor_franquia_cor: 0,
+  const a3 = { valor_a3_pb: lerValor('#mc-a3pb', 'Preço por página A3 P&B'), valor_a3_cor: lerValor('#mc-a3cor', 'Preço por página A3 colorida') };
+  if (modoContrato() === 'pagina') return { modalidade: 'pagina', ...a3, franquia_pb: 0, franquia_cor: 0, valor_franquia_pb: 0, valor_franquia_cor: 0,
     valor_excedente_pb: lerValor('#mc-epb', 'Preço por página P&B') ?? 0, valor_excedente_cor: lerValor('#mc-ecor', 'Preço por página colorida') ?? 0 };
-  return { modalidade: 'franquia', franquia_pb: lerPaginas('#mc-fpb', 'Franquia P&B'), franquia_cor: lerPaginas('#mc-fcor', 'Franquia colorida'),
+  return { modalidade: 'franquia', ...a3, franquia_pb: lerPaginas('#mc-fpb', 'Franquia P&B'), franquia_cor: lerPaginas('#mc-fcor', 'Franquia colorida'),
     valor_franquia_pb: lerValor('#mc-vfpb', 'Preço por página da franquia P&B') ?? 0, valor_franquia_cor: lerValor('#mc-vfcor', 'Preço por página da franquia colorida') ?? 0,
     valor_excedente_pb: lerValor('#mc-epb', 'Preço por página excedente P&B') ?? 0, valor_excedente_cor: lerValor('#mc-ecor', 'Preço por página excedente colorida') ?? 0 };
 }
@@ -1899,13 +1918,27 @@ const fmtPreco = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFr
 //   valor do contrato + valor mensal de cada impressora ativa
 // + páginas das impressoras com preço próprio × esse preço
 // + páginas das demais acima da franquia × preço excedente do contrato
+// Preço da página A3 da impressora: o próprio ou o do contrato; null = A3 conta como página normal
+function precoA3(c, e, tipo) {
+  const p = tipo === 'pb' ? e.valor_pagina_a3_pb : e.valor_pagina_a3_cor, pc = tipo === 'pb' ? c.valor_a3_pb : c.valor_a3_cor;
+  if (p !== null && p !== undefined && p !== '') return Number(p);
+  if (e.a3 && pc !== null && pc !== undefined && pc !== '') return Number(pc);
+  return null;
+}
 function calcularFatura(c, cons, eqs = []) {
   const ativas = eqs.filter(e => e.ativo !== false);
-  let fixoImp = 0, porPagina = 0, poolPb = 0, poolCor = 0;
+  let fixoImp = 0, porPagina = 0, poolPb = 0, poolCor = 0, a3Pb = 0, a3Cor = 0, valorA3 = 0;
   const itens = [];
   for (const e of ativas) fixoImp += Number(e.valor_mensal || 0);
   for (const e of eqs) {
-    const x = cons.porEq[e.id] || { pb: 0, cor: 0 };
+    const x0 = cons.porEq[e.id] || { pb: 0, cor: 0 }, x = { pb: x0.pb || 0, cor: x0.cor || 0 };
+    // A3 com preço próprio: sai do P&B/cor normal e é cobrado à parte
+    for (const [k, rot, campo] of [['pb', 'A3 P&B', 'a3pb'], ['cor', 'A3 cor', 'a3cor']]) {
+      const pag = Math.min(x0[campo] || 0, x[k]), preco = precoA3(c, e, k);
+      if (preco === null || !pag) continue;
+      const v = pag * preco; x[k] -= pag; porPagina += v; valorA3 += v; if (k === 'pb') a3Pb += pag; else a3Cor += pag;
+      itens.push({ e, tipo: rot, pag, preco, valor: v, a3: true });
+    }
     const temPb = e.valor_pagina_pb !== null && e.valor_pagina_pb !== undefined, temCor = e.valor_pagina_cor !== null && e.valor_pagina_cor !== undefined;
     if (temPb) { const v = x.pb * Number(e.valor_pagina_pb); porPagina += v; if (x.pb) itens.push({ e, tipo: 'P&B', pag: x.pb, preco: e.valor_pagina_pb, valor: v }); } else poolPb += x.pb;
     if (temCor) { const v = x.cor * Number(e.valor_pagina_cor); porPagina += v; if (x.cor) itens.push({ e, tipo: 'cor', pag: x.cor, preco: e.valor_pagina_cor, valor: v }); } else poolCor += x.cor;
@@ -1915,7 +1948,7 @@ function calcularFatura(c, cons, eqs = []) {
   const excedente = excPb * Number(c.valor_excedente_pb || 0) + excCor * Number(c.valor_excedente_cor || 0);
   const franquia = valorFranquia(c);
   const fixo = Number(c.valor_mensal || 0) + franquia + fixoImp;
-  return { excPb, excCor, excedente, franquia, fixoImp, porPagina, poolPb, poolCor, itens, fixo, total: fixo + porPagina + excedente };
+  return { excPb, excCor, excedente, franquia, fixoImp, porPagina, poolPb, poolCor, a3Pb, a3Cor, valorA3, itens, fixo, total: fixo + porPagina + excedente };
 }
 function tabelaFatura(c, cons, f, eqs = [], rotuloTotal = 'Total do período') {
   const comValor = eqs.filter(e => e.ativo !== false && Number(e.valor_mensal));
