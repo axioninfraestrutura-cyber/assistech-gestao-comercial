@@ -330,7 +330,7 @@ const Chamados = {
             servico_id: null, servico_desc: null, servico_valor: null };
           if (u.papel === 'terceirizado') {
             const sid = $('#tr-servico', m)?.value;
-            if (!sid) throw new Error('Escolha o serviço do terceirizado (cadastre os serviços em Acessos › ⋯ › Serviços e valores).');
+            if (!sid) throw new Error('Escolha o serviço do terceirizado (cadastre os serviços em Acessos › clique no terceirizado › Serviços e valores).');
             const s = servs.find(x => String(x.id) === sid);
             Object.assign(campos, { servico_id: s.id, servico_desc: s.descricao, servico_valor: s.valor });
           }
@@ -348,7 +348,7 @@ const Chamados = {
         caixa.innerHTML = lista.length
           ? `<label class="campo">Serviço de ${esc(u.nome)}<select id="tr-servico">${opcoes([{ v: '', t: 'Escolha o serviço…' }, ...lista.map(s => ({ v: String(s.id), t: `${s.descricao} — ${fmtMoeda(s.valor)}` }))], String(ch.servico_id || ''))}</select></label>
              <p class="small muted" style="margin:6px 0 0">O valor entra no fechamento de fornecedores do dia 21 quando o chamado for finalizado.</p>`
-          : `<p class="small" style="margin:0">${esc(u.nome)} ainda não tem serviços cadastrados. Cadastre em <b>Acessos › ⋯ › Serviços e valores</b>.</p>`;
+          : `<p class="small" style="margin:0">${esc(u.nome)} ainda não tem serviços cadastrados. Cadastre em <b>Acessos › clique no terceirizado › Serviços e valores</b>.</p>`;
       };
       $$('input[name="tr-u"]', m).forEach(r => r.onchange = mostrarServicos);
       mostrarServicos();

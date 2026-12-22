@@ -1532,18 +1532,14 @@ const Equipe = {
         <button class="btn btn-sm cl-limpar hidden" id="ac-limpar">Limpar filtros</button>
         <span class="muted small cl-contagem" id="ac-contagem"></span>
       </div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th><th></th></tr></thead><tbody id="ac-corpo">
-        ${us.map(u => `<tr data-busca="${esc([u.nome, u.email, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th></tr></thead><tbody id="ac-corpo">
+        ${us.map(u => `<tr class="clicavel" data-ed="${u.user_id}" title="Clique para editar${u.papel === 'terceirizado' ? ' e ver os serviços e valores' : ''}" data-busca="${esc([u.nome, u.email, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
           <td>${{ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Terceirizado', cliente: 'Cliente' }[u.papel]}${u.papel === 'terceirizado' ? `<div class="sub">${(servs[u.user_id] || []).length} serviço(s)</div>` : ''}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
-          <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
-          <td class="ac-acoes"><button class="btn btn-sm" data-ed="${u.user_id}">✎ Editar</button>${u.papel === 'terceirizado' ? `<div class="ac-mais"><button class="btn btn-sm btn-icone-txt" data-mais="${u.user_id}" title="Mais opções" aria-label="Mais opções">⋯</button><div class="ac-menu hidden"><button type="button" data-servicos="${u.user_id}">Serviços e valores</button></div></div>` : ''}</td></tr>`).join('')}
+          <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
     $('#ac-novo').onclick = () => this.modalAcesso({ papel: 'tecnico' }, clis);
-    $$('[data-ed]').forEach(b => b.onclick = () => this.modalAcesso(us.find(u => u.user_id === b.dataset.ed), clis));
-    $$('[data-mais]').forEach(b => b.onclick = ev => { ev.stopPropagation(); const menu = b.nextElementSibling, abrir = menu.classList.contains('hidden');
-      $$('.ac-menu').forEach(x => x.classList.add('hidden')); menu.classList.toggle('hidden', !abrir); });
-    document.addEventListener('click', () => $$('.ac-menu').forEach(x => x.classList.add('hidden')), { once: true });
-    $$('[data-servicos]').forEach(b => b.onclick = () => this.modalServicos(us.find(u => u.user_id === b.dataset.servicos)));
+    // clicar na linha abre o acesso (e, para terceirizado, os serviços e valores no mesmo lugar)
+    $$('#ac-corpo tr[data-ed]').forEach(tr => tr.onclick = () => this.modalAcesso(us.find(u => u.user_id === tr.dataset.ed), clis));
     // busca + filtros de papel e situação (guardados enquanto a aba estiver aberta)
     const F = ['papel', 'sit'];
     let salvos = {}; try { salvos = JSON.parse(sessionStorage.getItem('ap_ac_f') || '{}'); } catch { }
@@ -1561,7 +1557,7 @@ const Equipe = {
       $('#ac-limpar').classList.toggle('hidden', !algum);
       $('#ac-contagem').textContent = algum ? `${n} de ${linhas.length} acesso(s)` : `${linhas.length} acesso(s)`;
       const vazio = $('#ac-nenhum');
-      if (linhas.length && !n) { if (!vazio) $('#ac-corpo').insertAdjacentHTML('beforeend', '<tr id="ac-nenhum"><td colspan="6" class="vazio">Nenhum acesso com esses filtros.</td></tr>'); }
+      if (linhas.length && !n) { if (!vazio) $('#ac-corpo').insertAdjacentHTML('beforeend', '<tr id="ac-nenhum"><td colspan="5" class="vazio">Nenhum acesso com esses filtros.</td></tr>'); }
       else vazio?.remove();
     };
     $('#ac-busca').oninput = filtrar;
@@ -1570,46 +1566,18 @@ const Equipe = {
     filtrar();
   },
 
-  // Serviços fixos do técnico terceirizado (descrição + valor). Aparecem ao direcionar um chamado para ele
-  // e o valor entra no fechamento de fornecedores (Gestão Comercial › Fechamentos).
-  async modalServicos(u) {
-    let lista;
-    try { lista = chk(await sb.from('tecnico_servicos').select('*').eq('user_id', u.user_id).order('ativo', { ascending: false }).order('descricao')); } catch (e) { return erro(e); }
-    const linha = s => `<div class="sv-linha" data-id="${s.id || ''}">
+  // Acesso (login) da pessoa. Para o técnico terceirizado, os serviços com valor fixo ficam no mesmo formulário:
+  // aparecem ao direcionar um chamado para ele e o valor entra no fechamento de fornecedores.
+  async modalAcesso(u, clis) {
+    const novo = !u.user_id, eu = u.user_id === Est.usuario.id;
+    let servicos = [];
+    if (!novo) try { servicos = chk(await sb.from('tecnico_servicos').select('*').eq('user_id', u.user_id).order('ativo', { ascending: false }).order('descricao')); } catch (e) { return erro(e); }
+    const linhaSv = s => `<div class="sv-linha" data-id="${s.id || ''}">
         <input class="sv-desc" placeholder="Ex.: Visita técnica com troca de peça" value="${esc(s.descricao || '')}">
         <input class="sv-valor" data-fmt="moeda" inputmode="numeric" placeholder="0,00" value="${s.valor != null ? String(s.valor).replace('.', ',') : ''}">
         <label class="sv-ativo" title="Desmarque para deixar de oferecer este serviço"><input type="checkbox" ${s.ativo !== false ? 'checked' : ''}> Ativo</label>
-        ${s.id ? '' : '<button type="button" class="btn-icone" data-tirar title="Remover">✕</button>'}</div>`;
-    const m = abrirModal(`Serviços e valores · ${u.nome}`, `
-      <p class="muted small" style="margin:0 0 12px">Serviços que ${esc(u.nome)} faz com valor fixo. Ao direcionar um chamado para ${esc(u.nome)}, você escolhe um destes serviços; o valor entra no fechamento do dia 21.</p>
-      <div class="sv-cab"><span>Serviço</span><span>Valor (R$)</span><span></span></div>
-      <div id="sv-lista">${lista.map(linha).join('') || ''}</div>
-      <button type="button" class="btn btn-sm" id="sv-add" style="margin-top:8px">+ Adicionar serviço</button>
-      <p class="small muted" style="margin:10px 0 0">Serviços já usados em chamados não são apagados: desmarque "Ativo" para não oferecê-los mais.</p>`, {
-      salvar: 'Salvar serviços',
-      onSalvar: async mm => {
-        const linhas = $$('.sv-linha', mm).map(l => ({ id: +l.dataset.id || null, descricao: $('.sv-desc', l).value.trim(), valor: $('.sv-valor', l).value.trim(), ativo: $('.sv-ativo input', l).checked }))
-          .filter(l => l.id || l.descricao || l.valor);
-        for (const l of linhas) {
-          const v = Number(l.valor.replace(/\./g, '').replace(',', '.'));
-          if (!l.descricao) throw new Error('Preencha a descrição de todos os serviços.');
-          if (!l.valor || !isFinite(v) || v < 0) throw new Error(`Valor inválido em "${l.descricao}".`);
-          const campos = { user_id: u.user_id, descricao: l.descricao, valor: Math.round(v * 100) / 100, ativo: l.ativo };
-          if (l.id) chk(await sb.from('tecnico_servicos').update(campos).eq('id', l.id));
-          else chk(await sb.from('tecnico_servicos').insert(campos));
-        }
-        toast('Serviços salvos'); App.navegar(true);
-      },
-    });
-    const ligar = () => $$('[data-tirar]', m).forEach(b => b.onclick = () => b.closest('.sv-linha').remove());
-    $('#sv-add', m).onclick = () => { $('#sv-lista', m).insertAdjacentHTML('beforeend', linha({})); ligar(); $$('.sv-desc', m).pop().focus(); };
-    if (!lista.length) $('#sv-add', m).click();
-    ligar();
-  },
-
-  modalAcesso(u, clis) {
-    const novo = !u.user_id, eu = u.user_id === Est.usuario.id;
-    abrirModal(novo ? 'Criar acesso' : 'Editar acesso', `<div class="grid-form">
+        ${s.id ? '<span></span>' : '<button type="button" class="btn-icone" data-tirar title="Remover">✕</button>'}</div>`;
+    const m = abrirModal(novo ? 'Criar acesso' : `Acesso · ${u.nome}`, `<div class="grid-form">
         <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
         <label class="campo">E-mail de login *<input id="ma-email" type="email" data-fmt="email" required placeholder="nome@empresa.com.br" value="${esc(u.email || '')}"></label>
         <label class="campo">Papel<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes([{ v: 'cliente', t: 'Cliente (vê só as próprias impressoras)' }, { v: 'tecnico', t: 'Técnico da Assistech (vê só os chamados direcionados)' }, { v: 'terceirizado', t: 'Técnico terceirizado (serviços com valor fixo)' }, { v: 'admin', t: 'Administrador da Assistech (vê e direciona tudo)' }], u.papel)}</select></label>
@@ -1620,22 +1588,50 @@ const Equipe = {
           <label class="opcao-radio full"><input type="checkbox" id="ma-ativo" ${u.ativo ? 'checked' : ''} ${eu ? 'disabled' : ''}> Acesso liberado</label>`}
         <label class="campo" id="ma-senha-campo">${novo ? 'Senha provisória *' : 'Nova senha (em branco = manter)'}<input id="ma-senha" type="password" autocomplete="new-password"></label>
         <label class="campo" id="ma-senha2-campo">Repita a senha<input id="ma-senha2" type="password" autocomplete="new-password"></label>
-      </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>`, {
+      </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>
+      <div class="ma-servicos hidden" id="ma-serv">
+        <h3>Serviços e valores</h3>
+        <p class="muted small" style="margin:0 0 10px">Serviços que o terceirizado faz com valor fixo. Ao direcionar um chamado para ele, você escolhe um destes serviços; o valor entra no fechamento do dia 21.</p>
+        <div class="sv-cab"><span>Serviço</span><span>Valor (R$)</span><span></span><span></span></div>
+        <div id="sv-lista">${servicos.map(linhaSv).join('')}</div>
+        <button type="button" class="btn btn-sm" id="sv-add" style="margin-top:8px">+ Cadastrar serviço</button>
+        <p class="small muted" style="margin:8px 0 0">Serviços já usados em chamados não são apagados: desmarque "Ativo" para não oferecê-los mais.</p>
+      </div>`, {
       salvar: novo ? 'Criar acesso' : 'Salvar',
       extraRodape: !novo && !eu ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const modo = novo ? $('input[name="ma-modo"]:checked').value : null;
         const s1 = $('#ma-senha').value, s2 = $('#ma-senha2').value;
         if (s1 !== s2) throw new Error('As senhas não conferem');
+        const papel = eu ? u.papel : $('#ma-papel').value;
+        // confere os serviços antes de gravar qualquer coisa
+        const svs = papel !== 'terceirizado' ? [] : $$('#sv-lista .sv-linha').map(l => ({ id: +l.dataset.id || null, descricao: $('.sv-desc', l).value.trim(), valor: $('.sv-valor', l).value.trim(), ativo: $('.sv-ativo input', l).checked }))
+          .filter(l => l.id || l.descricao || l.valor).map(l => {
+            const v = Number(l.valor.replace(/\./g, '').replace(',', '.'));
+            if (!l.descricao) throw new Error('Preencha a descrição de todos os serviços.');
+            if (!l.valor || !isFinite(v) || v < 0) throw new Error(`Valor inválido em "${l.descricao}".`);
+            return { ...l, valor: Math.round(v * 100) / 100 };
+          });
         const corpo = { acao: novo ? 'criar' : 'editar', user_id: u.user_id, nome: $('#ma-nome').value.trim(), email: $('#ma-email').value.trim(),
-          papel: eu ? u.papel : $('#ma-papel').value, cliente_id: +$('#ma-cli').value || null, modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
+          papel, cliente_id: +$('#ma-cli').value || null, modo, senha: modo === 'convite' ? undefined : (s1 || undefined),
           ativo: novo ? true : $('#ma-ativo').checked, site: location.origin + location.pathname };
         const { data, error } = await chamarUsuarios(corpo); await erroFn(error, data);
+        const uid = u.user_id || data?.id;
+        if (uid) for (const s of svs) {
+          const campos = { user_id: uid, descricao: s.descricao, valor: s.valor, ativo: s.ativo };
+          if (s.id) chk(await sb.from('tecnico_servicos').update(campos).eq('id', s.id));
+          else chk(await sb.from('tecnico_servicos').insert(campos));
+        }
         toast(novo ? (modo === 'convite' ? 'Convite enviado por e-mail' : 'Acesso criado') : 'Acesso salvo'); App.navegar(true);
       }
     });
+    const ligarSv = () => $$('[data-tirar]', m).forEach(b => b.onclick = () => b.closest('.sv-linha').remove());
+    $('#sv-add').onclick = () => { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); $$('#sv-lista .sv-desc').pop().focus(); };
+    ligarSv();
     const ajustar = () => {
-      const cli = $('#ma-papel').value === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
+      const papel = $('#ma-papel').value, cli = papel === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
+      $('#ma-serv').classList.toggle('hidden', papel !== 'terceirizado');
+      if (papel === 'terceirizado' && !$$('#sv-lista .sv-linha').length) { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); }
       const conv = novo && $('input[name="ma-modo"]:checked')?.value === 'convite';
       $('#ma-senha-campo').classList.toggle('hidden', conv); $('#ma-senha2-campo').classList.toggle('hidden', conv);
     };

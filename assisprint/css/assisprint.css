@@ -1483,3 +1483,9 @@ body.vf-aberto { overflow: hidden; }
 .ce-sec h3 { margin: 0; }
 .ce-sec .ap-acoes { margin: 0 0 0 auto; }
 #cd-aba > .card + .ce-sec { margin-top: 22px; }
+
+/* Acessos: a linha abre o acesso; serviços do terceirizado no mesmo formulário */
+.ma-servicos { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--borda, #e3e3ef); }
+.ma-servicos h3 { margin: 0 0 4px; font-size: 15px; }
+#ac-corpo tr.clicavel { cursor: pointer; }
+.ma-servicos .sv-cab, .ma-servicos .sv-linha { max-width: 820px; }
