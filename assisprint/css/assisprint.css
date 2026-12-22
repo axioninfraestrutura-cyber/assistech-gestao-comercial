@@ -1477,3 +1477,9 @@ body.vf-aberto { overflow: hidden; }
 .cf-total { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--roxo-claro); color: var(--titulo); font-size: 1.05rem; }
 .cf-total b { font-size: 1.2rem; }
 #cd-aba > .card + .card { margin-top: 14px; }
+
+/* Cliente › Equipamentos: impressoras e TI na mesma aba */
+.ce-sec { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; }
+.ce-sec h3 { margin: 0; }
+.ce-sec .ap-acoes { margin: 0 0 0 auto; }
+#cd-aba > .card + .ce-sec { margin-top: 22px; }

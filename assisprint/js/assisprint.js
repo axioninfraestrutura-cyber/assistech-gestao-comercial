@@ -991,6 +991,7 @@ const Equipe = {
   },
 
   async cliente(id, aba) {
+    if (aba === 'parque') aba = 'equipamentos';   // Impressoras e TI ficam na mesma aba
     const [c, todosEqs, sups, chs, acessos, filiais] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('id', id).maybeSingle().then(chk),
       sb.from('equipamentos').select('*').eq('cliente_id', id).order('apelido').then(chk),
@@ -1009,12 +1010,12 @@ const Equipe = {
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
     const filMap = Object.fromEntries(filiais.map(f => [f.id, f])), nomeFil = e => e.filial_id ? filMap[e.filial_id]?.nome || 'Filial' : 'Matriz';
-    const abas = [['info', 'Informações'], ['equipamentos', 'Impressoras'], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', 'Chamados'], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    const abas = [['info', 'Informações'], ['equipamentos', 'Equipamentos'], ['consumo', 'Consumo e faturamento'], ['chamados', 'Chamados'], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
       <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
         <p class="muted">${esc([c.cnpj, c.contato, c.telefone, c.email].filter(Boolean).join(' · ') || 'Sem dados de contato')}</p></div>
-        <div class="ap-acoes"><button class="btn" id="cd-editar">✎ Editar cliente</button><button class="btn btn-primario" id="cd-equip">+ Impressora</button></div></div>
+        <div class="ap-acoes"><button class="btn" id="cd-editar">✎ Editar cliente</button></div></div>
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="cd-aba"></div>`;
     const corpo = $('#cd-aba');
@@ -1048,11 +1049,15 @@ const Equipe = {
         $$('[data-filial]', corpo).forEach(b => b.onclick = () => this.modalFilial(filMap[+b.dataset.filial], c));
       }
     } else if (aba === 'equipamentos') {
-      corpo.innerHTML = `<div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th>${filiais.length ? '<th>Filial</th>' : ''}<th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
+      corpo.innerHTML = `<div class="ce-sec"><h3>Impressoras</h3><div class="ap-acoes"><button class="btn btn-sm btn-primario" id="cd-equip">+ Cadastrar impressora</button></div></div>
+        <div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th>${filiais.length ? '<th>Filial</th>' : ''}<th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
         ${eqs.map(e => `<tr class="clicavel ${e.ativo ? '' : 'inativo'}" data-ir="#/equip?id=${e.id}"><td><strong>${esc(e.numero_ativo || '—')}</strong></td><td><strong>${esc(nomeEquip(e))}</strong>${e.confirmar ? ' <span class="selo aviso" title="Encontrada pelo agente: confirme na aba Agente coletor">a confirmar</span>' : ''}<div class="sub">${esc(e.modelo || '')}</div></td>${filiais.length ? `<td>${esc(nomeFil(e))}</td>` : ''}<td>${esc(e.setor || '—')}</td>
           <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td>
           <td>${tonersCompactos(supPor[e.id])}</td><td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong></td><td>${fmtNum(cons.porEq[e.id]?.total)}</td></tr>`).join('')}
-        </tbody></table></div>` : `<div class="vazio">Nenhuma impressora ainda. Instale o agente coletor (aba <a class="link" href="#/cliente?id=${id}&aba=agente">Agente coletor</a>): ele encontra as impressoras da rede sozinho. Ou cadastre manualmente em "+ Impressora".</div>`}</div>`;
+        </tbody></table></div>` : `<div class="vazio">Nenhuma impressora ainda. Instale o agente coletor (aba <a class="link" href="#/cliente?id=${id}&aba=agente">Agente coletor</a>): ele encontra as impressoras da rede sozinho. Ou cadastre manualmente em "+ Cadastrar impressora".</div>`}</div>
+        <div class="ce-sec" id="ce-sec-ti"><h3>Computadores e outros equipamentos de TI</h3></div><div id="cd-ti"></div>`;
+      await Parque.tela({ clienteId: id, alvo: $('#cd-ti'), titulo: false });
+      const barraTi = $('#cd-ti .pq-acoes-aba'); if (barraTi) $('#ce-sec-ti').appendChild(barraTi);
     } else if (aba === 'consumo') {
       // Equipamentos de TI do cliente (todos, menos os devolvidos); os da Assistech em locação entram na fatura
       const ativosCli = chk(await sb.from('ativos').select('id,tipo,marca,modelo,serie,patrimonio,hostname,setor,responsavel,vinculo,valor_locacao,locacao_inicio,locacao_fim,situacao,filial_id')
@@ -1109,8 +1114,6 @@ const Equipe = {
           <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${esc(ch.status)}</span></td><td><button class="btn btn-sm" data-atender="${ch.id}">Atender</button></td></tr>`; }).join('')}
         </tbody></table></div>` : '<div class="vazio">Nenhum chamado deste cliente.</div>'}</div>`;
       $$('[data-atender]').forEach(b => b.onclick = () => this.modalAtender(chs.find(x => x.id === +b.dataset.atender)));
-    } else if (aba === 'parque') {
-      await Parque.tela({ clienteId: id, alvo: corpo, titulo: false });
     } else if (aba === 'agente') {
       const [eventos, ativosAg, tokens] = await Promise.all([
         sb.from('agente_eventos').select('*').eq('cliente_id', id).order('em', { ascending: false }).limit(40).then(chk),
@@ -1268,7 +1271,7 @@ const Equipe = {
     }
     $$('[data-ir]', corpo).forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
     $('#cd-editar').onclick = () => this.modalCliente(c);
-    $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
+    if ($('#cd-equip')) $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
   },
 
   modalFaixas(t, filiais = []) {

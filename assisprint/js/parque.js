@@ -201,7 +201,7 @@ const Parque = (() => {
       ? [['resumo', 'Resumo'], ['hardware', 'Hardware'], ['seguranca', 'Sistema e segurança'], ['programas', `Programas (${(sp.programas || []).length})`], ['uso', 'Uso e histórico']]
       : [['resumo', 'Resumo'], ['uso', 'Histórico']];
     if (!abas.some(([k]) => k === aba)) aba = 'resumo';
-    const voltar = window.AP_APP ? '#/equipamentos' : ehEquipe() ? (cli ? `#/cliente?id=${cli.id}&aba=parque` : '#/parque') : '#/parque';
+    const voltar = window.AP_APP ? '#/equipamentos' : ehEquipe() ? (cli ? `#/cliente?id=${cli.id}&aba=equipamentos` : '#/parque') : '#/parque';
     vista().innerHTML = `
       <a class="voltar" href="${voltar}">← ${ehEquipe() ? esc(cli?.nome || 'Parque de TI') : 'Meus equipamentos'}</a>
       <div class="ap-titulo pq-cab"><div class="pq-cab-id">${ico(a.tipo, 'grande')}<div><h1>${esc(nomeAtivo(a))}</h1>
@@ -440,7 +440,7 @@ const Parque = (() => {
     $('#pe-vinc').onchange = verLoc; verLoc();
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
       if (!await confirmar(`Excluir ${nomeAtivo(a)}? O histórico dele também é apagado. Se o agente ainda estiver instalado, o computador volta a aparecer na próxima coleta. Para tirar da lista sem apagar, use a situação "Devolvido".`, { titulo: 'Excluir equipamento', botao: 'Excluir' })) return;
-      try { chk(await sb.from('ativos').delete().eq('id', a.id)); fecharModal(); toast('Equipamento excluído'); location.hash = ehEquipe() ? `#/cliente?id=${a.cliente_id}&aba=parque` : '#/parque'; } catch (e) { erro(e); }
+      try { chk(await sb.from('ativos').delete().eq('id', a.id)); fecharModal(); toast('Equipamento excluído'); location.hash = ehEquipe() ? `#/cliente?id=${a.cliente_id}&aba=equipamentos` : '#/parque'; } catch (e) { erro(e); }
     };
   }
 
