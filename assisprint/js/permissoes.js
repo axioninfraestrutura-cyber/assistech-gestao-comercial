@@ -21,6 +21,9 @@ const PERMISSOES = {
       ['equipamentos.editar', 'Cadastrar e editar impressoras', 'Inclui confirmar impressoras novas e trocas encontradas pelo agente'],
       ['equipamentos.excluir', 'Excluir impressoras', ''],
       ['leituras.lancar', 'Lançar leituras manuais', 'Lançar e excluir leituras de contador']]],
+    ['Controle de toner', [
+      ['toner.ver', 'Ver a tela de toner', 'Nível de toner de todas as impressoras'],
+      ['toner.alertas', 'Configurar e disparar avisos de toner', 'Limite (%) e aviso ligado/desligado de cada impressora; botão "Avisar toner baixo agora"']]],
     ['Parque de TI', [
       ['ti.ver', 'Ver equipamentos de TI', 'Computadores, notebooks e demais equipamentos'],
       ['ti.editar', 'Cadastrar e editar equipamentos de TI', ''],

@@ -118,6 +118,12 @@ function ligarTrocas(conflitos, cliMap) {
     };
   });
 }
+// Lê todas as linhas de uma consulta, de 1000 em 1000 (o servidor devolve no máximo 1000 por vez).
+// mk monta a consulta de novo a cada página e precisa ter uma ordem fixa (ex.: .order('id')).
+async function todasLinhas(mk) {
+  const tudo = [];
+  for (let i = 0; ; i += 1000) { const r = chk(await mk().range(i, i + 999)); tudo.push(...r); if (r.length < 1000) return tudo; }
+}
 // Campo de pesquisa padrão: lupa, botão de limpar (aparece só com texto) e foco suave
 function campoBusca({ id, valor = '', placeholder = 'Buscar', classe = '' }) {
   return `<div class="ap-busca ${classe}"><svg class="ap-busca-lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="${id}" value="${esc(valor)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="${esc(placeholder)}"><button type="button" class="ap-busca-x" aria-label="Limpar pesquisa" tabindex="-1">×</button></div>`;
@@ -258,7 +264,7 @@ const App = {
     $('#ap-papel').textContent = nomePapel(eu.papel);
     const menu = (window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver') || ehTecnico()]]
       : ehTecnico() ? [['chamados', 'Meus chamados']]
-      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')],
+      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['toner', 'Toner', pode('toner.ver')],
           ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
           ['relatorios', 'Relatórios', pode('relatorios.ver') && veValores()], ['acessos', 'Acessos', podeAlgum('acessos.ver', 'acessos.editar', 'perfis.editar')]]
       : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos', podeAlgum('portal.equipamentos', 'portal.parque')], ['consumo', 'Consumo e fatura', pode('portal.consumo')],
@@ -288,13 +294,13 @@ const App = {
       ? { chamados: () => Telas.chamados(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : ehInterno()
       ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'info'),
-          equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
+          equipamentos: () => Equipe.equipamentos(), toner: () => Toner.tela(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => p.get('aba') === 'perfis' || !podeAlgum('acessos.ver', 'acessos.editar') ? Permissoes.perfis() : Equipe.acessos(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
     // Telas liberadas por permissão (o servidor também barra: isto só evita abrir uma tela vazia)
     const exige = window.AP_APP || ehTecnico() ? {}
-      : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'],
+      : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'], toner: ['toner.ver'],
           chamados: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], chamado: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], faturamento: ['faturamento.ver', 'fornecedores.ver'],
           acessos: ['acessos.ver', 'acessos.editar', 'perfis.editar'], relatorios: ['relatorios.ver'], 'chamados-relatorio': ['relatorios.ver'], parque: ['ti.ver'], ativo: ['ti.ver'], documentos: ['documentos.ver'] }
       : { equipamentos: ['portal.equipamentos', 'portal.parque'], equip: ['portal.equipamentos'], parque: ['portal.parque'], ativo: ['portal.parque'], consumo: ['portal.consumo'],
@@ -1586,7 +1592,7 @@ const Equipe = {
   modalAtender(ch) { return Chamados.editar(ch); },
 
   async equipamentos() {
-    const [eqs, clis, sups] = await Promise.all([sb.from('equipamentos').select('*').then(chk), sb.from('clientes').select('id,nome').order('nome').then(chk), sb.from('suprimentos').select('*').then(chk)]);
+    const [eqs, clis, sups] = await Promise.all([todasLinhas(() => sb.from('equipamentos').select('*').order('id')), sb.from('clientes').select('id,nome').order('nome').then(chk), todasLinhas(() => sb.from('suprimentos').select('*').order('equipamento_id').order('nome'))]);
     const cliMap = Object.fromEntries(clis.map(c => [c.id, c])); const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const ativos = eqs.filter(e => e.ativo && e.monitorar !== false);
     // duas (ou mais) impressoras ativas do mesmo cliente no mesmo IP: o técnico trocou a impressora e a nova pegou o IP da antiga
