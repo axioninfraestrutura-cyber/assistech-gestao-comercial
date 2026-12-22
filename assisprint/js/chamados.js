@@ -407,10 +407,11 @@ const Chamados = {
           if (!semAss && !assinatura) throw new Error('Colha a assinatura do responsável ou marque que ele não pode assinar.');
           if (semAss && just.length < 5) throw new Error('Escreva a justificativa da falta de assinatura.');
           const pasta = `${ch.cliente_id}/${ch.id}`, nomeArq = ext => `${pasta}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-          toast('Enviando fotos e vídeo…');
+          toast('Enviando fotos e vídeo… aguarde');
           const caminhosFotos = await fotos.enviar(pasta);
           const extV = (video.type.split('/')[1] || 'mp4').replace('quicktime', 'mov').replace('x-matroska', 'mkv');
           const caminhoVideo = nomeArq(extV);
+          toast(`Enviando o vídeo (${(video.size / 1048576).toFixed(1)} MB)…`);
           let r = await sb.storage.from('chamados').upload(caminhoVideo, video, { contentType: video.type || 'video/mp4' });
           if (r.error) throw new Error('Não consegui enviar o vídeo: ' + r.error.message);
           let caminhoAss = null;
@@ -432,11 +433,24 @@ const Chamados = {
     const fotos = seletorFotos($('#fi-fotos', m), { marca: `Chamado ${numCh(ch.id)}`, max: 6 });
     if ($('#fi-dispensar', m)) $('#fi-dispensar', m).onchange = ev => $('#fi-relatorio', m).classList.toggle('hidden', ev.target.checked);
     $('#fi-sem-ass', m).onchange = ev => { $('#fi-just-c', m).classList.toggle('hidden', !ev.target.checked); $('.fi-assinatura', m).classList.toggle('hidden', ev.target.checked); };
-    $('#fi-video', m).onchange = ev => {
-      const arq = ev.target.files[0]; if (!arq) return;
-      if (!arq.type.startsWith('video/')) { toast('Escolha um arquivo de vídeo', 'erro'); return; }
+    $('#fi-video', m).onchange = async ev => {
+      const arq = ev.target.files[0], info = $('#fi-video-info', m); if (!arq) return;
+      // no celular o vídeo da câmera às vezes vem sem tipo: aceita pelo nome do arquivo
+      const tipo = arq.type || ({ mp4: 'video/mp4', '3gp': 'video/3gpp', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska' }[(arq.name.split('.').pop() || '').toLowerCase()] || 'video/mp4');
+      if (!tipo.startsWith('video/')) { toast('Escolha um arquivo de vídeo', 'erro'); ev.target.value = ''; return; }
       if (arq.size > 50 * 1024 * 1024) { toast('O vídeo passou de 50 MB. Grave um vídeo mais curto (até 1 minuto).', 'erro'); ev.target.value = ''; return; }
-      video = arq; $('#fi-video-info', m).innerHTML = `<b>Vídeo pronto</b> · ${esc(arq.name || 'vídeo')} · ${(arq.size / 1048576).toFixed(1)} MB`;
+      // lê o vídeo agora (o Android entrega um link temporário que pode deixar de valer até a hora de enviar)
+      video = null; info.innerHTML = '<b>Preparando o vídeo…</b>';
+      try {
+        const dados = await arq.arrayBuffer();
+        if (!dados.byteLength) throw new Error('vazio');
+        video = new Blob([dados], { type: tipo });
+        info.innerHTML = `<b>Vídeo pronto</b> · ${(dados.byteLength / 1048576).toFixed(1)} MB`;
+      } catch (e) {
+        ev.target.value = '';
+        info.innerHTML = '<b class="fi-erro">Não consegui ler este vídeo.</b> Grave de novo ou escolha outro da galeria.';
+        toast('Não consegui ler o vídeo. Grave de novo ou escolha outro da galeria.', 'erro');
+      }
     };
     $('#fi-assinar', m).onclick = async () => {
       const b = await Assinatura.colher($('#fi-assinante', m).value.trim());

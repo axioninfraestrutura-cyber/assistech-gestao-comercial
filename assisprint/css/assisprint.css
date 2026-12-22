@@ -1388,3 +1388,7 @@ body.vf-aberto { overflow: hidden; }
 .fi-dispensa { justify-content: flex-start; text-align: left; font-weight: 500; }
 .fi-dispensa input { width: auto !important; flex: 0 0 auto; margin: 3px 0 0; }
 .fi-equip .sub { display: block; font-size: 11px; color: var(--texto-suave, #6b6b80); }
+/* app: mensagens sempre por cima das telas (finalizar, editar…) */
+.ap-app .toasts { z-index: 200; top: calc(12px + env(safe-area-inset-top)); bottom: auto; left: 12px; right: 12px; justify-items: center; }
+.ap-app .toast { max-width: 100%; }
+.fi-erro { color: #c0362c; }
