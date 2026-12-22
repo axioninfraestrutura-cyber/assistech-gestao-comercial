@@ -64,6 +64,7 @@ const PERMISSOES = {
       ['portal.chamados_abrir', 'Abrir chamados', ''],
       ['portal.chamados_todos', 'Ver os chamados de toda a empresa', 'Sem esta permissão, vê só os que abriu'],
       ['portal.chamados_reabrir', 'Reabrir pela garantia', 'Em até 30 dias depois de finalizado']]],
+    ['Agente coletor', [['portal.agente', 'Instalar o agente', 'Ver os computadores com o agente, a chave de instalação da empresa e baixar o instalador']]],
     ['Acessos', [['portal.acessos', 'Gerenciar os acessos da empresa', 'Criar, editar e bloquear os logins dos colaboradores']]],
   ],
 };
