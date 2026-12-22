@@ -266,7 +266,7 @@ const App = {
       : ehTecnico()
       ? { chamados: () => Telas.chamados(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : ehEquipe()
-      ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'equipamentos'),
+      ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'info'),
           equipamentos: () => Equipe.equipamentos(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => ehAdmin() ? Equipe.acessos() : Equipe.painel(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
@@ -911,11 +911,7 @@ const Equipe = {
         <label class="campo">Contato<input id="mc-contato" data-fmt="contato" placeholder="Nome ou telefone" value="${esc(c.contato || '')}"></label>
         <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
         <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(c.telefone || '')}"></label>
-        <label class="campo">CEP<input id="mc-cep" data-fmt="cep" inputmode="numeric" placeholder="00000-000 (preenche o resto)" value="${esc(c.cep || '')}"></label>
-        <div class="campo mc-duo mc-cid"><label class="campo">Cidade<input id="mc-cidade" value="${esc(c.cidade || '')}"></label><label class="campo">UF<input id="mc-uf" maxlength="2" placeholder="AM" value="${esc(c.uf || '')}"></label></div>
-        <label class="campo full mc-c2">Rua / avenida<input id="mc-rua" placeholder="Ex.: Av. Djalma Batista" value="${esc(c.logradouro || (!c.cep && !c.numero ? c.endereco || '' : ''))}"></label>
-        <div class="campo mc-duo mc-num"><label class="campo">Número<input id="mc-numero" placeholder="Nº ou s/n" value="${esc(c.numero || '')}"></label><label class="campo">Complemento<input id="mc-compl" placeholder="Sala, bloco (se tiver)" value="${esc(c.complemento || '')}"></label></div>
-        <label class="campo">Bairro<input id="mc-bairro" value="${esc(c.bairro || '')}"></label>
+        ${camposEndereco('mc', c)}
         <h4 class="full ap-sub">Contrato</h4>
         <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
         <div class="campo full">Tipo de cobrança
@@ -948,34 +944,60 @@ const Equipe = {
     });
     if (!window.AP_APP) $('#modal').classList.add('modal-cliente');   // janela larga, formulário em 4 colunas
     ligarContrato();
-    // CEP completo: busca rua, bairro, cidade e UF (ViaCEP) e leva o cursor para o número
-    let cepBuscado = digitosFmt(c.cep || '');
-    $('#mc-cep').addEventListener('input', async ev => {
-      const d = digitosFmt(ev.target.value); if (d.length !== 8 || d === cepBuscado) return; cepBuscado = d;
-      try {
-        const r = await (await fetch(`https://viacep.com.br/ws/${d}/json/`)).json();
-        if (r.erro) return mostrarErroCampo(ev.target, 'CEP não encontrado. Confira o número ou preencha o endereço à mão.');
-        mostrarErroCampo(ev.target, '');
-        if (r.logradouro) $('#mc-rua').value = r.logradouro;
-        if (r.bairro) $('#mc-bairro').value = r.bairro;
-        $('#mc-cidade').value = r.localidade || ''; $('#mc-uf').value = r.uf || '';
-        ($('#mc-rua').value ? $('#mc-numero') : $('#mc-rua')).focus();
-      } catch { toast('Não consegui buscar o CEP agora. Preencha o endereço à mão.', 'erro'); }
-    });
-    $('#mc-uf').addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/[^a-z]/gi, '').toUpperCase(); });
+    ligarCep('mc', c.cep);
     if (c.id) $('#mc-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;
       try { chk(await sb.from('clientes').delete().eq('id', c.id)); fecharModal(); toast('Cliente excluído'); location.hash = '#/clientes'; } catch (e) { erro(e); }
     };
   },
 
+  // Filial do cliente: CNPJ, endereço e contato próprio (ou o mesmo da matriz)
+  modalFilial(f, c) {
+    const proprio = !!f.contato_proprio, matriz = [c.contato, c.telefone, c.email].filter(Boolean).join(' · ') || 'sem contato cadastrado';
+    abrirModal(f.id ? `Editar filial · ${f.nome}` : `Nova filial · ${c.nome}`, `<div class="grid-form">
+        <label class="campo full mc-c2">Nome da filial *<input id="mf-nome" placeholder="Ex.: Loja Centro" value="${esc(f.nome || '')}"></label>
+        <label class="campo">CNPJ<input id="mf-cnpj" data-fmt="cnpj" inputmode="numeric" placeholder="00.000.000/0000-00" value="${esc(f.cnpj || '')}"></label>
+        ${camposEndereco('mf', f)}
+        <h4 class="full ap-sub">Contato</h4>
+        <label class="opcao-radio full"><input type="checkbox" id="mf-mesmo" ${proprio ? '' : 'checked'}> <span>Usar o contato da matriz <span class="muted small">(${esc(matriz)})</span></span></label>
+        <label class="campo mf-ct">Contato<input id="mf-contato" data-fmt="contato" placeholder="Nome ou telefone" value="${esc(f.contato || '')}"></label>
+        <label class="campo mf-ct">Telefone<input id="mf-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(f.telefone || '')}"></label>
+        <label class="campo mf-ct">E-mail<input id="mf-email" type="email" data-fmt="email" placeholder="loja@empresa.com.br" value="${esc(f.email || '')}"></label>
+        <label class="campo full">Observações<textarea id="mf-obs" rows="2">${esc(f.observacoes || '')}</textarea></label>
+      </div>`, {
+      salvar: f.id ? 'Salvar' : 'Cadastrar filial',
+      extraRodape: f.id ? '<button class="btn btn-perigo" id="mf-excluir" style="margin-right:auto">Excluir filial</button>' : '',
+      onSalvar: async () => {
+        const mesmo = $('#mf-mesmo').checked;
+        if (mesmo) ['#mf-contato', '#mf-tel', '#mf-email'].forEach(s => { $(s).value = ''; });
+        validarFormatos($('#modal'));
+        const v = s => $(s).value.trim() || null;
+        const campos = { cliente_id: f.cliente_id, nome: v('#mf-nome'), cnpj: v('#mf-cnpj'), ...lerEndereco('mf'), contato_proprio: !mesmo,
+          contato: v('#mf-contato'), telefone: v('#mf-tel'), email: v('#mf-email'), observacoes: v('#mf-obs') };
+        if (!campos.nome) throw new Error('Informe o nome da filial');
+        if (!mesmo && !campos.contato && !campos.telefone && !campos.email) throw new Error('Preencha o contato da filial ou marque "Usar o contato da matriz".');
+        if (f.id) chk(await sb.from('filiais').update(campos).eq('id', f.id));
+        else chk(await sb.from('filiais').insert(campos));
+        toast(f.id ? 'Filial salva' : 'Filial cadastrada'); App.navegar(true);
+      },
+    });
+    ligarCep('mf', f.cep);
+    const contatos = () => $$('.mf-ct').forEach(el => el.classList.toggle('hidden', $('#mf-mesmo').checked));
+    $('#mf-mesmo').onchange = contatos; contatos();
+    if (f.id) $('#mf-excluir').onclick = async () => {
+      if (!await confirmar(`Excluir a filial "${f.nome}"? As impressoras e equipamentos dela passam para a matriz.`, { titulo: 'Excluir filial', botao: 'Excluir' })) return;
+      try { chk(await sb.from('filiais').delete().eq('id', f.id)); fecharModal(); toast('Filial excluída'); App.navegar(true); } catch (e) { erro(e); }
+    };
+  },
+
   async cliente(id, aba) {
-    const [c, todosEqs, sups, chs, acessos] = await Promise.all([
+    const [c, todosEqs, sups, chs, acessos, filiais] = await Promise.all([
       sb.from('clientes').select(CLI_COLS).eq('id', id).maybeSingle().then(chk),
       sb.from('equipamentos').select('*').eq('cliente_id', id).order('apelido').then(chk),
       sb.from('suprimentos').select('*').then(chk),
       sb.from('chamados').select('*').eq('cliente_id', id).order('created_at', { ascending: false }).limit(100).then(chk),
       sb.from('usuarios').select('*').eq('cliente_id', id).order('nome').then(chk),
+      sb.from('filiais').select('*').eq('cliente_id', id).order('nome').then(chk),
     ]);
     if (!c) { vista().innerHTML = '<div class="vazio">Cliente não encontrado.</div>'; return; }
     // "não monitorar": fora das listas; aparecem só em "Impressoras ignoradas" (aba Agente coletor)
@@ -986,7 +1008,8 @@ const Equipe = {
     const [cons, mensal] = await Promise.all([consumo(id, per.de, per.ate), aba === 'consumo' ? mensalPorEq(id) : []]);
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
-    const abas = [['equipamentos', `Impressoras (${eqs.length})`], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    const filMap = Object.fromEntries(filiais.map(f => [f.id, f])), nomeFil = e => e.filial_id ? filMap[e.filial_id]?.nome || 'Filial' : 'Matriz';
+    const abas = [['info', `Informações${filiais.length ? ` (${filiais.length} filia${filiais.length > 1 ? 'is' : 'l'})` : ''}`], ['equipamentos', `Impressoras (${eqs.length})`], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
       <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
@@ -1001,9 +1024,38 @@ const Equipe = {
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="cd-aba"></div>`;
     const corpo = $('#cd-aba');
-    if (aba === 'equipamentos') {
-      corpo.innerHTML = `<div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th><th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
-        ${eqs.map(e => `<tr class="clicavel ${e.ativo ? '' : 'inativo'}" data-ir="#/equip?id=${e.id}"><td><strong>${esc(e.numero_ativo || '—')}</strong></td><td><strong>${esc(nomeEquip(e))}</strong><div class="sub">${esc(e.modelo || '')}</div></td><td>${esc(e.setor || '—')}</td>
+    if (aba === 'info') {
+      const contatoFil = f => f.contato_proprio ? [f.contato, f.telefone, f.email].filter(Boolean).map(esc).join('<br>') || '—' : '<span class="muted">Mesmo da matriz</span>';
+      corpo.innerHTML = `<div class="grid-2 ci-info">
+        <div class="card card-pad"><h3>Dados do cliente ${ehAdmin() ? '<button class="btn btn-sm" id="ci-editar">✎ Editar</button>' : ''}</h3>
+          <dl class="ap-dados">
+            <dt>Empresa</dt><dd>${esc(c.nome)} ${c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo">Inativo</span>'}</dd>
+            <dt>${String(c.cnpj || '').replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ'}</dt><dd>${esc(c.cnpj || '—')}</dd>
+            <dt>Contato</dt><dd>${esc(c.contato || '—')}</dd>
+            <dt>Telefone</dt><dd>${esc(c.telefone || '—')}</dd>
+            <dt>E-mail</dt><dd>${esc(c.email || '—')}</dd>
+            <dt>Endereço</dt><dd>${esc(c.endereco || '—')}</dd>
+            <dt>Contrato</dt><dd>${esc(c.contrato || '—')}</dd>
+            <dt>Cobrança</dt><dd>${c.modalidade === 'pagina' ? 'Sem franquia (por página)' : `Com franquia: ${fmtNum(c.franquia_pb || 0)} P&B${c.franquia_cor ? ' + ' + fmtNum(c.franquia_cor) + ' coloridas' : ''}`}</dd>
+            <dt>Fechamento</dt><dd>Todo dia ${c.dia_fechamento ?? 1}</dd>
+            ${c.observacoes ? `<dt>Observações</dt><dd>${esc(c.observacoes)}</dd>` : ''}
+          </dl></div>
+        <div class="card card-pad"><h3>Filiais <span class="muted small">(${filiais.length})</span> ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="ci-nova-filial">+ Nova filial</button>' : ''}</h3>
+          <p class="small muted" style="margin-top:-6px">Cada filial tem CNPJ e endereço próprios. As impressoras e equipamentos de TI podem ser ligados a uma filial, e uma faixa de IP do agente também (aba Agente coletor).</p>
+          ${filiais.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Filial</th><th>Endereço</th><th>Contato</th><th>Impressoras</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+            ${filiais.map(f => `<tr><td><strong>${esc(f.nome)}</strong><div class="sub">${esc(f.cnpj || 'sem CNPJ')}</div></td><td class="small">${esc(f.endereco || '—')}</td>
+              <td class="small">${contatoFil(f)}</td><td>${todosEqs.filter(e => e.filial_id === f.id && e.monitorar !== false).length}</td>
+              ${ehAdmin() ? `<td><button class="btn btn-sm" data-filial="${f.id}">✎ Editar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
+            : '<div class="vazio">Nenhuma filial cadastrada. Tudo fica na matriz.</div>'}
+        </div></div>`;
+      if (ehAdmin()) {
+        $('#ci-editar').onclick = () => this.modalCliente(c);
+        $('#ci-nova-filial').onclick = () => this.modalFilial({ cliente_id: id }, c);
+        $$('[data-filial]', corpo).forEach(b => b.onclick = () => this.modalFilial(filMap[+b.dataset.filial], c));
+      }
+    } else if (aba === 'equipamentos') {
+      corpo.innerHTML = `<div class="card">${eqs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Impressora</th>${filiais.length ? '<th>Filial</th>' : ''}<th>Setor</th><th>Série / IP</th><th>Status</th><th>Toner</th><th>Contador</th><th>Páginas no período</th></tr></thead><tbody>
+        ${eqs.map(e => `<tr class="clicavel ${e.ativo ? '' : 'inativo'}" data-ir="#/equip?id=${e.id}"><td><strong>${esc(e.numero_ativo || '—')}</strong></td><td><strong>${esc(nomeEquip(e))}</strong>${e.confirmar ? ' <span class="selo aviso" title="Encontrada pelo agente: confirme na aba Agente coletor">a confirmar</span>' : ''}<div class="sub">${esc(e.modelo || '')}</div></td>${filiais.length ? `<td>${esc(nomeFil(e))}</td>` : ''}<td>${esc(e.setor || '—')}</td>
           <td class="small">${esc(e.serie || '—')}<div class="sub">${esc(e.ip || '')}</div></td><td>${seloStatus(e)}${e.ultima_leitura_em ? `<div class="sub">${relativo(e.ultima_leitura_em)}</div>` : ''}</td>
           <td>${tonersCompactos(supPor[e.id])}</td><td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong></td><td>${fmtNum(cons.porEq[e.id]?.total)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="vazio">Nenhuma impressora ainda. Instale o agente coletor (aba <a class="link" href="#/cliente?id=${id}&aba=agente">Agente coletor</a>): ele encontra as impressoras da rede sozinho. Ou cadastre manualmente em "+ Impressora".</div>`}</div>`;
@@ -1032,7 +1084,7 @@ const Equipe = {
         sb.from('agente_eventos').select('*').eq('cliente_id', id).order('em', { ascending: false }).limit(40).then(chk),
         sb.from('ativos').select('id,maquina_id,hostname,marca,modelo,ultimo_contato,agente_versao,usuario_logado,setor').eq('cliente_id', id).eq('origem', 'agente').neq('tipo', 'monitor').order('hostname').then(chk),
         // token de cada computador (o hash do token nunca é lido pelo navegador)
-        sb.from('agente_tokens').select('id,maquina_id,maquina,criado_em,visto_em,versao,bloqueado_em,redes,usar_principal,faixas,config_em').eq('cliente_id', id).then(chk),
+        sb.from('agente_tokens').select('id,maquina_id,maquina,criado_em,visto_em,versao,bloqueado_em,redes,usar_principal,faixas,faixas_filial,config_em').eq('cliente_id', id).then(chk),
       ]);
       // computadores: os que enviam inventário + os que já receberam token e ainda não enviaram
       const pcs = ativosAg.map(a => ({ ...a, tk: tokens.find(t => t.maquina_id === a.maquina_id) || null }));
@@ -1044,10 +1096,22 @@ const Equipe = {
       const comToken = tokens.filter(t => !t.bloqueado_em).sort((a, b) => (b.redes?.length || 0) - (a.redes?.length || 0) || new Date(b.visto_em || 0) - new Date(a.visto_em || 0));
       const faixasTxt = t => {
         const p = t.usar_principal !== false ? (t.redes?.length ? t.redes.map(r => `<span class="ag-faixa principal" title="Rede deste computador">${esc(r)}</span>`).join('') : '<span class="muted small">rede do computador (aparece após a próxima coleta com o agente 1.6)</span>') : '<span class="muted small">faixa principal desligada</span>';
-        return p + (t.faixas || []).map(f => `<span class="ag-faixa">${esc(f)}</span>`).join('');
+        return p + (t.faixas || []).map(f => { const fil = filMap[t.faixas_filial?.[f]]; return `<span class="ag-faixa"${fil ? ` title="Filial ${esc(fil.nome)}"` : ''}>${esc(f)}${fil ? ` · ${esc(fil.nome)}` : ''}</span>`; }).join('');
       };
       const eqMonit = eqs.filter(e => e.ativo);
-      corpo.innerHTML = `<div class="grid-2 ag-config">
+      // Encontradas pelo agente e ainda não conferidas: de quem é, se monitora e de qual filial
+      const pendentes = eqs.filter(e => e.confirmar);
+      const selFil = e => filiais.length ? `<select class="ag-cf-fil"><option value="">Matriz (principal)</option>${filiais.map(f => `<option value="${f.id}" ${e.filial_id === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>` : '';
+      const cardConfirmar = pendentes.length && ehAdmin() ? `<div class="card card-pad ag-confirmar"><h3>Impressoras novas para confirmar <span class="muted small">(${pendentes.length})</span></h3>
+          <p class="small muted" style="margin-top:-6px">O agente encontrou estas impressoras na rede. Diga de quem é cada uma${filiais.length ? ' e de qual filial' : ''}. Se não fizer parte do contrato, clique em <b>Não monitorar</b>.${filiais.length ? ' A filial já vem marcada quando a faixa de IP está ligada a ela.' : ''}</p>
+          <div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>IP / série</th><th>De quem é</th>${filiais.length ? '<th>Filial</th>' : ''}<th></th></tr></thead><tbody>
+          ${pendentes.map(e => `<tr data-cf="${e.id}"><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc(e.modelo || '')}</div></td>
+            <td class="small pq-mono">${esc(e.ip || '—')}<div class="sub">${esc(e.serie || '')}</div></td>
+            <td><select class="ag-cf-prop"><option value="">Escolha…</option>${Object.entries(DONO_IMP).map(([v, t]) => `<option value="${v}" ${e.propriedade === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+            ${filiais.length ? `<td>${selFil(e)}</td>` : ''}
+            <td class="ag-cf-acoes"><button class="btn btn-sm btn-primario" data-cf-ok>Confirmar</button><button class="btn btn-sm" data-cf-nao>Não monitorar</button></td></tr>`).join('')}
+          </tbody></table></div></div>` : '';
+      corpo.innerHTML = `${cardConfirmar}<div class="grid-2 ag-config">
         <div class="card card-pad"><h3>Onde procurar impressoras</h3>
           <p class="small muted" style="margin-top:-6px">Cada agente procura na <b>faixa principal</b> (a rede do computador onde está instalado) e nas <b>faixas extras</b> que você adicionar, por exemplo as lojas ligadas a um servidor central. Vale a partir da próxima coleta (até 15 min).</p>
           ${comToken.length ? `<div class="ag-faixas-lista">${comToken.map(t => `<div class="ag-faixas-item"><div><b>${esc(t.maquina || '—')}</b>
@@ -1059,7 +1123,7 @@ const Equipe = {
         </div>
         <div class="card card-pad"><h3>Impressoras monitoradas <span class="muted small">(${eqMonit.length})</span></h3>
           <p class="small muted" style="margin-top:-6px">Impressora da rede que não é do contrato? Clique em <b>Não monitorar</b>: ela some das listas, dos painéis e dos alertas e o agente para de gravar os dados dela.</p>
-          ${eqMonit.length ? `<div class="tabela-wrap ag-monit"><table class="tabela-compacta"><tbody>${eqMonit.map(e => `<tr><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc([e.modelo, e.setor].filter(Boolean).join(' · '))}</div></td>
+          ${eqMonit.length ? `<div class="tabela-wrap ag-monit"><table class="tabela-compacta"><tbody>${eqMonit.map(e => `<tr><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc([e.modelo, e.setor, filiais.length ? nomeFil(e) : null].filter(Boolean).join(' · '))}</div></td>
             <td class="small pq-mono">${esc(e.ip || '—')}<div class="sub">${esc(e.serie || '')}</div></td>
             <td>${ehAdmin() ? `<button class="btn btn-sm" data-monitorar="${e.id}" data-valor="0">Não monitorar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma impressora monitorada.</div>'}
           <h4 class="ap-sub">Impressoras ignoradas <span class="muted small">(${ignoradas.length})</span></h4>
@@ -1117,12 +1181,27 @@ const Equipe = {
         const sim = b.dataset.valor === '1', e = todosEqs.find(x => x.id === +b.dataset.monitorar);
         if (!sim && !await confirmar(`Não monitorar ${nomeEquip(e)}${e.ip ? ' (' + e.ip + ')' : ''}? Ela sai das listas, dos painéis, dos alertas e do faturamento, e o agente para de gravar os dados dela. Dá para voltar a monitorar aqui mesmo.`, { titulo: 'Não monitorar impressora', botao: 'Não monitorar' })) return;
         try {
-          chk(await sb.from('equipamentos').update({ monitorar: sim, ativo: sim }).eq('id', e.id));
+          chk(await sb.from('equipamentos').update({ monitorar: sim, ativo: sim, confirmar: false }).eq('id', e.id));
           if (!sim) chk(await sb.from('alertas').update({ resolvido_em: new Date().toISOString() }).eq('equipamento_id', e.id).is('resolvido_em', null));
           toast(sim ? 'Impressora volta a ser monitorada' : 'Impressora ignorada'); App.navegar(true);
         } catch (er) { erro(er); }
       });
-      $$('[data-faixas]', corpo).forEach(b => b.onclick = () => this.modalFaixas(tokens.find(t => t.id === +b.dataset.faixas)));
+      $$('[data-cf]', corpo).forEach(tr => {
+        const e = todosEqs.find(x => x.id === +tr.dataset.cf), prop = () => $('.ag-cf-prop', tr).value || null, fil = () => +($('.ag-cf-fil', tr)?.value || 0) || null;
+        $('[data-cf-ok]', tr).onclick = async () => {
+          if (!prop()) { $('.ag-cf-prop', tr).focus(); return toast('Escolha de quem é a impressora (Assistech ou cliente).', 'erro'); }
+          try { chk(await sb.from('equipamentos').update({ propriedade: prop(), filial_id: fil(), confirmar: false }).eq('id', e.id)); toast(`${nomeEquip(e)} confirmada`); App.navegar(true); } catch (er) { erro(er); }
+        };
+        $('[data-cf-nao]', tr).onclick = async () => {
+          if (!await confirmar(`Não monitorar ${nomeEquip(e)}${e.ip ? ' (' + e.ip + ')' : ''}? Ela sai das listas e do faturamento e o agente para de gravar os dados dela. Dá para voltar a monitorar em "Impressoras ignoradas".`, { titulo: 'Não monitorar impressora', botao: 'Não monitorar' })) return;
+          try {
+            chk(await sb.from('equipamentos').update({ monitorar: false, ativo: false, confirmar: false, propriedade: prop(), filial_id: fil() }).eq('id', e.id));
+            chk(await sb.from('alertas').update({ resolvido_em: new Date().toISOString() }).eq('equipamento_id', e.id).is('resolvido_em', null));
+            toast('Impressora ignorada'); App.navegar(true);
+          } catch (er) { erro(er); }
+        };
+      });
+      $$('[data-faixas]', corpo).forEach(b => b.onclick = () => this.modalFaixas(tokens.find(t => t.id === +b.dataset.faixas), filiais));
       $$('[data-bloq]', corpo).forEach(b => b.onclick = async ev => {
         ev.stopPropagation();
         const bloquear = b.dataset.bloquear === '1', nome = b.closest('tr').querySelector('strong').textContent;
@@ -1160,22 +1239,24 @@ const Equipe = {
     $('#cd-equip').onclick = () => this.modalEquipamento({ cliente_id: id });
   },
 
-  modalFaixas(t) {
-    const linhaFaixa = (v = '') => `<div class="ag-faixa-ed"><input class="ag-faixa-in" inputmode="decimal" value="${esc(v)}" placeholder="Ex.: 192.168.10.1-254"><button type="button" class="btn btn-sm" data-tirar title="Remover">✕</button></div>`;
+  modalFaixas(t, filiais = []) {
+    const selFil = v => filiais.length ? `<select class="ag-faixa-fil" title="De qual filial é esta faixa"><option value="">Matriz (principal)</option>${filiais.map(f => `<option value="${f.id}" ${+v === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>` : '';
+    const linhaFaixa = (v = '') => `<div class="ag-faixa-ed${filiais.length ? ' com-filial' : ''}"><input class="ag-faixa-in" inputmode="decimal" value="${esc(v)}" placeholder="Ex.: 192.168.10.1-254">${selFil(t.faixas_filial?.[v])}<button type="button" class="btn btn-sm" data-tirar title="Remover">✕</button></div>`;
     abrirModal(`Faixas de IP · ${t.maquina || 'computador'}`, `
       <label class="opcao-radio full"><input type="checkbox" id="fx-principal" ${t.usar_principal !== false ? 'checked' : ''}>
         <span>Procurar na <b>faixa principal</b>: ${t.redes?.length ? t.redes.map(r => `<span class="ag-faixa principal">${esc(r)}</span>`).join(' ') : '<span class="muted">rede deste computador (detectada na próxima coleta)</span>'}</span></label>
       <h4 class="ap-sub">Faixas extras</h4>
-      <p class="small muted" style="margin-top:-6px">Para impressoras em outras redes que este computador alcança: lojas ligadas ao servidor, VLANs, outro andar. Formatos: <code>192.168.10.1-254</code>, <code>192.168.10.0/24</code> ou um IP só (<code>10.0.5.20</code>).</p>
+      <p class="small muted" style="margin-top:-6px">Para impressoras em outras redes que este computador alcança: lojas ligadas ao servidor, VLANs, outro andar. Formatos: <code>192.168.10.1-254</code>, <code>192.168.10.0/24</code> ou um IP só (<code>10.0.5.20</code>).${filiais.length ? ' Escolha ao lado de qual <b>filial</b> é cada faixa: as impressoras novas encontradas nela já entram nessa filial.' : ''}</p>
       <div id="fx-lista">${(t.faixas || []).map(f => linhaFaixa(f)).join('')}</div>
       <button type="button" class="btn btn-sm" id="fx-add">+ Adicionar faixa de IP</button>
       <p class="small muted">O computador precisa alcançar essas redes (rota/VPN) e as impressoras precisam responder ao SNMP (porta UDP 161).</p>`, {
       onSalvar: async () => {
         const extras = [...new Set($$('.ag-faixa-in').map(i => i.value.trim().replace(/\s+/g, '')).filter(Boolean))];
+        const mapa = {}; $$('.ag-faixa-ed').forEach(l => { const f = $('.ag-faixa-in', l).value.trim().replace(/\s+/g, ''), fil = +($('.ag-faixa-fil', l)?.value || 0); if (f && fil) mapa[f] = fil; });
         const ruim = extras.find(f => !/^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3}(-\d{1,3})?|0\/24)$/.test(f) || f.split(/[.\-/]/).slice(0, 4).some(n => +n > 255));
         if (ruim) throw new Error(`Faixa de IP inválida: ${ruim}. Use 192.168.10.1-254, 192.168.10.0/24 ou um IP.`);
         if (!$('#fx-principal').checked && !extras.length) throw new Error('Deixe a faixa principal ligada ou adicione ao menos uma faixa extra.');
-        chk(await sb.rpc('configurar_agente', { t: t.id, principal: $('#fx-principal').checked, extras }));
+        chk(await sb.rpc('configurar_agente', { t: t.id, principal: $('#fx-principal').checked, extras, filiais: mapa }));
         toast('Faixas salvas. Valem na próxima coleta do agente.'); App.navegar(true);
       },
     });
@@ -1185,12 +1266,14 @@ const Equipe = {
     ligar();
   },
 
-  modalEquipamento(e, clientes = null) {
+  async modalEquipamento(e, clientes = null) {
     const pedeCliente = !e.id && !e.cliente_id && clientes && clientes.length;
+    let fils = []; try { fils = await buscarFiliais(pedeCliente ? clientes.map(c => c.id) : [e.cliente_id]); } catch { }
     abrirModal(e.id ? 'Editar impressora' : 'Nova impressora', `<div class="grid-form">
         ${pedeCliente ? `<label class="campo full">Cliente<select id="me-cli">${opcoes(clientes.map(c => ({ v: c.id, t: c.nome })))}</select></label>` : ''}
         <label class="campo">Nº do ativo (patrimônio)<input id="me-numativo" value="${esc(e.numero_ativo || '')}" placeholder="Ex.: 000123"></label>
-        <span></span>
+        <label class="campo">De quem é<select id="me-prop">${opcoes([{ v: '', t: 'Não informado' }, ...Object.entries(DONO_IMP).map(([v, t]) => ({ v, t }))], e.propriedade || '')}</select></label>
+        ${campoFilial('me-fil')}
         <label class="campo">Nome / apelido<input id="me-apelido" value="${esc(e.apelido || '')}" placeholder="Ex.: Impressora do Financeiro"></label>
         <label class="campo">Setor / local<input id="me-setor" value="${esc(e.setor || '')}"></label>
         <label class="campo">Fabricante<input id="me-fab" value="${esc(e.fabricante || '')}"></label>
@@ -1224,6 +1307,7 @@ const Equipe = {
           valor_mensal: lerValor('#me-valor', 'Valor mensal da impressora') ?? 0,
           valor_pagina_pb: lerValor('#me-ppb', 'Preço por página P&B'), valor_pagina_cor: lerValor('#me-pcor', 'Preço por página colorida') };
         campos.numero_ativo = $('#me-numativo').value.trim() || null;
+        Object.assign(campos, { propriedade: $('#me-prop').value || null, filial_id: +($('#me-fil')?.value || 0) || null, confirmar: false });
         const lim = (s, r) => { const v = Math.round(Number($(s).value)); if (!(v >= 1 && v <= 50)) throw new Error(`${r}: use um valor de 1 a 50%`); return v; };
         Object.assign(campos, { alerta_toner: $('#me-al-toner').checked, alerta_cilindro: $('#me-al-cil').checked, monitorar: $('#me-monitorar').checked,
           limite_toner: lim('#me-lim-toner', 'Aviso de toner'), limite_cilindro: lim('#me-lim-cil', 'Aviso de cilindro') });
@@ -1235,6 +1319,9 @@ const Equipe = {
         App.navegar(true);
       }
     });
+    const cliAtual = () => pedeCliente ? $('#me-cli').value : e.cliente_id;
+    encherFilial('me-fil', fils, cliAtual(), e.filial_id);
+    if (pedeCliente) $('#me-cli').addEventListener('change', () => encherFilial('me-fil', fils, cliAtual(), null));
     if (e.id) $('#me-excluir').onclick = async () => {
       if (!await confirmar('Excluir esta impressora com todo o histórico de leituras? Para só tirar do contrato, desmarque "Ativa no contrato".')) return;
       try { chk(await sb.from('equipamentos').delete().eq('id', e.id)); fecharModal(); toast('Impressora excluída'); location.hash = `#/cliente?id=${e.cliente_id}`; } catch (er) { erro(er); }
@@ -1535,9 +1622,47 @@ function numeroBR(txt) {
   return Number.isFinite(n) ? n : NaN;
 }
 // Endereço do cadastro de cliente: as partes + "endereco" numa linha só (usada nos relatórios)
-function lerEndereco() {
-  const v = s => $(s).value.trim() || null;
-  const e = { cep: v('#mc-cep'), logradouro: v('#mc-rua'), numero: v('#mc-numero'), complemento: v('#mc-compl'), bairro: v('#mc-bairro'), cidade: v('#mc-cidade'), uf: v('#mc-uf') };
+// Filiais: campo "Filial" (Matriz + filiais do cliente) que só aparece quando o cliente tem filial
+async function buscarFiliais(clienteIds) {
+  const ids = [...new Set(clienteIds.filter(Boolean).map(Number))];
+  return ids.length ? chk(await sb.from('filiais').select('id,cliente_id,nome').in('cliente_id', ids).order('nome')) : [];
+}
+const campoFilial = id => `<label class="campo hidden" id="${id}-campo">Filial<select id="${id}"></select></label>`;
+function encherFilial(id, filiais, clienteId, valor) {
+  const l = filiais.filter(f => f.cliente_id === +clienteId), sel = $('#' + id); if (!sel) return;
+  sel.innerHTML = '<option value="">Matriz (principal)</option>' + l.map(f => `<option value="${f.id}" ${+valor === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
+  $('#' + id + '-campo').classList.toggle('hidden', !l.length);
+}
+const DONO_IMP = { assistech: 'Da Assistech (contrato)', cliente: 'Do cliente' };
+
+// Campos de endereço (cliente "mc", filial "mf"): CEP, Cidade/UF, Rua, Número/Complemento, Bairro
+function camposEndereco(p, o = {}) {
+  return `<label class="campo">CEP<input id="${p}-cep" data-fmt="cep" inputmode="numeric" placeholder="00000-000 (preenche o resto)" value="${esc(o.cep || '')}"></label>
+    <div class="campo mc-duo mc-cid"><label class="campo">Cidade<input id="${p}-cidade" value="${esc(o.cidade || '')}"></label><label class="campo">UF<input id="${p}-uf" maxlength="2" placeholder="AM" value="${esc(o.uf || '')}"></label></div>
+    <label class="campo full mc-c2">Rua / avenida<input id="${p}-rua" placeholder="Ex.: Av. Djalma Batista" value="${esc(o.logradouro || (!o.cep && !o.numero ? o.endereco || '' : ''))}"></label>
+    <div class="campo mc-duo mc-num"><label class="campo">Número<input id="${p}-numero" placeholder="Nº ou s/n" value="${esc(o.numero || '')}"></label><label class="campo">Complemento<input id="${p}-compl" placeholder="Sala, bloco (se tiver)" value="${esc(o.complemento || '')}"></label></div>
+    <label class="campo">Bairro<input id="${p}-bairro" value="${esc(o.bairro || '')}"></label>`;
+}
+// CEP completo: busca rua, bairro, cidade e UF (ViaCEP) e leva o cursor para o número
+function ligarCep(p, cepAtual) {
+  let buscado = digitosFmt(cepAtual || '');
+  $(`#${p}-cep`).addEventListener('input', async ev => {
+    const d = digitosFmt(ev.target.value); if (d.length !== 8 || d === buscado) return; buscado = d;
+    try {
+      const r = await (await fetch(`https://viacep.com.br/ws/${d}/json/`)).json();
+      if (r.erro) return mostrarErroCampo(ev.target, 'CEP não encontrado. Confira o número ou preencha o endereço à mão.');
+      mostrarErroCampo(ev.target, '');
+      if (r.logradouro) $(`#${p}-rua`).value = r.logradouro;
+      if (r.bairro) $(`#${p}-bairro`).value = r.bairro;
+      $(`#${p}-cidade`).value = r.localidade || ''; $(`#${p}-uf`).value = r.uf || '';
+      ($(`#${p}-rua`).value ? $(`#${p}-numero`) : $(`#${p}-rua`)).focus();
+    } catch { toast('Não consegui buscar o CEP agora. Preencha o endereço à mão.', 'erro'); }
+  });
+  $(`#${p}-uf`).addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/[^a-z]/gi, '').toUpperCase(); });
+}
+function lerEndereco(p = 'mc') {
+  const v = s => $(`#${p}-${s}`).value.trim() || null;
+  const e = { cep: v('cep'), logradouro: v('rua'), numero: v('numero'), complemento: v('compl'), bairro: v('bairro'), cidade: v('cidade'), uf: v('uf') };
   const rua = [e.logradouro, e.numero].filter(Boolean).join(', ') + (e.complemento ? ' - ' + e.complemento : '');
   const cid = [e.cidade, e.uf].filter(Boolean).join('/');
   e.endereco = [rua, e.bairro, cid, e.cep ? 'CEP ' + e.cep : ''].filter(Boolean).join(' - ') || null;

@@ -26,6 +26,14 @@ const STATUS = ["ok", "aviso", "erro", "offline", "desconhecido"];
 // cilindro / unidade de imagem / fotocondutor (não é toner)
 const CILINDRO = /cilindro|drum|imaging|fotocondutor|photo ?conductor|\bopc\b|unidade de imagem|tambor/i;
 const FAIXA = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3}(-\d{1,3})?|0\/24)$/;
+// O IP está dentro da faixa? (192.168.1.1-254, 192.168.1.0/24 ou um IP só)
+function ipNaFaixa(ip: string, faixa: string) {
+  const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})(?:-(\d{1,3})|\/24)?$/.exec(faixa), p = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m || !p || m[1] !== p[1]) return false;
+  const n = +p[2];
+  if (faixa.endsWith("/24")) return true;
+  return m[3] ? n >= +m[2] && n <= +m[3] : n === +m[2];
+}
 
 // token do agente: um por computador (instalações 1.5 em diante; o banco guarda só o hash) ou, nas instalações
 // antigas, o token do cliente
@@ -34,16 +42,16 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 async function autenticar(db: any, token: string, maquinaId: string | null) {
   if (/^[0-9a-f]{64}$/i.test(token)) {
     const h = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token.toLowerCase())));
-    const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em, usar_principal, faixas").eq("token_hash", h).maybeSingle();
+    const { data: t } = await db.from("agente_tokens").select("id, cliente_id, maquina_id, bloqueado_em, usar_principal, faixas, faixas_filial").eq("token_hash", h).maybeSingle();
     if (!t) return { erro: "Token não reconhecido. Instale o agente de novo.", status: 401 };
     if (t.bloqueado_em) return { erro: "Este computador foi bloqueado no AssisPrint.", status: 403 };
     if (maquinaId && maquinaId.startsWith("win:") && t.maquina_id.startsWith("win:") && maquinaId !== t.maquina_id)
       return { erro: "Este token é de outro computador.", status: 403 };
-    const { data: cli } = await db.from("clientes").select("id, ativo").eq("id", t.cliente_id).single();
+    const { data: cli } = await db.from("clientes").select("id, ativo, nome").eq("id", t.cliente_id).single();
     return { cli, tokenId: t.id as number, tk: t };
   }
   if (/^[0-9a-f-]{36}$/i.test(token)) {
-    const { data: cli } = await db.from("clientes").select("id, ativo").eq("token_agente", token).maybeSingle();
+    const { data: cli } = await db.from("clientes").select("id, ativo, nome").eq("token_agente", token).maybeSingle();
     if (cli) return { cli, tokenId: null, tk: null };
   }
   return { erro: "Token do agente ausente ou inválido.", status: 401 };
@@ -116,8 +124,11 @@ Deno.serve(async (req) => {
     const COLS = "id, serie, ip, mac, colorida, ativo, monitorar, alerta_toner, alerta_cilindro, limite_toner, limite_cilindro";
     let nova = false;
     if (!eq) {
+      // Nova: fica "a confirmar" (de quem é, se monitora, de qual filial); a filial vem da faixa de IP, se ligada a uma
+      const ff = (au.tk?.faixas_filial ?? {}) as Record<string, number>;
+      const faixaFil = ip ? Object.keys(ff).find((f) => ipNaFaixa(ip, f)) : undefined;
       const { data: novo, error } = await db.from("equipamentos")
-        .insert({ cliente_id: cli.id, apelido: txt(p.modelo) ?? "Impressora", ...campos }).select(COLS).single();
+        .insert({ cliente_id: cli.id, apelido: txt(p.modelo) ?? "Impressora", ...campos, confirmar: true, ...(faixaFil ? { filial_id: ff[faixaFil] } : {}) }).select(COLS).single();
       if (error || !novo) continue;
       eq = novo; todos.push(novo); novas++; nova = true;
     } else {
@@ -178,6 +189,19 @@ Deno.serve(async (req) => {
       return false;
     }).map((x) => x.id);
     if (resolver.length) await db.from("alertas").update({ resolvido_em: agora }).in("id", resolver);
+  }
+
+  // Impressoras novas: avisa os administradores no sino para confirmarem (Assistech ou cliente, monitorar, filial)
+  if (novas) {
+    const { data: adms } = await db.from("usuarios").select("user_id").eq("ativo", true).eq("papel", "admin");
+    if (adms?.length) {
+      await db.from("notificacoes").insert(adms.map((u: { user_id: string }) => ({
+        user_id: u.user_id, tipo: "impressora",
+        titulo: `${novas} impressora${novas > 1 ? "s" : ""} nova${novas > 1 ? "s" : ""} em ${cli.nome ?? "cliente"}`,
+        texto: "O agente encontrou na rede. Confirme se é da Assistech ou do cliente, se vai monitorar e de qual filial é.",
+        link: `#/cliente?id=${cli.id}&aba=agente`,
+      })));
+    }
   }
 
   return json({ ok: true, recebidas: lista.length, novas, leituras, ignoradas });

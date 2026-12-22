@@ -1460,3 +1460,12 @@ body.vf-aberto { overflow: hidden; }
 .mc-duo.mc-cid { grid-template-columns: 1fr 64px; }
 .mc-duo.mc-num { grid-template-columns: 96px 1fr; }
 .mc-duo > .campo { min-width: 0; }
+
+/* Filiais: faixa de IP ligada a uma filial, impressoras novas para confirmar, aba Informações */
+.ag-faixa-ed .ag-faixa-fil { flex: 0 0 210px; }
+.ag-confirmar { margin-bottom: 16px; border-left: 4px solid var(--amarelo); }
+.ag-confirmar select { min-width: 170px; padding: 6px 8px; }
+.ag-cf-acoes { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+.ci-info h3 { display: flex; align-items: center; gap: 8px; }
+.ci-info h3 .btn { margin-left: auto; }
+.selo.aviso { background: var(--amarelo-claro, #fff4d6); color: #8a5a00; }

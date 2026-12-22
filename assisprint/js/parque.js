@@ -56,7 +56,7 @@ const Parque = (() => {
     : [cpuCurto(a.cpu), ramTxt(a.ram_gb) && ramTxt(a.ram_gb) + ' RAM', a.disco_gb && gb(a.disco_gb)].filter(Boolean).join(' · ');
 
   async function carregar(clienteId) {
-    let q = sb.from('ativos').select('id,cliente_id,tipo,origem,pai_id,marca,modelo,serie,patrimonio,hostname,setor,responsavel,situacao,vinculo,valor_locacao,locacao_inicio,locacao_fim,garantia_fim,so,cpu,ram_gb,disco_gb,ip_local,ip_publico,mac,usuario_logado,sessao_estado,ocioso_seg,ultima_atividade,ligado_desde,ultimo_contato,specs->polegadas,specs->resolucao,specs->conexao,navegador->ultimo_uso,localizacao->cidade').neq('situacao', 'devolvido').order('id');
+    let q = sb.from('ativos').select('id,cliente_id,filial_id,tipo,origem,pai_id,marca,modelo,serie,patrimonio,hostname,setor,responsavel,situacao,vinculo,valor_locacao,locacao_inicio,locacao_fim,garantia_fim,so,cpu,ram_gb,disco_gb,ip_local,ip_publico,mac,usuario_logado,sessao_estado,ocioso_seg,ultima_atividade,ligado_desde,ultimo_contato,specs->polegadas,specs->resolucao,specs->conexao,navegador->ultimo_uso,localizacao->cidade').neq('situacao', 'devolvido').order('id');
     if (clienteId) q = q.eq('cliente_id', clienteId);
     const lista = chk(await q).map(a => ({ ...a, specs: { polegadas: a.polegadas, resolucao: a.resolucao, conexao: a.conexao }, nav_uso: a.ultimo_uso }));
     const porId = Object.fromEntries(lista.map(a => [a.id, a]));
@@ -398,6 +398,7 @@ const Parque = (() => {
         <label class="campo">Nº de série<input id="pe-serie" value="${esc(a.serie || '')}"${ro}></label>
         <label class="campo">Nº do ativo<input id="pe-pat" value="${esc(a.patrimonio || '')}" placeholder="Nº da etiqueta. Ex.: 000123"></label>
         <label class="campo">Setor<input id="pe-setor" list="pe-setores" value="${esc(a.setor || '')}" placeholder="Ex.: Financeiro"><datalist id="pe-setores">${setores.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
+        ${campoFilial('pe-fil')}
         <label class="campo">Responsável<input id="pe-resp" value="${esc(a.responsavel || '')}" placeholder="Quem usa o equipamento"></label>
         ${doAgente ? '' : `<label class="campo">Nome do computador<input id="pe-host" value="${esc(a.hostname || '')}"></label>
         <label class="campo">Processador<input id="pe-cpu" value="${esc(a.cpu || '')}" placeholder="Ex.: Core i5-1235U"></label>
@@ -416,7 +417,7 @@ const Parque = (() => {
       onSalvar: async () => {
         const v = s => ($(s)?.value ?? '').trim() || null, n = s => { const x = v(s); return x == null ? null : Number(x.replace(/\./g, '').replace(',', '.')); };
         const campos = { tipo: v('#pe-tipo'), situacao: v('#pe-situ'), patrimonio: v('#pe-pat'), setor: v('#pe-setor'), responsavel: v('#pe-resp'), vinculo: v('#pe-vinc'),
-          valor_locacao: n('#pe-valor'), locacao_inicio: v('#pe-ini'), locacao_fim: v('#pe-fim'), garantia_fim: v('#pe-gar'), observacoes: v('#pe-obs') };
+          valor_locacao: n('#pe-valor'), locacao_inicio: v('#pe-ini'), locacao_fim: v('#pe-fim'), garantia_fim: v('#pe-gar'), observacoes: v('#pe-obs'), filial_id: +(v('#pe-fil') || 0) || null };
         if (!doAgente) Object.assign(campos, { marca: v('#pe-marca'), modelo: v('#pe-modelo'), serie: v('#pe-serie'), hostname: v('#pe-host'), cpu: v('#pe-cpu'), ram_gb: n('#pe-ram'), disco_gb: n('#pe-disco'), so: v('#pe-so') });
         if (!doAgente && !campos.marca && !campos.modelo && !campos.serie && !campos.patrimonio) { toast('Informe ao menos marca, modelo, série ou nº do ativo', 'erro'); return false; }
         // só o que é da Assistech tem locação
@@ -432,6 +433,9 @@ const Parque = (() => {
       },
     });
     if (!window.AP_APP) $('#modal')?.classList.add('modal-largo');
+    const fils = await buscarFiliais(clientes ? clientes.map(c => c.id) : [a.cliente_id]).catch(() => []);
+    encherFilial('pe-fil', fils, clientes ? $('#pe-cli').value : a.cliente_id, a.filial_id);
+    if (clientes) $('#pe-cli').addEventListener('change', () => encherFilial('pe-fil', fils, $('#pe-cli').value, null));
     const verLoc = () => $$('.pe-loc').forEach(l => { l.style.display = $('#pe-vinc').value === 'locacao' ? '' : 'none'; });
     $('#pe-vinc').onchange = verLoc; verLoc();
     if ($('#pe-excluir')) $('#pe-excluir').onclick = async () => {
