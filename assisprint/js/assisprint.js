@@ -908,7 +908,7 @@ const Equipe = {
     abrirModal(c.id ? 'Editar cliente' : 'Novo cliente', `<div class="grid-form">
         <label class="campo full mc-c2">Nome da empresa *<input id="mc-nome" value="${esc(c.nome || '')}"></label>
         <label class="campo">CNPJ / CPF<input id="mc-cnpj" data-fmt="cnpj" inputmode="numeric" placeholder="00.000.000/0000-00" value="${esc(c.cnpj || '')}"></label>
-        <label class="campo">Contato<input id="mc-contato" value="${esc(c.contato || '')}"></label>
+        <label class="campo">Contato<input id="mc-contato" data-fmt="contato" placeholder="Nome ou telefone" value="${esc(c.contato || '')}"></label>
         <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
         <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(c.telefone || '')}"></label>
         <label class="campo full mc-c2">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>

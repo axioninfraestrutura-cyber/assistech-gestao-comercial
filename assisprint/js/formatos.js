@@ -53,6 +53,12 @@ const FORMATOS = {
       return '';
     },
   },
+  // Contato: aceita nome ou telefone; se for só número, formata como telefone
+  contato: {
+    soNumero: v => /\d/.test(v) && /^[\d\s()+-]*$/.test(String(v)),
+    mascara(v) { return this.soNumero(v) ? FORMATOS.telefone.mascara(v) : String(v || ''); },
+    validar(v) { return this.soNumero(v) ? FORMATOS.telefone.validar(v) : ''; },
+  },
   // Valor em reais digitado como no caixa: 123 → 1,23 (data-casas="3" para preço por página: 12 → 0,012)
   moeda: {
     mascara(v, inp) {
