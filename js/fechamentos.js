@@ -18,23 +18,28 @@ function periodoPadrao(hoje = new Date()) {
   return { de: isoDia(de), ate: isoDia(ate) };
 }
 
+// Fechamentos é um sistema próprio do portal (como Quadros): desenha dentro da área do portal
+const FE_TOPO = `<div class="fe-topo"><a href="#/inicio">← Todos os sistemas</a><h1>Fechamentos</h1></div>`;
+function feVista() { const v = $('#portal-vista'); v.classList.remove('qd-modo'); v.style.removeProperty('--qd-cor'); return v; }
+
 const Fechamentos = {
   estado: { aba: 'fornecedores', tecnico: '', ...periodoPadrao() },
 
   async tela(p) {
+    Portal.mostrar();
     if (p?.get('aba')) this.estado.aba = p.get('aba');
     const sbA = apCliente();
     const { data: { session } } = await sbA.auth.getSession();
     if (!session) return this.login();
     const eu = apChk(await sbA.from('usuarios').select('nome,papel,ativo').eq('user_id', session.user.id).maybeSingle());
     if (!eu?.ativo || eu.papel !== 'admin') {
-      $('#vista').innerHTML = `<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> não é administrador do AssisPrint. O fechamento de fornecedores é feito pelo responsável pelos técnicos.</p>
+      feVista().innerHTML = `${FE_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> não é administrador do AssisPrint. O fechamento de fornecedores é feito pelo responsável pelos técnicos.</p>
         <button class="btn" id="fe-sair">Entrar com outro login do AssisPrint</button></div>`;
       $('#fe-sair').onclick = async () => { await sbA.auth.signOut({ scope: 'local' }); App.navegar(); };
       return;
     }
     this.eu = { ...eu, id: session.user.id };
-    $('#vista').innerHTML = `<div class="fe-layout">
+    feVista().innerHTML = `${FE_TOPO}<div class="fe-layout">
         <aside class="card fe-lado">
           <div class="fe-lado-tit">Fechamentos</div>
           <a href="#/fechamentos?aba=fornecedores" class="${this.estado.aba === 'fornecedores' ? 'ativo' : ''}">Fechamento de fornecedores<small>Técnicos terceirizados · dia 21</small></a>
@@ -48,7 +53,7 @@ const Fechamentos = {
   },
 
   login() {
-    $('#vista').innerHTML = `<div class="card card-pad fe-login"><h3>Entrar no AssisPrint</h3>
+    feVista().innerHTML = `${FE_TOPO}<div class="card card-pad fe-login"><h3>Entrar no AssisPrint</h3>
       <p class="muted">Os chamados e os valores dos técnicos terceirizados ficam no AssisPrint. Entre com o seu login de administrador do AssisPrint.</p>
       <form id="fe-form"><label class="campo">E-mail<input id="fe-email" type="email" autocomplete="username" required></label>
       <label class="campo">Senha<input id="fe-senha" type="password" autocomplete="current-password" required></label>

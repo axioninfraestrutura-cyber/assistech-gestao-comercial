@@ -31,3 +31,6 @@
 .fe-conteudo .tabela-wrap { overflow-x: auto; }
 .fe-lado .btn-link, .fe-adic .btn-link { background: none; border: 0; padding: 0; color: var(--roxo); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
 .fe-acoes-linha .btn-link-perigo { color: #c0362c; }
+.fe-topo { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.fe-topo h1 { margin: 0; font-size: 24px; }
+.fe-topo a { color: var(--roxo); font-weight: 600; text-decoration: none; font-size: 13px; }
