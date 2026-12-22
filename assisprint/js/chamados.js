@@ -714,6 +714,26 @@ const Camera = {
 
 // ============================== Assinatura digital (tela cheia no celular do técnico) ==============================
 const Assinatura = {
+  // recorta a assinatura no tamanho do traço (tira o branco em volta); devolve PNG (Blob) ou data URL
+  async aparar(arq, como = 'blob') {
+    try {
+      const img = await createImageBitmap(arq), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const { data } = g.getImageData(0, 0, c.width, c.height);
+      let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        // traço = pixel escuro e azulado (ignora o branco e o texto cinza de data no rodapé)
+        if (data[i + 3] > 60 && data[i] < 90 && data[i + 2] - data[i] > 25) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      if (x1 < 0) return null;
+      const m = Math.round(Math.max(c.width, c.height) * 0.02) + 6, w = x1 - x0 + 1 + m * 2, h = y1 - y0 + 1 + m * 2;
+      const o = document.createElement('canvas'); o.width = w; o.height = h; const og = o.getContext('2d');
+      og.fillStyle = '#fff'; og.fillRect(0, 0, w, h); og.drawImage(c, x0 - m, y0 - m, w, h, 0, 0, w, h);
+      if (como === 'url') return o.toDataURL('image/png');
+      return await new Promise(r => o.toBlob(r, 'image/png'));
+    } catch (e) { return null; }
+  },
   colher(nome = '') {
     return new Promise(resolve => {
       const fundo = document.createElement('div'); fundo.className = 'ass-fundo';
@@ -748,7 +768,7 @@ const Assinatura = {
         const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); o.drawImage(cv, 0, 0);
         const d = window.devicePixelRatio || 1; o.fillStyle = '#6b6b80'; o.font = `${12 * d}px Arial, sans-serif`;
         o.fillText(`${nome ? nome + ' · ' : ''}${new Date().toLocaleString('pt-BR')}`, 10 * d, out.height - 10 * d);
-        out.toBlob(b => fechar(b), 'image/png');
+        out.toBlob(async b => fechar((await Assinatura.aparar(b)) || b), 'image/png');
       };
       window.addEventListener('resize', ajustar);
       requestAnimationFrame(ajustar);
@@ -763,35 +783,62 @@ Chamados.relatorioAtendimento = async function (id) {
   if (!ch) { vista().innerHTML = `<div class="vazio">Chamado ${numCh(id)} não encontrado.</div>`; return; }
   const enc = ch.encerramento;
   if (!enc) { vista().innerHTML = `<div class="vazio">O chamado ${numCh(id)} não tem relatório de atendimento. <a class="link" href="#/chamado?id=${id}">Voltar ao chamado</a></div>`; return; }
-  const cli = ehEquipe() ? (chk(await sb.rpc('tec_clientes')) || []).find(c => c.id === ch.cliente_id) : null;
+  const [clis, eq, at] = await Promise.all([
+    ehEquipe() ? sb.rpc('tec_clientes').then(r => r.data || []) : Promise.resolve([]),
+    ch.equipamento_id ? sb.from('equipamentos').select('numero_ativo,serie,ip').eq('id', ch.equipamento_id).maybeSingle().then(r => r.data) : null,
+    ch.ativo_id ? sb.from('ativos').select('patrimonio,serie,hostname,ip_local').eq('id', ch.ativo_id).maybeSingle().then(r => r.data) : null]);
+  const cli = clis.find(c => c.id === ch.cliente_id);
   const empresa = cli?.nome || Est.empresa || '';
+  const ativoNum = enc.numero_ativo || eq?.numero_ativo || at?.patrimonio || '';
   const arqs = [...(enc.fotos || []), ...(enc.videos || []), ...(enc.assinatura ? [enc.assinatura] : [])];
   const r = arqs.length ? await sb.storage.from('chamados').createSignedUrls(arqs, 3600) : { data: [] };
   const url = Object.fromEntries((r.data || []).map(x => [x.path, x.signedUrl]));
-  const item = (rot, v) => v || v === 0 ? `<div><dt>${rot}</dt><dd>${v}</dd></div>` : '';
+  const E = AP_CONFIG.EMPRESA || {}, agora = new Date(), v = s => s ? esc(s) : '—';
+  const linha = (rot, val) => `<tr><th class="rf-esq">${rot}</th><td class="rf-esq">${val}</td></tr>`;
   vista().innerHTML = `
     <div class="ap-titulo nao-imprimir"><div><a class="link small" href="#/chamado?id=${ch.id}">← Chamado ${numCh(ch.id)}</a><h1>Relatório de atendimento</h1></div>
       <div class="ap-acoes"><button class="btn btn-primario" id="ra-imprimir">Imprimir / salvar PDF</button></div></div>
-    <div class="card card-pad ra-folha">
-      <div class="ra-cab"><img src="${URL_LOGO_MARCA.replace('logo-branco.png', 'simbolo.svg')}" alt="Assistech" onerror="this.remove()"><div><h2>Relatório de atendimento técnico</h2>
-        <p>Chamado <b>${numCh(ch.id)}</b> · ${esc(ch.tipo)} · finalizado em ${fmtDataHora(ch.concluido_em || enc.em)}</p></div></div>
-      <div class="ra-grade">
-        <section><h3>Cliente</h3><dl class="ch-dl">${item('Empresa', esc(empresa))}${item('Endereço', esc(cli?.endereco || ''))}
-        ${item('Contato', esc(ch.contato_nome || ch.solicitante || ''))}${item('Telefone', esc(ch.contato_telefone || ch.contato_whatsapp || ''))}</dl></section>
-        <section><h3>Equipamento</h3><dl class="ch-dl">${item('Modelo', esc(enc.modelo || ''))}${item('Nº de série', esc(enc.serie || ''))}${item('Ativo', esc(enc.numero_ativo || ''))}
-          ${item('IP', esc(enc.ip || ''))}${item('Contador', enc.contador != null ? fmtNum(enc.contador) + (enc.contador_auto ? ' <span class="sub">(leitura automática)</span>' : ' <span class="sub">(informado pelo técnico)</span>') : '')}
-          ${item('P&B / Cor', enc.contador_pb != null ? fmtNum(enc.contador_pb) + (enc.contador_cor ? ' / ' + fmtNum(enc.contador_cor) : '') : '')}</dl></section>
+    <div class="rel-folha ra-folha">
+      <div class="rf-cab">
+        <div class="rf-logo"><svg viewBox="0 0 120 80" fill="none" aria-hidden="true"><path d="M30 14 C14 18 4 28 8 38" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M90 66 C106 62 116 52 112 42" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M52 10 H70 L86 66 H70 L61 30 L50 66 H36 Z" fill="currentColor"/></svg>
+          <div><b>ASSISTECH</b><small>OUTSOURCING DE TI</small></div></div>
+        <div class="rf-emp">${[E.nome, E.razao, E.endereco, E.cidade, E.telefone].filter(Boolean).map(esc).join('<br>')}</div>
       </div>
-      <section><h3>Atendimento</h3><dl class="ch-dl">${item('Aberto em', fmtDataHora(ch.created_at))}${item('Técnico', esc(enc.tecnico || ch.atendente_nome || ''))}
-        ${item('Serviço', esc(ch.servico_desc || ''))}${item('Problema relatado', esc(ch.descricao || ''))}</dl>
-        ${ch.resposta ? `<div class="ap-resposta"><b>O que foi feito:</b> ${esc(ch.resposta)}</div>` : ''}</section>
-      ${(enc.fotos || []).length ? `<section><h3>Fotos (${enc.fotos.length})</h3><div class="ra-fotos">${enc.fotos.map(p => url[p] ? `<a href="${url[p]}" target="_blank" rel="noopener"><img src="${url[p]}" alt="Foto do atendimento"></a>` : '').join('')}</div></section>` : ''}
-      ${(enc.videos || []).length ? `<section class="nao-imprimir"><h3>Vídeo de comprovação</h3>${enc.videos.map(p => url[p] ? `<video class="ra-video" src="${url[p]}" controls playsinline preload="metadata"></video>` : '').join('')}</section>
-        <p class="so-imprimir small">Vídeo de comprovação anexado ao chamado no AssisPrint.</p>` : ''}
-      <section class="ra-assinatura"><h3>Assinatura do responsável</h3>
-        ${enc.assinatura && url[enc.assinatura] ? `<img src="${url[enc.assinatura]}" alt="Assinatura">` : `<div class="ra-sem-ass"><b>Sem assinatura.</b> Justificativa: ${esc(enc.justificativa || '—')}</div>`}
-        <div class="ra-ass-nome">${esc(enc.assinante || '')}</div><div class="small muted">Registrado em ${fmtDataHora(enc.em)}</div></section>
+      <div class="rf-titulo"><b>Relatório de atendimento técnico</b> · Chamado ${numCh(ch.id)}</div>
+      <div class="rf-cliente">
+        <div class="rf-cli-esq"><span class="rf-rot">Cliente</span><div><b>${esc(empresa)}</b>${cli?.endereco ? '<br>' + esc(cli.endereco) : ''}
+          <br><b>Contato:</b> ${v(ch.contato_nome || ch.solicitante || enc.assinante)}${ch.contato_telefone || ch.contato_whatsapp ? ' · ' + esc(ch.contato_telefone || ch.contato_whatsapp) : ''}</div></div>
+        <div class="rf-cli-dir"><div><span class="rf-rot2">Tipo</span>${esc(ch.tipo)}</div>
+          <div><span class="rf-rot2">Aberto em</span>${fmtDataHora(ch.created_at)}</div>
+          <div><span class="rf-rot2">Finalizado em</span>${fmtDataHora(ch.concluido_em || enc.em)}</div></div>
+      </div>
+      <div class="rf-sub">Equipamento</div>
+      <table class="rf-tabela ra-tab"><thead><tr><th class="rf-esq">Modelo</th><th class="rf-esq">Nº de série</th><th class="rf-esq">Nº do ativo</th><th class="rf-esq">IP</th><th>Contador</th></tr></thead>
+        <tbody><tr><td class="rf-esq"><b>${v(enc.modelo)}</b></td><td class="rf-esq">${v(enc.serie || eq?.serie || at?.serie)}</td><td class="rf-esq"><b>${v(ativoNum)}</b></td>
+          <td class="rf-esq">${v(enc.ip || eq?.ip || at?.ip_local)}</td><td>${enc.contador != null ? fmtNum(enc.contador) + (enc.contador_auto ? '<br><small>leitura automática</small>' : '<br><small>informado pelo técnico</small>') : '—'}</td></tr></tbody></table>
+      <div class="rf-sub">Atendimento</div>
+      <table class="rf-tabela ra-tab ra-atend"><tbody>
+        ${linha('Técnico', v(enc.tecnico || ch.atendente_nome))}
+        ${ch.servico_desc ? linha('Serviço', esc(ch.servico_desc)) : ''}
+        ${linha('Problema relatado', v(ch.descricao))}
+        ${linha('O que foi feito', v(ch.resposta))}
+      </tbody></table>
+      ${(enc.fotos || []).length ? `<div class="rf-sub">Fotos do atendimento (${enc.fotos.length})</div>
+        <div class="ra-fotos">${enc.fotos.map(p => url[p] ? `<a href="${url[p]}" target="_blank" rel="noopener"><img src="${url[p]}" alt="Foto do atendimento"></a>` : '').join('')}</div>` : ''}
+      ${(enc.videos || []).length ? `<div class="nao-imprimir"><div class="rf-sub">Vídeo de comprovação</div>${enc.videos.map(p => url[p] ? `<video class="ra-video" src="${url[p]}" controls playsinline preload="metadata"></video>` : '').join('')}</div>
+        <p class="so-imprimir rf-obs"><i>Vídeo de comprovação anexado ao chamado ${numCh(ch.id)} no AssisPrint.</i></p>` : ''}
+      <div class="ra-assinaturas">
+        <div class="ra-ass">${enc.assinatura && url[enc.assinatura] ? `<div class="ra-ass-img"><img src="${url[enc.assinatura]}" alt="Assinatura"></div>`
+            : `<div class="ra-ass-img ra-sem-ass"><b>Sem assinatura.</b> ${esc(enc.justificativa || '')}</div>`}
+          <div class="ra-ass-linha"><b>${v(enc.assinante)}</b><small>Responsável pelo cliente · ${esc(empresa)}</small></div></div>
+        <div class="ra-ass"><div class="ra-ass-img"></div>
+          <div class="ra-ass-linha"><b>${v(enc.tecnico || ch.atendente_nome)}</b><small>Técnico · ${esc(E.nome || 'Assistech')}</small></div></div>
+      </div>
+      <div class="rf-gerado"><span>Atendimento registrado em: ${fmtDataHora(enc.em)} · relatório gerado em ${fmtData(agora)} às ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span><span>${esc(E.nome || 'Assistech')}</span></div>
     </div>`;
+  // assinatura: corta o espaço vazio em volta (as antigas foram salvas com a tela inteira)
+  const assImg = $('.ra-ass-img img');
+  if (assImg && enc.assinatura) sb.storage.from('chamados').download(enc.assinatura).then(async r => { if (r.data) { const u = await Assinatura.aparar(r.data, 'url'); if (u) assImg.src = u; } }).catch(() => {});
   $('#ra-imprimir').onclick = () => {
     const nat = window.AssisPrintNativo;
     if (nat?.imprimir) return nat.imprimir('Relatorio chamado ' + String(ch.id).padStart(4, '0'));   // app: impressão do Android (imprimir ou salvar PDF)
