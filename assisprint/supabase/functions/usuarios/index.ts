@@ -5,7 +5,8 @@
 // Regras contra escalada de privilégio:
 //   • só o Administrador cria, edita ou remove administradores e dá o perfil Administrador;
 //   • ninguém dá um perfil ou ajuste individual com permissão que ele mesmo não tem;
-//   • o gestor do cliente só dá perfis do tipo cliente, sempre na empresa dele.
+//   • o gestor do cliente só dá perfis do tipo cliente, sempre na empresa dele;
+//   • perfil próprio de uma empresa só é dado a acessos dessa empresa.
 // acao "criar":   { nome, email, papel, cliente_id?, permissoes?, modo: senha|convite, senha?, site? }
 // acao "editar":  { user_id, nome, email, papel, cliente_id?, permissoes?, ativo, senha? }
 // acao "excluir": { user_id }
@@ -22,7 +23,7 @@ const json = (body: unknown, status = 200) =>
 const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const jaExiste = (m: string) => /already|registered|exists/i.test(m);
 type Perms = Record<string, boolean>;
-type Perfil = { chave: string; nome: string; tipo: string; permissoes: Perms };
+type Perfil = { chave: string; nome: string; tipo: string; permissoes: Perms; cliente_id: number | null };
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -35,7 +36,7 @@ Deno.serve(async (req) => {
   if (!u?.user) return json({ erro: "Faça login novamente." }, 401);
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
-  const { data: perfisLista } = await admin.from("perfis").select("chave, nome, tipo, permissoes");
+  const { data: perfisLista } = await admin.from("perfis").select("chave, nome, tipo, permissoes, cliente_id");
   const perfis = new Map<string, Perfil>((perfisLista ?? []).map((p: Perfil) => [p.chave, p]));
   const { data: eu } = await admin.from("usuarios").select("papel, ativo, cliente_id, permissoes").eq("user_id", u.user.id).maybeSingle();
   const meuPerfil = eu ? perfis.get(eu.papel) : undefined;
@@ -86,6 +87,8 @@ Deno.serve(async (req) => {
   // Empresa: o gestor do cliente sempre cria na própria empresa
   let cliente_id: number | null = perfil.tipo === "cliente" ? Number(b.cliente_id) || null : null;
   if (gestorCliente && !equipe) cliente_id = eu.cliente_id;
+  // Perfil criado só para uma empresa vale só nela
+  if (perfil.cliente_id && perfil.cliente_id !== cliente_id) return json({ erro: "Este perfil é de outra empresa." }, 400);
 
   // Ajustes individuais: { chave: true|false }, só chaves válidas
   let permissoes: Perms | null = null;

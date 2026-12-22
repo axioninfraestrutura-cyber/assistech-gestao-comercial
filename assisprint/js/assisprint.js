@@ -1714,7 +1714,7 @@ const Equipe = {
       ${Permissoes.abasAcessos('pessoas')}
       <div class="card card-pad ch-filtros cl-filtros">
         <div class="ch-busca">${campoBusca({ id: 'ac-busca', placeholder: 'Buscar por nome, e-mail ou cliente' })}</div>
-        <label class="campo">Perfil<select id="ac-f-papel"><option value="">Todos</option>${Object.values(Est.perfis).sort((a, b) => a.ordem - b.ordem).map(p => `<option value="${esc(p.chave)}">${esc(p.nome)}</option>`).join('')}</select></label>
+        <label class="campo">Perfil<select id="ac-f-papel"><option value="">Todos</option>${Object.values(Est.perfis).sort((a, b) => a.ordem - b.ordem).map(p => `<option value="${esc(p.chave)}">${esc(p.nome)}${p.cliente_id ? ' · só ' + esc(cliMap[p.cliente_id]?.nome || 'uma empresa') : ''}</option>`).join('')}</select></label>
         <label class="campo">Situação<select id="ac-f-sit"><option value="">Todas</option><option value="liberado">Liberado</option><option value="bloqueado">Bloqueado</option></select></label>
         <button class="btn btn-sm cl-limpar hidden" id="ac-limpar">Limpar filtros</button>
         <span class="muted small cl-contagem" id="ac-contagem"></span>
@@ -1756,7 +1756,7 @@ const Equipe = {
   // Acesso (login) da pessoa. Para o técnico terceirizado, os serviços com valor fixo ficam no mesmo formulário:
   // aparecem ao direcionar um chamado para ele e o valor entra no fechamento de fornecedores.
   async modalAcesso(u, clis) {
-    const novo = !u.user_id, eu = u.user_id === Est.usuario.id, aj = Permissoes.ajustes(u);
+    const novo = !u.user_id, eu = u.user_id === Est.usuario.id, aj = Permissoes.ajustes(u, { leitura: eu });
     let servicos = [];
     if (!novo) try { servicos = chk(await sb.from('tecnico_servicos').select('*').eq('user_id', u.user_id).order('ativo', { ascending: false }).order('descricao')); } catch (e) { return erro(e); }
     const linhaSv = s => `<div class="sv-linha" data-id="${s.id || ''}">
@@ -1764,10 +1764,10 @@ const Equipe = {
         <input class="sv-valor" data-fmt="moeda" inputmode="numeric" placeholder="0,00" value="${s.valor != null ? String(s.valor).replace('.', ',') : ''}">
         <label class="sv-ativo" title="Desmarque para deixar de oferecer este serviço"><input type="checkbox" ${s.ativo !== false ? 'checked' : ''}> Ativo</label>
         ${s.id ? '<span></span>' : '<button type="button" class="btn-icone" data-tirar title="Remover">✕</button>'}</div>`;
-    const m = abrirModal(novo ? 'Criar acesso' : `Acesso · ${u.nome}`, `<div class="grid-form">
+    const m = abrirModal(novo ? 'Criar acesso' : `Acesso · ${u.nome}`, `<div class="ma-duas"><div class="ma-dados"><div class="grid-form">
         <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
         <label class="campo">E-mail de login *<input id="ma-email" type="email" data-fmt="email" required placeholder="nome@empresa.com.br" value="${esc(u.email || '')}"></label>
-        <label class="campo full">Perfil de acesso<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes(Permissoes.opcoesPerfil(['equipe', 'tecnico', 'cliente'], u.papel), u.papel)}</select><span class="sub" id="ma-papel-tipo"></span></label>
+        <label class="campo full">Perfil de acesso<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes(Permissoes.opcoesPerfil(['equipe', 'tecnico', 'cliente'], u.papel, u.cliente_id || null), u.papel)}</select><span class="sub" id="ma-papel-tipo"></span></label>
         <label class="campo ma-terc" id="ma-emp-campo">Nome da empresa<input id="ma-empresa" placeholder="Ex.: JS Manutenção de Impressoras" value="${esc(u.empresa_nome || '')}"></label>
         <label class="campo ma-terc" id="ma-doc-campo">CPF ou CNPJ<input id="ma-doc" data-fmt="cnpj" inputmode="numeric" placeholder="000.000.000-00 ou 00.000.000/0000-00" value="${esc(u.documento || '')}"></label>
         <label class="campo" id="ma-cli-campo">Cliente<select id="ma-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), u.cliente_id || '', 'Escolha o cliente')}</select></label>
@@ -1777,7 +1777,6 @@ const Equipe = {
           <label class="opcao-radio full"><input type="checkbox" id="ma-ativo" ${u.ativo ? 'checked' : ''} ${eu ? 'disabled' : ''}> Acesso liberado</label>`}
         <label class="campo" id="ma-senha-campo">${novo ? 'Senha provisória *' : 'Nova senha (em branco = manter)'}<input id="ma-senha" type="password" autocomplete="new-password"></label>
         <label class="campo" id="ma-senha2-campo">Repita a senha<input id="ma-senha2" type="password" autocomplete="new-password"></label>
-        ${eu ? '' : `<div class="full">${aj.html}</div>`}
       </div><p class="small muted" style="margin:10px 0 0">Mínimo 8 caracteres. Envie a senha para a pessoa por um canal seguro.</p>
       <div class="ma-servicos hidden" id="ma-serv">
         <h3>Serviços e valores</h3>
@@ -1786,7 +1785,8 @@ const Equipe = {
         <div id="sv-lista">${servicos.map(linhaSv).join('')}</div>
         <button type="button" class="btn btn-sm" id="sv-add" style="margin-top:8px">+ Cadastrar serviço</button>
         <p class="small muted" style="margin:8px 0 0">Serviços já usados em chamados não são apagados: desmarque "Ativo" para não oferecê-los mais.</p>
-      </div>`, {
+      </div></div>
+      <aside class="ma-perms">${aj.html}</aside></div>`, {
       salvar: novo ? 'Criar acesso' : 'Salvar',
       extraRodape: !novo && !eu && pode('acessos.editar') ? '<button class="btn btn-perigo" id="ma-excluir" style="margin-right:auto">Remover acesso</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
@@ -1818,6 +1818,7 @@ const Equipe = {
         toast(novo ? (modo === 'convite' ? 'Convite enviado por e-mail' : 'Acesso criado') : 'Acesso salvo'); App.navegar(true);
       }
     });
+    m.classList.add('modal-acesso');
     const ligarSv = () => $$('[data-tirar]', m).forEach(b => b.onclick = () => b.closest('.sv-linha').remove());
     $('#sv-add').onclick = () => { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); $$('#sv-lista .sv-desc').pop().focus(); };
     ligarSv();
@@ -1825,12 +1826,15 @@ const Equipe = {
       const papel = $('#ma-papel').value, pf = perfilDe(papel), cli = pf.tipo === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
       $('#ma-serv').classList.toggle('hidden', papel !== 'terceirizado');
       $('#ma-papel-tipo').textContent = TIPO_PERFIL[pf.tipo] + (pf.tipo === 'tecnico' ? ' · vê só os chamados direcionados a ele' : pf.tipo === 'cliente' ? ' · vê só a própria empresa' : '');
-      if (!eu) aj.ligar(papel);
+      aj.ligar(papel);
       $$('.ma-terc', m).forEach(c => c.classList.toggle('hidden', papel !== 'terceirizado'));
       if (papel === 'terceirizado' && !$$('#sv-lista .sv-linha').length) { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); }
       const conv = novo && $('input[name="ma-modo"]:checked')?.value === 'convite';
       $('#ma-senha-campo').classList.toggle('hidden', conv); $('#ma-senha2-campo').classList.toggle('hidden', conv);
     };
+    // perfis próprios de uma empresa só aparecem para acessos dessa empresa
+    $('#ma-cli').onchange = () => { const sel = $('#ma-papel'), v = sel.value;
+      sel.innerHTML = opcoes(Permissoes.opcoesPerfil(['equipe', 'tecnico', 'cliente'], u.papel, +$('#ma-cli').value || null), v); if (sel.value !== v) sel.value = 'cliente'; ajustar(); };
     $('#ma-papel').onchange = ajustar; $$('input[name="ma-modo"]').forEach(r => r.onchange = ajustar); ajustar();
     if ($('#ma-excluir')) $('#ma-excluir').onclick = async () => {
       if (!await confirmar(`Remover o acesso de ${u.nome}? O login é apagado.`)) return;
