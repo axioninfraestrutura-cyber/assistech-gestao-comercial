@@ -113,6 +113,9 @@ public class MainActivity extends Activity {
         // ponte com o site: notificações na barra do Android (só responde às páginas do próprio app)
         web.addJavascriptInterface(new Ponte(), "AssisPrintNativo");
         Avisos.criarCanal(this);
+        // Android 13+: pede logo ao abrir a permissão de mostrar avisos na barra (chamado direcionado, atualizações)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PEDIR_NOTIFICACAO);
 
         String ch = chamadoDo(getIntent());
         if (ch != null) web.loadUrl(URL_APP + "#/chamado?id=" + ch + "&aviso=1");
