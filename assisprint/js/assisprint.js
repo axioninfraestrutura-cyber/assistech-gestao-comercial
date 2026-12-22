@@ -849,14 +849,18 @@ const Equipe = {
   },
 
   async clientes() {
-    const [clis, eqs] = await Promise.all([sb.from('clientes').select(CLI_COLS).order('nome').then(chk), sb.from('equipamentos').select('id,cliente_id,status,ultima_leitura_em,ativo').then(chk)]);
+    const [clis, eqs, ativos, chs] = await Promise.all([sb.from('clientes').select(CLI_COLS).order('nome').then(chk),
+      sb.from('equipamentos').select('id,cliente_id,status,ultima_leitura_em,ativo,monitorar,confirmar').then(chk),
+      sb.from('ativos').select('id,cliente_id').neq('situacao', 'devolvido').then(chk),
+      sb.from('chamados').select('id,cliente_id').neq('status', 'Concluído').then(chk)]);
     const hoje = new Date(); const { de, ate } = periodoMes(hoje.getFullYear(), hoje.getMonth(), 1);
     const consumos = Object.fromEntries(await Promise.all(clis.map(c => consumo(c.id, de, ate).then(r => [c.id, r]))));
+    const conta = (lista, id) => lista.reduce((n, x) => n + (x.cliente_id === id), 0);
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Clientes</h1><p class="muted">Empresas com contrato de outsourcing de impressão.</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="cl-novo">+ Novo cliente</button></div></div>
       <div class="card card-pad ch-filtros cl-filtros">
-        <div class="ch-busca">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente, CNPJ ou contato' })}</div>
+        <div class="ch-busca">${campoBusca({ id: 'cl-busca', placeholder: 'Buscar cliente, CNPJ, cidade ou contato' })}</div>
         <label class="campo">Situação<select id="cl-f-sit"><option value="">Todos</option><option value="ativo">Ativos</option><option value="inativo">Inativos</option></select></label>
         <label class="campo">Agente<select id="cl-f-ag"><option value="">Todos</option><option value="on">Comunicando (última hora)</option><option value="off">Sem comunicação</option><option value="sem">Não instalado</option></select></label>
         <label class="campo">Impressoras<select id="cl-f-imp"><option value="">Todas</option><option value="prob">Com problema</option><option value="ok">Sem problema</option><option value="nenhuma">Sem impressoras</option></select></label>
@@ -864,17 +868,29 @@ const Equipe = {
         <button class="btn btn-sm cl-limpar hidden" id="cl-limpar">Limpar filtros</button>
         <span class="muted small cl-contagem" id="cl-contagem"></span>
       </div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Cliente</th><th>Impressoras</th><th>Páginas este mês</th><th>Franquia P&B</th><th>Agente</th><th>Situação</th></tr></thead><tbody id="cl-corpo">
-        ${clis.map(c => { const meus = eqs.filter(e => e.cliente_id === c.id && e.ativo); const prob = meus.filter(e => statusReal(e) !== 'ok').length; const cons = consumos[c.id];
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta cli-tabela"><thead><tr><th>Cliente</th><th>Equipamentos</th><th>Consumo do mês</th><th>Agente coletor</th><th>Atenção</th></tr></thead><tbody id="cl-corpo">
+        ${clis.map(c => {
+          const meus = eqs.filter(e => e.cliente_id === c.id && e.ativo && e.monitorar !== false), prob = meus.filter(e => statusReal(e) !== 'ok').length, cons = consumos[c.id];
+          const nTi = conta(ativos, c.id), nCh = conta(chs, c.id), nConf = eqs.filter(e => e.cliente_id === c.id && e.confirmar).length;
           const ag = !c.agente_visto_em ? 'sem' : (Date.now() - new Date(c.agente_visto_em)) < 3600e3 ? 'on' : 'off';
-          return `<tr class="clicavel" data-ir="#/cliente?id=${c.id}" data-busca="${esc([c.nome, c.cnpj, String(c.cnpj || '').replace(/\D/g, ''), c.contato, c.email].filter(Boolean).join(' ').toLowerCase())}"
+          const uso = c.modalidade !== 'pagina' && c.franquia_pb ? cons.pb * 100 / c.franquia_pb : null;
+          const local = [c.cidade, c.uf].filter(Boolean).join('/');
+          const atencao = [prob && `<span class="cl-alerta erro">${prob} impressora${prob > 1 ? 's' : ''} com problema</span>`,
+            nCh && `<span class="cl-alerta">${nCh} chamado${nCh > 1 ? 's' : ''} aberto${nCh > 1 ? 's' : ''}</span>`,
+            nConf && `<span class="cl-alerta aviso">${nConf} nova${nConf > 1 ? 's' : ''} para confirmar</span>`,
+            uso > 100 && `<span class="cl-alerta aviso">franquia estourada</span>`,
+            ag === 'off' && c.ativo && `<span class="cl-alerta erro">agente sem comunicação</span>`].filter(Boolean);
+          return `<tr class="clicavel ${c.ativo ? '' : 'cl-inativo'}" data-ir="#/cliente?id=${c.id}" data-busca="${esc([c.nome, c.cnpj, String(c.cnpj || '').replace(/\D/g, ''), c.contato, c.email, c.cidade].filter(Boolean).join(' ').toLowerCase())}"
             data-sit="${c.ativo ? 'ativo' : 'inativo'}" data-ag="${ag}" data-imp="${!meus.length ? 'nenhuma' : prob ? 'prob' : 'ok'}" data-cob="${c.modalidade === 'pagina' ? 'pagina' : 'franquia'}">
-            <td><strong>${esc(c.nome)}</strong><div class="sub">${esc(c.cnpj || '')}</div></td>
-            <td>${meus.length}${prob ? ` <span class="ap-status st-erro">${prob} com problema</span>` : ''}</td>
-            <td><strong>${fmtNum(cons.total)}</strong>${cons.cor ? `<div class="sub">${fmtNum(cons.cor)} coloridas</div>` : ''}</td>
-            <td>${c.franquia_pb ? fmtNum(c.franquia_pb) + `<div class="sub">${Math.round(cons.pb * 100 / c.franquia_pb)}% usada</div>` : '—'}</td>
-            <td>${c.agente_visto_em ? relativo(c.agente_visto_em) : '<span class="muted">não instalado</span>'}</td>
-            <td>${c.ativo ? '<span class="selo ok">Ativo</span>' : '<span class="selo">Inativo</span>'}</td></tr>`; }).join('') || '<tr><td colspan="6" class="vazio">Nenhum cliente cadastrado.</td></tr>'}
+            <td><div class="cl-nome"><span class="ft-avatar">${esc(c.nome.trim().slice(0, 1).toUpperCase())}</span><div>
+              <strong>${esc(c.nome)}</strong>${c.ativo ? '' : ' <span class="selo">Inativo</span>'}
+              <div class="sub">${esc([c.cnpj, local].filter(Boolean).join(' · ') || '—')}</div></div></div></td>
+            <td><div class="cl-eq"><span title="Impressoras monitoradas"><b>${meus.length}</b> impressora${meus.length === 1 ? "" : "s"}</span><span title="Computadores, monitores e outros equipamentos de TI"><b>${nTi}</b> de TI</span></div></td>
+            <td>${uso !== null ? `<div class="ft-uso"><div class="ft-uso-barra ${uso > 100 ? 'estourou' : uso > 85 ? 'quase' : ''}"><i style="width:${Math.min(100, uso)}%"></i></div>
+                <span class="small"><b>${fmtNum(cons.pb)}</b> de ${fmtNum(c.franquia_pb)} P&B · ${Math.round(uso)}%</span></div>`
+              : `<b>${fmtNum(cons.total)}</b> <span class="small muted">páginas${c.modalidade === 'pagina' ? ' · por página' : ''}</span>`}</td>
+            <td><span class="cl-ag ${ag}">${ag === 'sem' ? 'Não instalado' : ag === 'on' ? 'Comunicando' : 'Sem comunicação'}</span>${c.agente_visto_em ? `<div class="sub">${relativo(c.agente_visto_em)}</div>` : ''}</td>
+            <td>${atencao.length ? `<div class="cl-alertas">${atencao.join('')}</div>` : '<span class="cl-ok">✓ Tudo em dia</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="vazio">Nenhum cliente cadastrado.</td></tr>'}
       </tbody></table></div></div>`;
     $$('[data-ir]').forEach(el => el.onclick = () => { location.hash = el.dataset.ir; });
     $('#cl-novo').onclick = () => this.modalCliente();
@@ -895,7 +911,7 @@ const Equipe = {
       $('#cl-limpar').classList.toggle('hidden', !algum);
       $('#cl-contagem').textContent = linhas.length ? (algum ? `${n} de ${linhas.length} cliente(s)` : `${linhas.length} cliente(s)`) : '';
       let vazio = $('#cl-nenhum');
-      if (linhas.length && !n) { if (!vazio) $('#cl-corpo').insertAdjacentHTML('beforeend', '<tr id="cl-nenhum"><td colspan="6" class="vazio">Nenhum cliente com esses filtros.</td></tr>'); }
+      if (linhas.length && !n) { if (!vazio) $('#cl-corpo').insertAdjacentHTML('beforeend', '<tr id="cl-nenhum"><td colspan="5" class="vazio">Nenhum cliente com esses filtros.</td></tr>'); }
       else vazio?.remove();
     };
     $('#cl-busca').oninput = filtrar;
