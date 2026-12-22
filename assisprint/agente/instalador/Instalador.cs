@@ -244,7 +244,8 @@ static class Instalador
             k.SetValue("Publisher", "Assistech");
             k.SetValue("DisplayIcon", exeDestino + ",0");
             k.SetValue("InstallLocation", PastaProg);
-            k.SetValue("UninstallString", "\"" + exeDestino + "\" /remover");
+            // a pasta do programa só abre para administradores: "Desinstalar" do Windows roda sem elevação, então pede o UAC antes
+            k.SetValue("UninstallString", "\"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -WindowStyle Hidden -Command \"Start-Process -Verb RunAs -FilePath '" + exeDestino + "' -ArgumentList '/remover'\"");
             k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
             k.SetValue("Comments", "Cliente: " + cliente + ". Para desinstalar é preciso a chave de instalação.");
             k.SetValue("URLInfoAbout", "https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/");

@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.8.0'
+$VERSAO = '1.8.1'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -997,7 +997,10 @@ if ($script:cfg.inventario -ne $false) {
   try { Enviar-Inventario } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
 }
 # versão mostrada em "Aplicativos instalados" acompanha a do agente (também depois de se atualizar sozinho)
-if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente'; if ((Test-Path $reg) -and (Get-ItemProperty $reg).DisplayVersion -ne $VERSAO) { Set-ItemProperty $reg DisplayVersion $VERSAO } } catch { } }
+if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente'; if ((Test-Path $reg) -and (Get-ItemProperty $reg).DisplayVersion -ne $VERSAO) { Set-ItemProperty $reg DisplayVersion $VERSAO }
+  # "Desinstalar" nas Configurações roda sem elevação e a pasta do programa só abre para administradores: passa pelo UAC antes (instalações até a 1.8.0)
+  $exe = Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'AssisPrint\AssisPrint-Agente.exe'; $desinst = "`"$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -WindowStyle Hidden -Command `"Start-Process -Verb RunAs -FilePath '$exe' -ArgumentList '/remover'`""
+  if ((Test-Path $reg) -and (Test-Path $exe) -and (Get-ItemProperty $reg).UninstallString -ne $desinst) { Set-ItemProperty $reg UninstallString $desinst } } catch { } }
 
 # 3) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
 if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
