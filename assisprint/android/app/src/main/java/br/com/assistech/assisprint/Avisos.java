@@ -68,6 +68,7 @@ final class Avisos {
     static void registrar(Context c, String token, String url, String chave) {
         prefs(c).edit().putString("token", token).putString("url", url).putString("chave", chave).apply();
         criarCanal(c);
+        AvisosServico.iniciar(c);   // avisos na hora (confere a cada 20 s)
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js.getPendingJob(JOB) != null) return;
         JobInfo job = new JobInfo.Builder(JOB, new ComponentName(c, AvisosJob.class))
@@ -80,6 +81,7 @@ final class Avisos {
 
     static void sair(Context c) {
         prefs(c).edit().clear().apply();
+        AvisosServico.parar(c);
         c.getSystemService(JobScheduler.class).cancel(JOB);
         limparTudo(c);
     }

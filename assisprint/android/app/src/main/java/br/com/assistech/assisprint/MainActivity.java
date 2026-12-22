@@ -220,7 +220,23 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle estado) { super.onSaveInstanceState(estado); web.saveState(estado); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); Atualizador.emUso = true; pedirPermissaoAtualizar(); }
+    protected void onResume() {
+        super.onResume(); web.onResume(); Atualizador.emUso = true;
+        AvisosServico.iniciar(this);   // avisos na hora, também com o app fechado
+        if (!pedirBateria()) pedirPermissaoAtualizar();
+    }
+
+    // Uma vez: pede para o Android não "economizar bateria" no AssisPrint (senão o aviso pode atrasar com a tela apagada)
+    @SuppressLint("BatteryLife")
+    private boolean pedirBateria() {
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        if (Avisos.prefs(this).getString("token", null) == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return false;
+        android.content.SharedPreferences p = getSharedPreferences("atualizacao", MODE_PRIVATE);
+        if (p.getBoolean("pediu_bateria", false)) return false;
+        p.edit().putBoolean("pediu_bateria", true).apply();
+        try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); return true; }
+        catch (Exception e) { return false; }
+    }
 
     @Override
     protected void onPause() {

@@ -501,5 +501,5 @@ if (window.AP_APP) {
   Chamados.detalhe = async id => { await detalheOrig(id); Avisos.lerChamado(id); };
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') Avisos.sair(); });
   // volta ao app (tela desbloqueada): confere se chegou algo enquanto o tempo real estava parado
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && Est.usuario) Avisos.carregar().catch(() => {}); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Est.usuario) { Avisos.carregar().catch(() => {}); Avisos.registrarAparelho(Est.usuario.id).catch(() => {}); } });
 }
