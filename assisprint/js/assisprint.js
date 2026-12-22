@@ -2,7 +2,7 @@
 // Equipe (admin/técnico): clientes, equipamentos, leituras, consumo, faturamento, chamados, agente coletor e acessos.
 // Cliente: as impressoras dele, páginas impressas, nível de toner e chamados.
 const sb = supabase.createClient(AP_CONFIG.SUPABASE_URL, AP_CONFIG.SUPABASE_KEY);
-const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
+const CLI_COLS = 'id,nome,cnpj,contato,email,telefone,endereco,cep,logradouro,numero,complemento,bairro,cidade,uf,franquia_pb,franquia_cor,valor_mensal,modalidade,valor_franquia_pb,valor_franquia_cor,valor_excedente_pb,valor_excedente_cor,dia_fechamento,observacoes,contrato,ativo,agente_visto_em,agente_versao,agente_maquina,created_at';
 const STATUS_TXT = { ok: 'Funcionando', aviso: 'Atenção', erro: 'Com erro', offline: 'Desligada', desconhecido: 'Sem informação', semcom: 'Sem comunicação' };
 const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
 const TIPOS_CHAMADO = ['Toner', 'Defeito', 'Papel atolado', 'Manutenção', 'Suporte', 'Outro'];
@@ -911,7 +911,11 @@ const Equipe = {
         <label class="campo">Contato<input id="mc-contato" data-fmt="contato" placeholder="Nome ou telefone" value="${esc(c.contato || '')}"></label>
         <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
         <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(c.telefone || '')}"></label>
-        <label class="campo full mc-c2">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
+        <label class="campo">CEP<input id="mc-cep" data-fmt="cep" inputmode="numeric" placeholder="00000-000 (preenche o resto)" value="${esc(c.cep || '')}"></label>
+        <div class="campo mc-duo mc-cid"><label class="campo">Cidade<input id="mc-cidade" value="${esc(c.cidade || '')}"></label><label class="campo">UF<input id="mc-uf" maxlength="2" placeholder="AM" value="${esc(c.uf || '')}"></label></div>
+        <label class="campo full mc-c2">Rua / avenida<input id="mc-rua" placeholder="Ex.: Av. Djalma Batista" value="${esc(c.logradouro || (!c.cep && !c.numero ? c.endereco || '' : ''))}"></label>
+        <div class="campo mc-duo mc-num"><label class="campo">Número<input id="mc-numero" placeholder="Nº ou s/n" value="${esc(c.numero || '')}"></label><label class="campo">Complemento<input id="mc-compl" placeholder="Sala, bloco (se tiver)" value="${esc(c.complemento || '')}"></label></div>
+        <label class="campo">Bairro<input id="mc-bairro" value="${esc(c.bairro || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
         <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
         <div class="campo full">Tipo de cobrança
@@ -934,7 +938,7 @@ const Equipe = {
       extraRodape: c.id ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
       onSalvar: async () => { validarFormatos($('#modal'));
         const campos = { nome: $('#mc-nome').value.trim(), cnpj: $('#mc-cnpj').value.trim() || null, contato: $('#mc-contato').value.trim() || null,
-          email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, endereco: $('#mc-end').value.trim() || null,
+          email: $('#mc-email').value.trim() || null, telefone: $('#mc-tel').value.trim() || null, ...lerEndereco(),
           valor_mensal: 0, dia_fechamento: Math.min(28, Math.max(1, +$('#mc-dia').value || 1)), ...lerContrato(),
           contrato: $('#mc-contrato').value.trim() || null, observacoes: $('#mc-obs').value.trim() || null };
         if (!campos.nome) throw new Error('Informe o nome da empresa');
@@ -944,6 +948,21 @@ const Equipe = {
     });
     if (!window.AP_APP) $('#modal').classList.add('modal-cliente');   // janela larga, formulário em 4 colunas
     ligarContrato();
+    // CEP completo: busca rua, bairro, cidade e UF (ViaCEP) e leva o cursor para o número
+    let cepBuscado = digitosFmt(c.cep || '');
+    $('#mc-cep').addEventListener('input', async ev => {
+      const d = digitosFmt(ev.target.value); if (d.length !== 8 || d === cepBuscado) return; cepBuscado = d;
+      try {
+        const r = await (await fetch(`https://viacep.com.br/ws/${d}/json/`)).json();
+        if (r.erro) return mostrarErroCampo(ev.target, 'CEP não encontrado. Confira o número ou preencha o endereço à mão.');
+        mostrarErroCampo(ev.target, '');
+        if (r.logradouro) $('#mc-rua').value = r.logradouro;
+        if (r.bairro) $('#mc-bairro').value = r.bairro;
+        $('#mc-cidade').value = r.localidade || ''; $('#mc-uf').value = r.uf || '';
+        ($('#mc-rua').value ? $('#mc-numero') : $('#mc-rua')).focus();
+      } catch { toast('Não consegui buscar o CEP agora. Preencha o endereço à mão.', 'erro'); }
+    });
+    $('#mc-uf').addEventListener('input', ev => { ev.target.value = ev.target.value.replace(/[^a-z]/gi, '').toUpperCase(); });
     if (c.id) $('#mc-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;
       try { chk(await sb.from('clientes').delete().eq('id', c.id)); fecharModal(); toast('Cliente excluído'); location.hash = '#/clientes'; } catch (e) { erro(e); }
@@ -1515,6 +1534,16 @@ function numeroBR(txt) {
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 }
+// Endereço do cadastro de cliente: as partes + "endereco" numa linha só (usada nos relatórios)
+function lerEndereco() {
+  const v = s => $(s).value.trim() || null;
+  const e = { cep: v('#mc-cep'), logradouro: v('#mc-rua'), numero: v('#mc-numero'), complemento: v('#mc-compl'), bairro: v('#mc-bairro'), cidade: v('#mc-cidade'), uf: v('#mc-uf') };
+  const rua = [e.logradouro, e.numero].filter(Boolean).join(', ') + (e.complemento ? ' - ' + e.complemento : '');
+  const cid = [e.cidade, e.uf].filter(Boolean).join('/');
+  e.endereco = [rua, e.bairro, cid, e.cep ? 'CEP ' + e.cep : ''].filter(Boolean).join(' - ') || null;
+  return e;
+}
+
 function lerValor(sel, rotulo) {
   const n = numeroBR($(sel).value);
   if (Number.isNaN(n) || (n !== null && n < 0)) throw new Error(`${rotulo}: valor inválido. Use por exemplo 0,015 ou 150,00`);

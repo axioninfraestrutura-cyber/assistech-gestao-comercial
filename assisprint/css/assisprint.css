@@ -1454,3 +1454,9 @@ body.vf-aberto { overflow: hidden; }
   body:not(.ap-app) .modal-chamado .nc-cab p { font-size: .8rem; }
 }
 @media (min-width: 901px) and (max-width: 1100px) { body:not(.ap-app) .modal .grid-form { grid-template-columns: repeat(2, 1fr); } }
+
+/* Cadastro de cliente: duas caixas na mesma célula (Cidade + UF, Número + Complemento) */
+.mc-duo { display: grid; gap: 10px; }
+.mc-duo.mc-cid { grid-template-columns: 1fr 64px; }
+.mc-duo.mc-num { grid-template-columns: 96px 1fr; }
+.mc-duo > .campo { min-width: 0; }

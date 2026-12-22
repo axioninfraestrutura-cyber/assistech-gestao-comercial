@@ -53,6 +53,11 @@ const FORMATOS = {
       return '';
     },
   },
+  cep: {
+    max: 8,
+    mascara(v) { const d = digitosFmt(v).slice(0, 8); return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d; },
+    validar(v) { const d = digitosFmt(v); return d.length === 8 ? '' : `O CEP tem 8 números (00000-000) e foram digitados ${d.length}.`; },
+  },
   // Contato: aceita nome ou telefone; se for só número, formata como telefone
   contato: {
     soNumero: v => /\d/.test(v) && /^[\d\s()+-]*$/.test(String(v)),
