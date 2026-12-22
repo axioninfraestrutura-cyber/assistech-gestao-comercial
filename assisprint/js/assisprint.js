@@ -872,12 +872,12 @@ const Equipe = {
 
   modalCliente(c = {}) {
     abrirModal(c.id ? 'Editar cliente' : 'Novo cliente', `<div class="grid-form">
-        <label class="campo full">Nome da empresa *<input id="mc-nome" value="${esc(c.nome || '')}"></label>
+        <label class="campo full mc-c2">Nome da empresa *<input id="mc-nome" value="${esc(c.nome || '')}"></label>
         <label class="campo">CNPJ / CPF<input id="mc-cnpj" data-fmt="cnpj" inputmode="numeric" placeholder="00.000.000/0000-00" value="${esc(c.cnpj || '')}"></label>
         <label class="campo">Contato<input id="mc-contato" value="${esc(c.contato || '')}"></label>
         <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
         <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000" value="${esc(c.telefone || '')}"></label>
-        <label class="campo full">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
+        <label class="campo full mc-c2">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
         <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
         <div class="campo full">Tipo de cobrança
@@ -908,6 +908,7 @@ const Equipe = {
         else { const n = chk(await sb.from('clientes').insert(campos).select('id').single()); toast('Cliente cadastrado. Agora instale o agente coletor.'); location.hash = `#/cliente?id=${n.id}&aba=agente`; }
       }
     });
+    if (!window.AP_APP) $('#modal').classList.add('modal-cliente');   // janela larga, formulário em 4 colunas
     ligarContrato();
     if (c.id) $('#mc-excluir').onclick = async () => {
       if (!await confirmar(`Excluir o cliente "${c.nome}" com todas as impressoras, leituras e chamados? Não dá para desfazer.`)) return;

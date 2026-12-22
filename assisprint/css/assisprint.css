@@ -1412,3 +1412,9 @@ body.vf-aberto { overflow: hidden; }
 @media (max-width: 600px) { .ra-folha .ra-fotos { grid-template-columns: repeat(2, 1fr); } .ra-assinaturas { gap: 16px; } }
 @media print { .ra-folha .ra-fotos { grid-template-columns: repeat(4, 1fr); } .ra-folha .ra-fotos img { height: 110px; } .ra-assinaturas { grid-template-columns: 1fr 1fr; } }
 .rf-tabela.ra-tab td:first-child { text-align: left; }
+/* cadastro de cliente: janela larga, formulário em 4 colunas */
+.modal.modal-cliente { width: min(1500px, 96vw); max-height: 94vh; }
+.modal.modal-cliente .grid-form { grid-template-columns: repeat(4, 1fr); gap: 14px 18px; }
+.modal.modal-cliente .grid-form .mc-c2 { grid-column: span 2; }
+@media (max-width: 1100px) { .modal.modal-cliente .grid-form { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) { .modal.modal-cliente .grid-form { grid-template-columns: 1fr; } .modal.modal-cliente .grid-form .mc-c2 { grid-column: 1 / -1; } }
