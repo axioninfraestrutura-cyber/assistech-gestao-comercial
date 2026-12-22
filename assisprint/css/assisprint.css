@@ -1469,3 +1469,11 @@ body.vf-aberto { overflow: hidden; }
 .ci-info h3 { display: flex; align-items: center; gap: 8px; }
 .ci-info h3 .btn { margin-left: auto; }
 .selo.aviso { background: var(--amarelo-claro, #fff4d6); color: #8a5a00; }
+
+/* Cliente › Consumo e faturamento */
+.cf-kpis { margin-bottom: 14px; }
+.cf-fatura .ap-sub { margin: 10px 0 4px; }
+.cf-fatura .ap-sub:first-of-type { margin-top: 0; }
+.cf-total { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--roxo-claro); color: var(--titulo); font-size: 1.05rem; }
+.cf-total b { font-size: 1.2rem; }
+#cd-aba > .card + .card { margin-top: 14px; }

@@ -1009,18 +1009,12 @@ const Equipe = {
     const supPor = {}; sups.forEach(s => (supPor[s.equipamento_id] ||= []).push(s));
     const fat = calcularFatura(c, cons, eqs);
     const filMap = Object.fromEntries(filiais.map(f => [f.id, f])), nomeFil = e => e.filial_id ? filMap[e.filial_id]?.nome || 'Filial' : 'Matriz';
-    const abas = [['info', `Informações${filiais.length ? ` (${filiais.length} filia${filiais.length > 1 ? 'is' : 'l'})` : ''}`], ['equipamentos', `Impressoras (${eqs.length})`], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', `Chamados (${chs.filter(x => x.status !== 'Concluído').length})`], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
+    const abas = [['info', 'Informações'], ['equipamentos', 'Impressoras'], ['parque', 'Equipamentos de TI'], ['consumo', 'Consumo e faturamento'], ['chamados', 'Chamados'], ['agente', 'Agente coletor'], ['portal', 'Acesso do cliente']];
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
       <div class="ap-titulo"><div><h1>${esc(c.nome)} ${c.ativo ? '' : '<span class="selo">Inativo</span>'}</h1>
         <p class="muted">${esc([c.cnpj, c.contato, c.telefone, c.email].filter(Boolean).join(' · ') || 'Sem dados de contato')}</p></div>
         <div class="ap-acoes"><button class="btn" id="cd-editar">✎ Editar cliente</button><button class="btn btn-primario" id="cd-equip">+ Impressora</button></div></div>
-      <div class="kpis ap-kpis">
-        <div class="card kpi ciano"><small>Páginas (${esc(nomeMes(ano, mes))})</small><strong>${fmtNum(cons.total)}</strong><span>${fmtNum(cons.pb)} P&B · ${fmtNum(cons.cor)} cor</span></div>
-        <div class="card kpi"><small>Franquia P&B</small><strong>${c.franquia_pb ? Math.round(cons.pb * 100 / c.franquia_pb) + '%' : '—'}</strong><span>${fmtNum(cons.pb)} de ${fmtNum(c.franquia_pb)}</span></div>
-        <div class="card kpi verde"><small>Valor do período</small><strong>${fmtMoeda(fat.total)}</strong><span>${fat.excedente ? fmtMoeda(fat.excedente) + ' de excedente' : 'sem excedente'}</span></div>
-        <div class="card kpi ${c.agente_visto_em && Date.now() - new Date(c.agente_visto_em) < AP_CONFIG.SEM_COMUNICACAO_HORAS * 3600e3 ? 'verde' : 'vermelho'}"><small>Agente coletor</small><strong>${c.agente_visto_em ? relativo(c.agente_visto_em) : 'Não instalado'}</strong><span>${esc(c.agente_maquina || 'instale na aba Agente coletor')}</span></div>
-      </div>
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="cd-aba"></div>`;
     const corpo = $('#cd-aba');
@@ -1040,11 +1034,11 @@ const Equipe = {
             <dt>Fechamento</dt><dd>Todo dia ${c.dia_fechamento ?? 1}</dd>
             ${c.observacoes ? `<dt>Observações</dt><dd>${esc(c.observacoes)}</dd>` : ''}
           </dl></div>
-        <div class="card card-pad"><h3>Filiais <span class="muted small">(${filiais.length})</span> ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="ci-nova-filial">+ Nova filial</button>' : ''}</h3>
+        <div class="card card-pad"><h3>Filiais ${ehAdmin() ? '<button class="btn btn-sm btn-primario" id="ci-nova-filial">+ Nova filial</button>' : ''}</h3>
           <p class="small muted" style="margin-top:-6px">Cada filial tem CNPJ e endereço próprios. As impressoras e equipamentos de TI podem ser ligados a uma filial, e uma faixa de IP do agente também (aba Agente coletor).</p>
-          ${filiais.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Filial</th><th>Endereço</th><th>Contato</th><th>Impressoras</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+          ${filiais.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Filial</th><th>Endereço</th><th>Contato</th>${ehAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
             ${filiais.map(f => `<tr><td><strong>${esc(f.nome)}</strong><div class="sub">${esc(f.cnpj || 'sem CNPJ')}</div></td><td class="small">${esc(f.endereco || '—')}</td>
-              <td class="small">${contatoFil(f)}</td><td>${todosEqs.filter(e => e.filial_id === f.id && e.monitorar !== false).length}</td>
+              <td class="small">${contatoFil(f)}</td>
               ${ehAdmin() ? `<td><button class="btn btn-sm" data-filial="${f.id}">✎ Editar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
             : '<div class="vazio">Nenhuma filial cadastrada. Tudo fica na matriz.</div>'}
         </div></div>`;
@@ -1060,16 +1054,54 @@ const Equipe = {
           <td>${tonersCompactos(supPor[e.id])}</td><td><strong>${e.contador_total != null ? fmtNum(e.contador_total) : '—'}</strong></td><td>${fmtNum(cons.porEq[e.id]?.total)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="vazio">Nenhuma impressora ainda. Instale o agente coletor (aba <a class="link" href="#/cliente?id=${id}&aba=agente">Agente coletor</a>): ele encontra as impressoras da rede sozinho. Ou cadastre manualmente em "+ Impressora".</div>`}</div>`;
     } else if (aba === 'consumo') {
+      // Equipamentos de TI do cliente (todos, menos os devolvidos); os da Assistech em locação entram na fatura
+      const ativosCli = chk(await sb.from('ativos').select('id,tipo,marca,modelo,serie,patrimonio,hostname,setor,responsavel,vinculo,valor_locacao,locacao_inicio,locacao_fim,situacao,filial_id')
+        .eq('cliente_id', id).neq('situacao', 'devolvido').order('tipo').order('patrimonio'));
+      const locados = ativosCli.filter(a => a.vinculo === 'locacao' && Number(a.valor_locacao));
+      const totalTi = locados.reduce((s, a) => s + Number(a.valor_locacao), 0), totalGeral = fat.total + totalTi;
+      // locação agrupada por tipo + modelo + valor (ex.: 3× Desktop Dell OptiPlex 3000)
+      const grupos = []; locados.forEach(a => { const nome = `${TIPOS_ATIVO[a.tipo] || 'Equipamento'} ${nomeAtivo(a)}`, v = Number(a.valor_locacao);
+        const g = grupos.find(x => x.nome === nome && x.v === v); if (g) g.q++; else grupos.push({ nome, v, q: 1 }); });
+      const donoTi = a => a.vinculo === 'locacao' ? '<span class="selo ok">Assistech · locação</span>' : a.vinculo === 'cliente' ? '<span class="selo">Do cliente</span>' : '<span class="selo aviso">A confirmar</span>';
+      const usoFranquia = c.franquia_pb ? Math.round(cons.pb * 100 / c.franquia_pb) : null;
       corpo.innerHTML = `
-        <div class="barra-filtros">Período de faturamento: ${seletorMes('cd-mes', mesSel)} <span class="muted small">${fmtData(per.de)} a ${fmtData(per.ate)} (fecha todo dia ${c.dia_fechamento})</span><span class="espaco"></span><button class="btn btn-sm" id="cd-csv">⇩ Exportar CSV</button></div>
-        <div class="card card-pad ap-sel-imp" id="cons-imp"></div>
-        <div class="grid-2">
-          <div class="card card-pad"><h3>Fatura do período</h3>${tabelaFatura(c, cons, fat, eqs)}</div>
+        <div class="barra-filtros">Período de faturamento: ${seletorMes('cd-mes', mesSel)} <span class="muted small">${fmtData(per.de)} a ${fmtData(per.ate)} (fecha todo dia ${c.dia_fechamento ?? 1})</span><span class="espaco"></span>
+          <button class="btn btn-sm" id="cd-csv">⇩ Impressoras (CSV)</button><button class="btn btn-sm" id="cd-csv-ti">⇩ Equipamentos de TI (CSV)</button></div>
+        <div class="kpis ap-kpis cf-kpis">
+          <div class="card kpi verde"><small>Total do período</small><strong>${fmtMoeda(totalGeral)}</strong><span>impressão ${fmtMoeda(fat.total)} · TI ${fmtMoeda(totalTi)}</span></div>
+          <div class="card kpi ciano"><small>Páginas impressas</small><strong>${fmtNum(cons.total)}</strong><span>${fmtNum(cons.pb)} P&B · ${fmtNum(cons.cor)} coloridas</span></div>
+          <div class="card kpi ${usoFranquia > 100 ? 'vermelho' : ''}"><small>Franquia P&B usada</small><strong>${usoFranquia === null ? '—' : usoFranquia + '%'}</strong><span>${c.franquia_pb ? `${fmtNum(cons.pb)} de ${fmtNum(c.franquia_pb)}${fat.excedente ? ' · excedente ' + fmtMoeda(fat.excedente) : ''}` : 'sem franquia'}</span></div>
+          <div class="card kpi"><small>Equipamentos de TI</small><strong>${ativosCli.length}</strong><span>${locados.length} em locação · ${fmtMoeda(totalTi)}/mês</span></div>
+        </div>
+        <div class="grid-2 cf-grade">
+          <div class="card card-pad cf-fatura"><h3>Fatura do período</h3>
+            <h4 class="ap-sub">Impressão</h4>${tabelaFatura(c, cons, fat, eqs, 'Subtotal de impressão')}
+            <h4 class="ap-sub">Locação de equipamentos de TI</h4>
+            <table class="tabela-compacta ap-fatura"><tbody>
+              ${grupos.map(g => `<tr><td>${g.q > 1 ? g.q + '× ' : ''}${esc(g.nome)}</td><td>${g.q > 1 ? `${g.q} × ${fmtMoeda(g.v)} = ` : ''}<b>${fmtMoeda(g.q * g.v)}</b></td></tr>`).join('')
+                || '<tr><td colspan="2" class="muted">Nenhum equipamento de TI em locação. Marque como "Da Assistech (locação)" e informe o valor mensal em Equipamentos de TI.</td></tr>'}
+              <tr class="ap-total"><td>Subtotal de locação de TI</td><td>${fmtMoeda(totalTi)}</td></tr></tbody></table>
+            <div class="cf-total"><span>Total do período</span><b>${fmtMoeda(totalGeral)}</b></div>
+          </div>
           <div class="card card-pad" id="cons-grafico"></div>
         </div>
-        <div class="card" id="cons-tabela"></div>`;
+        <div class="card card-pad"><h3>Impressoras</h3><div class="ap-sel-imp" id="cons-imp"></div><div id="cons-tabela"></div></div>
+        <div class="card card-pad"><h3>Equipamentos de TI</h3>
+          ${ativosCli.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Ativo</th><th>Equipamento</th><th>Setor / responsável</th>${filiais.length ? '<th>Filial</th>' : ''}<th>De quem é</th><th>Locação</th><th>Valor mensal</th></tr></thead><tbody>
+            ${ativosCli.map(a => `<tr class="clicavel" data-ir="#/ativo?id=${a.id}"><td><strong>${esc(a.patrimonio || '—')}</strong></td>
+              <td><strong>${esc(TIPOS_ATIVO[a.tipo] || 'Equipamento')}</strong> ${esc(nomeAtivo(a))}<div class="sub">${esc([a.hostname, a.serie].filter(Boolean).join(' · '))}</div></td>
+              <td>${esc(a.setor || '—')}${a.responsavel ? `<div class="sub">${esc(a.responsavel)}</div>` : ''}</td>${filiais.length ? `<td>${esc(nomeFil(a))}</td>` : ''}
+              <td>${donoTi(a)}</td><td class="small">${a.vinculo === 'locacao' && (a.locacao_inicio || a.locacao_fim) ? `${a.locacao_inicio ? fmtData(new Date(a.locacao_inicio + 'T12:00:00')) : '—'} a ${a.locacao_fim ? fmtData(new Date(a.locacao_fim + 'T12:00:00')) : 'sem fim'}` : '—'}</td>
+              <td>${a.vinculo === 'locacao' && Number(a.valor_locacao) ? `<strong>${fmtMoeda(a.valor_locacao)}</strong>` : '—'}</td></tr>`).join('')}
+            <tr class="ap-total"><td colspan="${filiais.length ? 6 : 5}">Total de locação de TI</td><td>${fmtMoeda(totalTi)}</td></tr></tbody></table></div>`
+            : '<div class="vazio">Nenhum equipamento de TI cadastrado. Instale o agente nos computadores ou cadastre em Equipamentos de TI.</div>'}
+        </div>`;
       $('#cd-mes').onchange = ev => { sessionStorage.setItem('ap_cli_mes', ev.target.value); App.navegar(true); };
       ligarFiltroImpressoras({ chave: id, eqs, cons, mensal, csv: '#cd-csv', csvNome: `consumo-${c.nome.replace(/\W+/g, '-')}-${ano}-${String(mes + 1).padStart(2, '0')}.csv` });
+      $('#cd-csv-ti').onclick = () => baixarCSV(`equipamentos-ti-${c.nome.replace(/\W+/g, '-')}.csv`, ativosCli.map(a => ({ Ativo: a.patrimonio || '', Tipo: TIPOS_ATIVO[a.tipo] || a.tipo, Equipamento: nomeAtivo(a),
+        'Série': a.serie || '', Setor: a.setor || '', 'Responsável': a.responsavel || '', ...(filiais.length ? { Filial: nomeFil(a) } : {}),
+        'De quem é': a.vinculo === 'locacao' ? 'Assistech (locação)' : a.vinculo === 'cliente' ? 'Do cliente' : 'A confirmar',
+        'Valor mensal': a.vinculo === 'locacao' && Number(a.valor_locacao) ? Number(a.valor_locacao).toFixed(2) : '' })));
     } else if (aba === 'chamados') {
       corpo.innerHTML = `<div class="card">${chs.length ? `<div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>#</th><th>Aberto</th><th>Tipo</th><th>Impressora</th><th>Descrição</th><th>Status</th><th></th></tr></thead><tbody>
         ${chs.map(ch => { const e = eqs.find(x => x.id === ch.equipamento_id); return `<tr><td>${ch.id}</td><td>${fmtDataHora(ch.created_at)}<div class="sub">${esc(ch.solicitante || '')}</div></td><td>${esc(ch.tipo)}</td>
@@ -1735,7 +1767,7 @@ function calcularFatura(c, cons, eqs = []) {
   const fixo = Number(c.valor_mensal || 0) + franquia + fixoImp;
   return { excPb, excCor, excedente, franquia, fixoImp, porPagina, poolPb, poolCor, itens, fixo, total: fixo + porPagina + excedente };
 }
-function tabelaFatura(c, cons, f, eqs = []) {
+function tabelaFatura(c, cons, f, eqs = [], rotuloTotal = 'Total do período') {
   const comValor = eqs.filter(e => e.ativo !== false && Number(e.valor_mensal));
   const porPag = c.modalidade === 'pagina', temCor = f.poolCor || c.franquia_cor || Number(c.valor_excedente_cor);
   const linha = (rot, pag, preco) => `<tr><td>${rot}</td><td>${fmtNum(pag)} × ${fmtPreco(preco)} = <b>${fmtMoeda(pag * Number(preco || 0))}</b></td></tr>`;
@@ -1751,7 +1783,7 @@ function tabelaFatura(c, cons, f, eqs = []) {
     ${temCor ? `${linha('Franquia colorida', c.franquia_cor || 0, c.valor_franquia_cor)}
     <tr><td>Páginas coloridas impressas</td><td>${fmtNum(f.poolCor)} <span class="muted">de ${fmtNum(c.franquia_cor)} da franquia</span></td></tr>
     ${linha('Excedente colorido', f.excCor, c.valor_excedente_cor)}` : ''}`}
-    <tr class="ap-total"><td>Total do período</td><td>${fmtMoeda(f.total)}</td></tr></tbody></table>`;
+    <tr class="ap-total"><td>${rotuloTotal}</td><td>${fmtMoeda(f.total)}</td></tr></tbody></table>`;
 }
 
 // ---------- instalador do agente ----------
