@@ -1384,8 +1384,15 @@ const Equipe = {
     vista().innerHTML = `
       <div class="ap-titulo"><div><h1>Acessos</h1><p class="muted">Quem entra no AssisPrint. Administrador vê e direciona tudo; técnicos e terceirizados veem só os chamados direcionados a eles; cliente vê só as próprias impressoras.</p></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="ac-novo">+ Criar acesso</button></div></div>
-      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th><th></th></tr></thead><tbody>
-        ${us.map(u => `<tr><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
+      <div class="card card-pad ch-filtros cl-filtros">
+        <div class="ch-busca">${campoBusca({ id: 'ac-busca', placeholder: 'Buscar por nome, e-mail ou cliente' })}</div>
+        <label class="campo">Papel<select id="ac-f-papel"><option value="">Todos</option><option value="admin">Administrador</option><option value="tecnico">Técnico</option><option value="terceirizado">Terceirizado</option><option value="cliente">Cliente</option></select></label>
+        <label class="campo">Situação<select id="ac-f-sit"><option value="">Todas</option><option value="liberado">Liberado</option><option value="bloqueado">Bloqueado</option></select></label>
+        <button class="btn btn-sm cl-limpar hidden" id="ac-limpar">Limpar filtros</button>
+        <span class="muted small cl-contagem" id="ac-contagem"></span>
+      </div>
+      <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th><th></th></tr></thead><tbody id="ac-corpo">
+        ${us.map(u => `<tr data-busca="${esc([u.nome, u.email, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
           <td>${{ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Terceirizado', cliente: 'Cliente' }[u.papel]}${u.papel === 'terceirizado' ? `<div class="sub">${(servs[u.user_id] || []).length} serviço(s)</div>` : ''}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
           <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td>
           <td class="ac-acoes"><button class="btn btn-sm" data-ed="${u.user_id}">✎ Editar</button>${u.papel === 'terceirizado' ? `<div class="ac-mais"><button class="btn btn-sm btn-icone-txt" data-mais="${u.user_id}" title="Mais opções" aria-label="Mais opções">⋯</button><div class="ac-menu hidden"><button type="button" data-servicos="${u.user_id}">Serviços e valores</button></div></div>` : ''}</td></tr>`).join('')}
@@ -1396,6 +1403,30 @@ const Equipe = {
       $$('.ac-menu').forEach(x => x.classList.add('hidden')); menu.classList.toggle('hidden', !abrir); });
     document.addEventListener('click', () => $$('.ac-menu').forEach(x => x.classList.add('hidden')), { once: true });
     $$('[data-servicos]').forEach(b => b.onclick = () => this.modalServicos(us.find(u => u.user_id === b.dataset.servicos)));
+    // busca + filtros de papel e situação (guardados enquanto a aba estiver aberta)
+    const F = ['papel', 'sit'];
+    let salvos = {}; try { salvos = JSON.parse(sessionStorage.getItem('ap_ac_f') || '{}'); } catch { }
+    F.forEach(k => { if (salvos[k]) $('#ac-f-' + k).value = salvos[k]; });
+    if (salvos.busca) $('#ac-busca').value = salvos.busca;
+    const filtrar = () => {
+      const t = $('#ac-busca').value.toLowerCase().trim(), v = Object.fromEntries(F.map(k => [k, $('#ac-f-' + k).value]));
+      sessionStorage.setItem('ap_ac_f', JSON.stringify({ ...v, busca: $('#ac-busca').value }));
+      let n = 0; const linhas = $$('#ac-corpo tr[data-busca]');
+      linhas.forEach(tr => {
+        const ok = (!t || tr.dataset.busca.includes(t)) && F.every(k => !v[k] || tr.dataset[k] === v[k]);
+        tr.classList.toggle('hidden', !ok); if (ok) n++;
+      });
+      const algum = t || F.some(k => v[k]);
+      $('#ac-limpar').classList.toggle('hidden', !algum);
+      $('#ac-contagem').textContent = algum ? `${n} de ${linhas.length} acesso(s)` : `${linhas.length} acesso(s)`;
+      const vazio = $('#ac-nenhum');
+      if (linhas.length && !n) { if (!vazio) $('#ac-corpo').insertAdjacentHTML('beforeend', '<tr id="ac-nenhum"><td colspan="6" class="vazio">Nenhum acesso com esses filtros.</td></tr>'); }
+      else vazio?.remove();
+    };
+    $('#ac-busca').oninput = filtrar;
+    F.forEach(k => $('#ac-f-' + k).onchange = filtrar);
+    $('#ac-limpar').onclick = () => { $('#ac-busca').value = ''; F.forEach(k => $('#ac-f-' + k).value = ''); filtrar(); };
+    filtrar();
   },
 
   // Serviços fixos do técnico terceirizado (descrição + valor). Aparecem ao direcionar um chamado para ele
