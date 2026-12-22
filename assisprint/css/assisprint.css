@@ -1721,3 +1721,20 @@ body.gv-travar { overflow: hidden; }
 .ap-app .app-card.eqf-alerta::before { background: var(--amarelo); }
 .ap-app .app-card.eqf-off::before { background: var(--vermelho); }
 .ap-app .app-card.eqf-neutro::before { background: var(--borda); }
+
+/* ---------- Garantia do chamado ---------- */
+.ch-garantia { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; padding: 14px 16px; border-radius: 14px; border: 1px solid color-mix(in srgb, #059669 35%, transparent); background: color-mix(in srgb, #059669 9%, var(--superficie)); }
+.ch-garantia .gr-ico { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in srgb, #059669 16%, transparent); font-size: 20px; }
+.ch-garantia > div { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.ch-garantia b { color: var(--titulo); }
+.ch-garantia span { font-size: .88rem; color: var(--muted); }
+.ch-garantia .btn { flex: none; }
+.ch-garantia.vencida { border-color: var(--borda); background: var(--superficie); }
+.ch-garantia.vencida .gr-ico { background: var(--hover); filter: grayscale(1); }
+.ch-garantia.reaberto { border-color: color-mix(in srgb, #d97706 40%, transparent); background: color-mix(in srgb, #d97706 9%, var(--superficie)); }
+.ch-garantia.reaberto .gr-ico { background: color-mix(in srgb, #d97706 18%, transparent); }
+.ch-gar-sub { color: #059669 !important; font-weight: 600; }
+.app-gar { padding: 3px 10px; border-radius: 8px; background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; font-size: .82rem; font-weight: 700; }
+.av-tipo.av-garantia { color: #b45309; }
+.ev-garantia .ch-ev-texto { color: #b45309; font-weight: 600; }
+@media (max-width: 720px) { .ch-garantia { flex-wrap: wrap; } .ch-garantia .btn { width: 100%; justify-content: center; } }

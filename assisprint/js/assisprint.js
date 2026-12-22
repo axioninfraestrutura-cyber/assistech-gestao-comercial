@@ -1664,7 +1664,7 @@ const Equipe = {
         <span class="muted small cl-contagem" id="ac-contagem"></span>
       </div>
       <div class="card"><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Cliente</th><th>Situação</th></tr></thead><tbody id="ac-corpo">
-        ${us.map(u => `<tr class="clicavel" data-ed="${u.user_id}" title="Clique para editar${u.papel === 'terceirizado' ? ' e ver os serviços e valores' : ''}" data-busca="${esc([u.nome, u.email, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}</td><td>${esc(u.email)}</td>
+        ${us.map(u => `<tr class="clicavel" data-ed="${u.user_id}" title="Clique para editar${u.papel === 'terceirizado' ? ' e ver os serviços e valores' : ''}" data-busca="${esc([u.nome, u.email, u.empresa_nome, u.documento, cliMap[u.cliente_id]?.nome].filter(Boolean).join(' ').toLowerCase())}" data-papel="${u.papel}" data-sit="${u.ativo ? 'liberado' : 'bloqueado'}"><td><strong>${esc(u.nome)}</strong>${u.user_id === Est.usuario.id ? ' <span class="selo">Você</span>' : ''}${u.papel === 'terceirizado' && (u.empresa_nome || u.documento) ? `<div class="sub">${esc([u.empresa_nome, u.documento].filter(Boolean).join(' · '))}</div>` : ''}</td><td>${esc(u.email)}</td>
           <td>${{ admin: 'Administrador', tecnico: 'Técnico', terceirizado: 'Terceirizado', cliente: 'Cliente' }[u.papel]}${u.papel === 'terceirizado' ? `<div class="sub">${(servs[u.user_id] || []).length} serviço(s)</div>` : ''}</td><td>${esc(cliMap[u.cliente_id]?.nome || '—')}</td>
           <td>${u.ativo ? '<span class="selo ok">Liberado</span>' : '<span class="selo vencido">Bloqueado</span>'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
@@ -1712,6 +1712,8 @@ const Equipe = {
         <label class="campo">Nome *<input id="ma-nome" value="${esc(u.nome || '')}"></label>
         <label class="campo">E-mail de login *<input id="ma-email" type="email" data-fmt="email" required placeholder="nome@empresa.com.br" value="${esc(u.email || '')}"></label>
         <label class="campo">Papel<select id="ma-papel" ${eu ? 'disabled' : ''}>${opcoes([{ v: 'cliente', t: 'Cliente (vê só as próprias impressoras)' }, { v: 'tecnico', t: 'Técnico da Assistech (vê só os chamados direcionados)' }, { v: 'terceirizado', t: 'Técnico terceirizado (serviços com valor fixo)' }, { v: 'admin', t: 'Administrador da Assistech (vê e direciona tudo)' }], u.papel)}</select></label>
+        <label class="campo ma-terc" id="ma-emp-campo">Nome da empresa<input id="ma-empresa" placeholder="Ex.: JS Manutenção de Impressoras" value="${esc(u.empresa_nome || '')}"></label>
+        <label class="campo ma-terc" id="ma-doc-campo">CPF ou CNPJ<input id="ma-doc" data-fmt="cnpj" inputmode="numeric" placeholder="000.000.000-00 ou 00.000.000/0000-00" value="${esc(u.documento || '')}"></label>
         <label class="campo" id="ma-cli-campo">Cliente<select id="ma-cli">${opcoes(clis.map(c => ({ v: c.id, t: c.nome })), u.cliente_id || '', 'Escolha o cliente')}</select></label>
         ${novo ? `<div class="campo full">Como a pessoa vai entrar
             <label class="opcao-radio"><input type="radio" name="ma-modo" value="senha" checked> Eu defino uma senha provisória</label>
@@ -1748,6 +1750,9 @@ const Equipe = {
           ativo: novo ? true : $('#ma-ativo').checked, site: location.origin + location.pathname };
         const { data, error } = await chamarUsuarios(corpo); await erroFn(error, data);
         const uid = u.user_id || data?.id;
+        // terceirizado: empresa e CPF/CNPJ (os outros papéis ficam sem)
+        const terc = papel === 'terceirizado', emp = terc ? $('#ma-empresa').value.trim() || null : null, doc = terc ? $('#ma-doc').value.trim() || null : null;
+        if (uid && (terc || u.empresa_nome || u.documento)) chk(await sb.from('usuarios').update({ empresa_nome: emp, documento: doc }).eq('user_id', uid));
         if (uid) for (const s of svs) {
           const campos = { user_id: uid, descricao: s.descricao, valor: s.valor, ativo: s.ativo };
           if (s.id) chk(await sb.from('tecnico_servicos').update(campos).eq('id', s.id));
@@ -1762,6 +1767,7 @@ const Equipe = {
     const ajustar = () => {
       const papel = $('#ma-papel').value, cli = papel === 'cliente'; $('#ma-cli-campo').classList.toggle('hidden', !cli);
       $('#ma-serv').classList.toggle('hidden', papel !== 'terceirizado');
+      $$('.ma-terc', m).forEach(c => c.classList.toggle('hidden', papel !== 'terceirizado'));
       if (papel === 'terceirizado' && !$$('#sv-lista .sv-linha').length) { $('#sv-lista').insertAdjacentHTML('beforeend', linhaSv({})); ligarSv(); }
       const conv = novo && $('input[name="ma-modo"]:checked')?.value === 'convite';
       $('#ma-senha-campo').classList.toggle('hidden', conv); $('#ma-senha2-campo').classList.toggle('hidden', conv);

@@ -115,7 +115,7 @@ const AppTec = {
       return `<article class="app-card st-${STATUS_CHAMADO.indexOf(c.status)}${c.id === numBusca ? ' achado' : ''}" data-ch="${c.id}">
         <div class="app-card-topo"><span class="app-num">${numCh(c.id)}</span><span class="app-quando">${quando(c.created_at)}</span><span class="app-st">${rotStatus(c.status)}</span></div>
         <div class="app-empresa">${esc(cliMap[c.cliente_id]?.nome || '')}</div>
-        <div class="app-linha-tipo"><span class="app-tipo">${resumo(c)}</span>${equip.length ? `<span class="app-equip">${esc(equip.join(' · '))}</span>` : ''}</div>
+        <div class="app-linha-tipo">${c.garantia_vezes && c.status !== 'Concluído' ? '<span class="app-gar">Garantia</span>' : ''}<span class="app-tipo">${resumo(c)}</span>${equip.length ? `<span class="app-equip">${esc(equip.join(' · '))}</span>` : ''}</div>
         ${c.descricao && c.tipo !== 'Toner' ? `<p class="app-desc">${esc(c.descricao)}</p>` : ''}
         ${contato || c.fotos?.length || c.atendente_nome ? `<div class="app-rodape-card">
           ${contato ? `<span>${esc(contato)}</span>` : ''}${c.fotos?.length ? `<span>${c.fotos.length} foto${c.fotos.length > 1 ? 's' : ''}</span>` : ''}
@@ -473,7 +473,7 @@ const Avisos = {
       ${podePedir ? '<button class="btn btn-primario app-largo" id="av-permitir">Receber avisos na barra de notificação</button>' : ''}
       <div class="app-cartoes" id="av-lista">${this.lista.map(a => `
         <article class="app-card av-item${a.lida ? '' : ' nao-lida'}" data-av="${a.id}" data-ch="${a.chamado_id || ''}">
-          <div class="app-card-topo"><span class="av-tipo av-${a.tipo}">${a.tipo === 'novo' ? 'Novo chamado' : a.tipo === 'transferido' ? 'Direcionado a você' : 'Atualização'}</span><span class="app-info">${quando(a.created_at)}</span></div>
+          <div class="app-card-topo"><span class="av-tipo av-${a.tipo}">${a.tipo === 'novo' ? 'Novo chamado' : a.tipo === 'transferido' ? 'Direcionado a você' : a.tipo === 'garantia' ? 'Garantia' : 'Atualização'}</span><span class="app-info">${quando(a.created_at)}</span></div>
           <div class="app-empresa">${esc(a.titulo)}</div>
           ${a.texto ? `<div class="app-info">${esc(a.texto)}</div>` : ''}
         </article>`).join('') || '<div class="app-vazio">Nenhuma notificação por enquanto. Você será avisado quando um chamado for transferido para você ou receber uma atualização.</div>'}</div>`;

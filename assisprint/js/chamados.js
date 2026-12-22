@@ -101,7 +101,7 @@ const Chamados = {
             ${c.resposta ? `<div class="ap-resposta"><b>Assistech:</b> ${esc(c.resposta)}</div>` : ''}</td>
           <td><span class="ap-ch st-${STATUS_CHAMADO.indexOf(c.status)}">${c.status === 'Concluído' ? 'Finalizado' : esc(c.status)}</span>
             ${c.atendente_nome && c.status === 'Aberto' ? `<div class="sub ch-quem">Direcionado para <b>${esc(c.atendente_nome)}</b></div>` : ''}${c.atendente_nome && c.status !== 'Aberto' ? `<div class="sub ch-quem">${c.status === 'Concluído' ? 'Atendido por' : '👤 Atendendo:'} <b>${esc(c.atendente_nome)}</b></div>` : ''}
-            ${c.status === 'Concluído' && c.concluido_em ? `<div class="sub">em ${fmtDataHora(c.concluido_em)}</div>` : ''}</td>
+            ${c.status === 'Concluído' && c.concluido_em ? `<div class="sub">em ${fmtDataHora(c.concluido_em)}</div>` : ''}${Garantia.valida(c) ? `<div class="sub ch-gar-sub">🛡 Garantia até ${fmtData(Garantia.fim(c))}</div>` : c.status !== 'Concluído' && c.garantia_vezes ? '<div class="sub ch-gar-sub">🛡 Reaberto pela garantia</div>' : ''}</td>
           <td class="ch-acoes">${equipe ? (c.status === 'Aberto' ? `<button class="btn btn-sm btn-primario" data-atender="${c.id}">${rotAtender(c)}</button>`
               : c.status === 'Em atendimento' ? `<button class="btn btn-sm btn-sucesso" data-finalizar="${c.id}">✔ Finalizar</button>` : '')
             + (ehTecnico() ? '' : `<button class="btn btn-sm" data-editar="${c.id}" title="Editar chamado">✎</button>`) : ''}</td></tr>`; }).join('')}
@@ -852,7 +852,43 @@ Chamados.relatorioAtendimento = async function (id) {
 };
 
 // ============================== Histórico do chamado ==============================
-const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤' };
+// ---------- Garantia: 30 dias após a finalização o cliente pode reabrir o chamado ----------
+const GARANTIA_DIAS = 30;
+const Garantia = {
+  fim: ch => ch.concluido_em ? new Date(new Date(ch.concluido_em).getTime() + GARANTIA_DIAS * 864e5) : null,
+  valida: ch => ch.status === 'Concluído' && !!ch.concluido_em && Garantia.fim(ch) > new Date(),
+  // pode reabrir: cliente e equipe (não o técnico) dentro do prazo; o administrador também depois do prazo
+  podeReabrir: ch => ch.status === 'Concluído' && !ehTecnico() && (Garantia.valida(ch) || ehAdmin()),
+  faixa(ch) {
+    if (ch.status !== 'Concluído') return ch.garantia_vezes ? `<div class="ch-garantia reaberto"><span class="gr-ico">🛡</span><div><b>Reaberto pela garantia</b>
+      <span>em ${fmtDataHora(ch.garantia_em)}${ch.garantia_vezes > 1 ? ` · ${ch.garantia_vezes}ª vez` : ''}${ch.atendente_nome ? ` · volta para <b>${esc(ch.atendente_nome)}</b>` : ''}</span></div></div>` : '';
+    if (!ch.concluido_em) return '';
+    const fim = this.fim(ch), dias = Math.ceil((fim - new Date()) / 864e5), ok = dias > 0;
+    return `<div class="ch-garantia${ok ? '' : ' vencida'}"><span class="gr-ico">🛡</span><div>
+        <b>${ok ? `Garantia de ${GARANTIA_DIAS} dias · válida até ${fmtData(fim)}` : `Garantia encerrada em ${fmtData(fim)}`}</b>
+        <span>${ok ? `Falta${dias === 1 ? '' : 'm'} ${dias} dia${dias === 1 ? '' : 's'}. Se o problema voltar, reabra o chamado e o técnico volta para verificar sem custo.` : `O prazo de ${GARANTIA_DIAS} dias após a finalização terminou.`}</span></div>
+      ${this.podeReabrir(ch) ? '<button class="btn btn-primario" id="cd-garantia">Reabrir pela garantia</button>' : ''}</div>`;
+  },
+  reabrir(ch) {
+    abrirModal(`Reabrir chamado ${numCh(ch.id)} pela garantia`, `
+      <p class="muted" style="margin:0 0 12px">O chamado volta para a fila${ch.atendente_nome ? ` de <b>${esc(ch.atendente_nome)}</b>, que fez o atendimento,` : ''} e a Assistech é avisada na hora.
+        ${this.valida(ch) ? `Garantia válida até <b>${fmtData(this.fim(ch))}</b>.` : '<b>A garantia já venceu</b>: só o administrador pode reabrir.'}</p>
+      <label class="campo">O que voltou a acontecer?<textarea id="gr-motivo" rows="4" placeholder="Ex.: a impressora voltou a atolar papel na bandeja 2."></textarea></label>`, {
+      salvar: 'Reabrir chamado',
+      onSalvar: async m => {
+        const motivo = $('#gr-motivo', m).value.trim();
+        if (motivo.length < 5) { $('#gr-motivo', m).focus(); throw new Error('Conte o que voltou a acontecer.'); }
+        chk(await sb.rpc('reabrir_garantia', { p_chamado: ch.id, p_motivo: motivo }));
+        toast(`Chamado ${numCh(ch.id)} reaberto pela garantia`);
+        if (window.AP_APP && AppTec.dados) AppTec.carregar(true);
+        App.navegar(true);
+      },
+    });
+    setTimeout(() => $('#gr-motivo')?.focus(), 60);
+  },
+};
+
+const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤', garantia: '🛡' };
 Chamados.detalhe = async function (id) {
   if (!id) { location.hash = '#/chamados'; return; }
   const equipe = ehEquipe();
@@ -871,6 +907,7 @@ Chamados.detalhe = async function (id) {
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
       <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' ? `<button class="btn btn-primario" id="cd-atender">${rotAtender(ch)}</button>`
         : ch.status === 'Em atendimento' ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>') : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
+    ${Garantia.faixa(ch)}
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
@@ -914,6 +951,7 @@ Chamados.detalhe = async function (id) {
       toast('Registrado no histórico'); App.navegar(true);
     } catch (e) { erro(e); ev.target.disabled = false; }
   };
+  if ($('#cd-garantia')) $('#cd-garantia').onclick = () => Garantia.reabrir(ch);
   if ($('#cd-atender')) $('#cd-atender').onclick = () => Chamados.atender(ch);
   if ($('#cd-finalizar')) $('#cd-finalizar').onclick = () => Chamados.finalizar(ch);
   if ($('#cd-transferir')) $('#cd-transferir').onclick = () => Chamados.transferir(ch);
