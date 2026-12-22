@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.8.1'
+$VERSAO = '1.8.2'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -681,6 +681,8 @@ $AVISO_PASTA = Join-Path $env:ProgramData 'AssisPrint-Aviso'
 $AVISO_TAREFA = 'AssisPrint Aviso de toner'
 $AVISO_URL = 'https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/#/inicio?pedir=toner'
 function Atualizar-Aviso-Toner($t) {
+  # schtasks escreve no stderr quando a tarefa não existe: com 'Stop' (padrão do agente) o PowerShell 5.1 trataria isso como erro
+  $ErrorActionPreference = 'Continue'
   $arqEst = Join-Path $DADOS 'aviso-toner.json'
   $existe = (& schtasks.exe /Query /TN $AVISO_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
   if (-not $t -or -not $t.ligado) {
