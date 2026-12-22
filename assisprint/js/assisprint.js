@@ -1155,9 +1155,10 @@ const Equipe = {
       const selFil = e => filiais.length ? `<select class="ag-cf-fil"><option value="">Matriz (principal)</option>${filiais.map(f => `<option value="${f.id}" ${e.filial_id === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>` : '';
       const cardConfirmar = pendentes.length && ehAdmin() ? `<div class="card card-pad ag-confirmar"><h3>Impressoras novas para confirmar <span class="muted small">(${pendentes.length})</span></h3>
           <p class="small muted" style="margin-top:-6px">O agente encontrou estas impressoras na rede. Diga de quem é cada uma${filiais.length ? ' e de qual filial' : ''}. Se não fizer parte do contrato, clique em <b>Não monitorar</b>.${filiais.length ? ' A filial já vem marcada quando a faixa de IP está ligada a ela.' : ''}</p>
-          <div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>IP / série</th><th>De quem é</th>${filiais.length ? '<th>Filial</th>' : ''}<th></th></tr></thead><tbody>
+          <div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Impressora</th><th>IP / série</th><th>Nº do ativo</th><th>De quem é</th>${filiais.length ? '<th>Filial</th>' : ''}<th></th></tr></thead><tbody>
           ${pendentes.map(e => `<tr data-cf="${e.id}"><td><b>${esc(nomeEquip(e))}</b><div class="sub">${esc(e.modelo || '')}</div></td>
             <td class="small pq-mono">${esc(e.ip || '—')}<div class="sub">${esc(e.serie || '')}</div></td>
+            <td><input class="ag-cf-ativo" placeholder="Nº da etiqueta" value="${esc(e.numero_ativo || '')}"></td>
             <td><select class="ag-cf-prop"><option value="">Escolha…</option>${Object.entries(DONO_IMP).map(([v, t]) => `<option value="${v}" ${e.propriedade === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
             ${filiais.length ? `<td>${selFil(e)}</td>` : ''}
             <td class="ag-cf-acoes"><button class="btn btn-sm btn-primario" data-cf-ok>Confirmar</button><button class="btn btn-sm" data-cf-nao>Não monitorar</button></td></tr>`).join('')}
@@ -1238,10 +1239,10 @@ const Equipe = {
         } catch (er) { erro(er); }
       });
       $$('[data-cf]', corpo).forEach(tr => {
-        const e = todosEqs.find(x => x.id === +tr.dataset.cf), prop = () => $('.ag-cf-prop', tr).value || null, fil = () => +($('.ag-cf-fil', tr)?.value || 0) || null;
+        const e = todosEqs.find(x => x.id === +tr.dataset.cf), prop = () => $('.ag-cf-prop', tr).value || null, fil = () => +($('.ag-cf-fil', tr)?.value || 0) || null, ativo = () => $('.ag-cf-ativo', tr).value.trim() || null;
         $('[data-cf-ok]', tr).onclick = async () => {
           if (!prop()) { $('.ag-cf-prop', tr).focus(); return toast('Escolha de quem é a impressora (Assistech ou cliente).', 'erro'); }
-          try { chk(await sb.from('equipamentos').update({ propriedade: prop(), filial_id: fil(), confirmar: false }).eq('id', e.id)); toast(`${nomeEquip(e)} confirmada`); App.navegar(true); } catch (er) { erro(er); }
+          try { chk(await sb.from('equipamentos').update({ propriedade: prop(), filial_id: fil(), numero_ativo: ativo(), confirmar: false }).eq('id', e.id)); toast(`${nomeEquip(e)} confirmada`); App.navegar(true); } catch (er) { erro(er); }
         };
         $('[data-cf-nao]', tr).onclick = async () => {
           if (!await confirmar(`Não monitorar ${nomeEquip(e)}${e.ip ? ' (' + e.ip + ')' : ''}? Ela sai das listas e do faturamento e o agente para de gravar os dados dela. Dá para voltar a monitorar em "Impressoras ignoradas".`, { titulo: 'Não monitorar impressora', botao: 'Não monitorar' })) return;

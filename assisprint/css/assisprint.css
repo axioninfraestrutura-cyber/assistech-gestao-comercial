@@ -1586,3 +1586,4 @@ body.vf-aberto { overflow: hidden; }
 .cl-ok { color: var(--verde); font-weight: 600; font-size: 13px; white-space: nowrap; }
 .cl-inativo td { opacity: .55; }
 #pe-vinc.pe-destaque { border-color: var(--amarelo); box-shadow: 0 0 0 3px var(--amarelo-claro); }
+.ag-confirmar .ag-cf-ativo { width: 130px; padding: 6px 8px; }
