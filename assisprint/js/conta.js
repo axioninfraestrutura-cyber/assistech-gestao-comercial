@@ -79,7 +79,7 @@ const Conta = {
           </div>
           <div class="grid-form">
             <label class="campo full">Nome completo *<input id="pf-nome" value="${esc(eu.nome || '')}" autocomplete="name"></label>
-            <label class="campo">Telefone / WhatsApp<input id="pf-tel" data-fmt="telefone" inputmode="tel" value="${esc(eu.telefone || '')}" placeholder="(92) 90000-0000"></label>
+            <label class="campo">Telefone / WhatsApp<input id="pf-tel" data-fmt="telefone" inputmode="tel" value="${esc(eu.telefone || '')}" placeholder="(92) 9 0000-0000"></label>
             <label class="campo">Cargo / setor<input id="pf-cargo" value="${esc(eu.cargo || '')}" placeholder="Ex.: Compras, TI, Administrativo"></label>
             <label class="campo full">E-mail de acesso<input value="${esc(eu.email || Est.usuario?.email || '')}" disabled><small class="muted">Para trocar o e-mail de acesso, fale com a Assistech.</small></label>
           </div>
@@ -162,7 +162,7 @@ const Conta = {
           <div class="grid-form">
             <label class="campo full">Nome para contato<input id="cf-cnome" value="${esc(p.contato_nome || Est.eu.nome || '')}"></label>
             <label class="campo">Telefone<input id="cf-ctel" data-fmt="telefone" inputmode="tel" value="${esc(p.contato_tel || Est.eu.telefone || '')}" placeholder="(92) 3611-2063"></label>
-            <label class="campo">WhatsApp<input id="cf-cwhats" data-fmt="telefone" inputmode="tel" value="${esc(p.contato_whats || '')}" placeholder="(92) 98577-5000"></label>
+            <label class="campo">WhatsApp<input id="cf-cwhats" data-fmt="telefone" inputmode="tel" value="${esc(p.contato_whats || '')}" placeholder="(92) 9 8577-5000"></label>
           </div>
           <div class="pf-rodape"><button class="btn" id="cf-csalvar">Salvar contato padrão</button></div>
         </section>` : ''}

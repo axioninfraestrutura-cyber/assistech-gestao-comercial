@@ -41,16 +41,36 @@ const FORMATOS = {
       if (d.length <= 2) return d ? `(${d}` : '';
       const ddd = d.slice(0, 2), n = d.slice(2);
       if (n.length <= 4) return `(${ddd}) ${n}`;
-      return d.length === 11 ? `(${ddd}) ${n.slice(0, 5)}-${n.slice(5)}` : `(${ddd}) ${n.slice(0, 4)}-${n.slice(4)}`;
+      // celular: (92) 9 8577-5000 · fixo: (92) 3611-2063
+      return d.length === 11 ? `(${ddd}) ${n[0]} ${n.slice(1, 5)}-${n.slice(5)}` : `(${ddd}) ${n.slice(0, 4)}-${n.slice(4)}`;
     },
     validar(v) {
       const d = digitosFmt(v);
       if (d.length > 11) return `Passou: o telefone tem no máximo 11 números com o DDD e foram digitados ${d.length}.`;
-      if (d.length < 10) return `Faltam ${10 - d.length} número(s): informe o DDD + o número, ex.: (92) 3611-2063 ou (92) 98577-5000.`;
+      if (d.length < 10) return `Faltam ${10 - d.length} número(s): informe o DDD + o número, ex.: (92) 3611-2063 ou (92) 9 8577-5000.`;
       if (+d.slice(0, 2) < 11) return 'DDD inválido: use dois números de 11 a 99, ex.: (92).';
-      if (d.length === 11 && d[2] !== '9') return 'Celular com 11 números precisa começar com 9 depois do DDD, ex.: (92) 98577-5000.';
+      if (d.length === 11 && d[2] !== '9') return 'Celular com 11 números precisa começar com 9 depois do DDD, ex.: (92) 9 8577-5000.';
       return '';
     },
+  },
+  // Valor em reais digitado como no caixa: 123 → 1,23 (data-casas="3" para preço por página: 12 → 0,012)
+  moeda: {
+    mascara(v, inp) {
+      const casas = +(inp?.dataset.casas || 2), d = digitosFmt(v).replace(/^0+/, '').slice(0, 15);
+      if (!d) return '';
+      const p = d.padStart(casas + 1, '0'), int = p.slice(0, p.length - casas), dec = p.slice(p.length - casas);
+      return int.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (casas ? ',' + dec : '');
+    },
+    // valor salvo (ex.: "150" ou "0,0125") → com as casas certas, sem perder precisão
+    inicial(v, inp) {
+      let s = String(v).trim(); if (!s) return '';
+      if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+      const n = Number(s); if (!isFinite(n)) return v;
+      const tem = (String(n).split('.')[1] || '').length;
+      if (tem > +(inp.dataset.casas || 2)) inp.dataset.casas = Math.min(tem, 6);
+      return n ? n.toLocaleString('pt-BR', { minimumFractionDigits: +inp.dataset.casas || 2, maximumFractionDigits: +inp.dataset.casas || 2 }) : '';
+    },
+    validar: () => '',
   },
   email: {
     mascara: v => String(v || '').replace(/\s+/g, '').toLowerCase(),
@@ -77,11 +97,12 @@ function mostrarErroCampo(inp, msg) {
 
 function ligarFormatos(raiz = document) {
   $$('input[data-fmt]', raiz).forEach(inp => {
-    const f = FORMATOS[inp.dataset.fmt]; if (!f) return;
-    if (inp.value) inp.value = f.mascara(inp.value);
+    const f = FORMATOS[inp.dataset.fmt]; if (!f || inp._fmtLigado) return;
+    inp._fmtLigado = true;
+    if (inp.value) inp.value = f.inicial ? f.inicial(inp.value, inp) : f.mascara(inp.value, inp);
     inp.addEventListener('input', () => {
       const bruto = inp.value, d = digitosFmt(bruto);
-      inp.value = f.mascara(bruto);
+      inp.value = f.mascara(bruto, inp);
       // passou do tamanho (ex.: colou um número maior): avisa na hora em vez de cortar calado
       if (f.max && d.length > f.max) mostrarErroCampo(inp, f.validar(bruto));
       else if (inp.classList.contains('invalido')) mostrarErroCampo(inp, inp.value ? f.validar(inp.value) : '');
@@ -109,5 +130,5 @@ function validarFormatos(raiz = document) {
 // Liga as máscaras sozinho em todo formulário que abrir na janela (modal)
 document.addEventListener('DOMContentLoaded', () => {
   const m = document.getElementById('modal'); if (!m) return;
-  new MutationObserver(() => ligarFormatos(m)).observe(m, { childList: true });
+  new MutationObserver(() => ligarFormatos(m)).observe(m, { childList: true, subtree: true });
 });

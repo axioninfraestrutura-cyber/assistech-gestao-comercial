@@ -247,7 +247,7 @@ const AppTec = {
           <label class="campo">Nome<input id="nv-nome" autocomplete="off" placeholder="Quem pediu"></label>
           <div class="app-2col">
             <label class="campo">Telefone<input id="nv-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063"></label>
-            <label class="campo">WhatsApp<input id="nv-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000"></label>
+            <label class="campo">WhatsApp<input id="nv-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000"></label>
           </div>
           <label class="app-check"><input type="checkbox" id="nv-mesmo"> WhatsApp é o mesmo número do telefone</label>
         </section>

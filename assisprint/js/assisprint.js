@@ -910,7 +910,7 @@ const Equipe = {
         <label class="campo">CNPJ / CPF<input id="mc-cnpj" data-fmt="cnpj" inputmode="numeric" placeholder="00.000.000/0000-00" value="${esc(c.cnpj || '')}"></label>
         <label class="campo">Contato<input id="mc-contato" value="${esc(c.contato || '')}"></label>
         <label class="campo">E-mail<input id="mc-email" type="email" data-fmt="email" placeholder="nome@empresa.com.br" value="${esc(c.email || '')}"></label>
-        <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000" value="${esc(c.telefone || '')}"></label>
+        <label class="campo">Telefone<input id="mc-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(c.telefone || '')}"></label>
         <label class="campo full mc-c2">Endereço<input id="mc-end" value="${esc(c.endereco || '')}"></label>
         <h4 class="full ap-sub">Contrato</h4>
         <label class="campo full">Identificação do contrato (sai nos relatórios)<input id="mc-contrato" placeholder="ex.: CONTRATO ASSISTECH Nº 2017/07 - ESCOLA" value="${esc(c.contrato || '')}"></label>
@@ -921,14 +921,14 @@ const Equipe = {
           </div></div>
         <label class="campo" data-so="franquia">Franquia P&B (quantidade de páginas)<input id="mc-fpb" inputmode="numeric" placeholder="ex.: 5000" value="${c.franquia_pb || ''}"></label>
         <label class="campo" data-so="franquia">Franquia colorida (quantidade de páginas)<input id="mc-fcor" inputmode="numeric" placeholder="ex.: 500" value="${c.franquia_cor || ''}"></label>
-        <label class="campo" data-so="franquia">Preço por página da franquia P&B (R$)<input id="mc-vfpb" inputmode="decimal" placeholder="ex.: 0,012" value="${valorInput(c.valor_franquia_pb)}"></label>
-        <label class="campo" data-so="franquia">Preço por página da franquia colorida (R$)<input id="mc-vfcor" inputmode="decimal" placeholder="ex.: 0,40" value="${valorInput(c.valor_franquia_cor)}"></label>
-        <label class="campo"><span data-so="franquia">Preço por página excedente P&B (R$)</span><span data-so="pagina">Preço por página P&B (R$)</span><input id="mc-epb" inputmode="decimal" placeholder="ex.: 0,015" value="${valorInput(c.valor_excedente_pb)}"></label>
-        <label class="campo"><span data-so="franquia">Preço por página excedente colorida (R$)</span><span data-so="pagina">Preço por página colorida (R$)</span><input id="mc-ecor" inputmode="decimal" placeholder="ex.: 0,50" value="${valorInput(c.valor_excedente_cor)}"></label>
+        <label class="campo" data-so="franquia">Preço por página da franquia P&B (R$)<input id="mc-vfpb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,012" value="${valorInput(c.valor_franquia_pb)}"></label>
+        <label class="campo" data-so="franquia">Preço por página da franquia colorida (R$)<input id="mc-vfcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,40" value="${valorInput(c.valor_franquia_cor)}"></label>
+        <label class="campo"><span data-so="franquia">Preço por página excedente P&B (R$)</span><span data-so="pagina">Preço por página P&B (R$)</span><input id="mc-epb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,015" value="${valorInput(c.valor_excedente_pb)}"></label>
+        <label class="campo"><span data-so="franquia">Preço por página excedente colorida (R$)</span><span data-so="pagina">Preço por página colorida (R$)</span><input id="mc-ecor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="ex.: 0,50" value="${valorInput(c.valor_excedente_cor)}"></label>
         <div class="full ap-resumo-contrato" id="mc-resumo"></div>
         <label class="campo">Dia do fechamento<input id="mc-dia" type="number" min="1" max="28" value="${c.dia_fechamento ?? 1}"></label>
         <p class="small muted" style="margin:22px 0 0">Impressoras com valor próprio (em ✎ Editar impressora) são somadas a este contrato.</p>
-        <label class="campo full">Observações<textarea id="mc-obs" rows="2">${esc(c.observacoes || '')}</textarea></label>
+        <label class="campo full mc-c2">Observações<textarea id="mc-obs" rows="2">${esc(c.observacoes || '')}</textarea></label>
         ${c.id ? `<label class="opcao-radio full"><input type="checkbox" id="mc-ativo" ${c.ativo ? 'checked' : ''}> Cliente ativo (inativo: o agente para de enviar e o portal fica bloqueado)</label>` : ''}
       </div>`, {
       extraRodape: c.id ? '<button class="btn btn-perigo" id="mc-excluir" style="margin-right:auto">Excluir cliente</button>' : '',
@@ -1181,16 +1181,16 @@ const Equipe = {
         <label class="campo">Instalada em<input id="me-inst" type="date" value="${esc(e.instalada_em || '')}"></label>
         <label class="campo">Tipo<select id="me-cor">${opcoes([{ v: '0', t: 'Monocromática (P&B)' }, { v: '1', t: 'Colorida' }], e.colorida ? '1' : '0')}</select></label>
         <h4 class="full ap-sub">Valores desta impressora</h4>
-        <label class="campo">Valor mensal da impressora (R$)<input id="me-valor" inputmode="decimal" placeholder="ex.: 150,00" value="${valorInput(e.valor_mensal)}"></label>
+        <label class="campo">Valor mensal da impressora (R$)<input id="me-valor" data-fmt="moeda" inputmode="numeric" placeholder="ex.: 150,00" value="${valorInput(e.valor_mensal)}"></label>
         <span></span>
-        <label class="campo">Preço por página P&B (R$)<input id="me-ppb" inputmode="decimal" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_pb, true)}"></label>
-        <label class="campo">Preço por página colorida (R$)<input id="me-pcor" inputmode="decimal" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_cor, true)}"></label>
+        <label class="campo">Preço por página P&B (R$)<input id="me-ppb" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_pb, true)}"></label>
+        <label class="campo">Preço por página colorida (R$)<input id="me-pcor" data-fmt="moeda" data-casas="3" inputmode="numeric" placeholder="vazio = usa a franquia do contrato" value="${valorInput(e.valor_pagina_cor, true)}"></label>
         <p class="full small muted" style="margin:-4px 0 0">O valor mensal é somado ao contrato do cliente. Com preço por página, todas as páginas desta impressora são cobradas por esse preço (ex.: 0,015) e não entram na franquia. Vazio = as páginas entram na franquia/excedente do contrato.</p>
         <h4 class="full ap-sub">Monitoramento e avisos</h4>
         <label class="opcao-radio full"><input type="checkbox" id="me-monitorar" ${e.monitorar !== false ? 'checked' : ''}> Monitorar esta impressora pelo agente <span class="muted small">(desmarcada: some das listas e fica em “Impressoras ignoradas”, na aba Agente coletor do cliente)</span></label>
-        <label class="opcao-radio"><input type="checkbox" id="me-al-toner" ${e.alerta_toner !== false ? 'checked' : ''}> Avisar <b>toner baixo</b> no sino de notificações</label>
+        <label class="opcao-radio"><input type="checkbox" id="me-al-toner" ${e.alerta_toner !== false ? 'checked' : ''}> <span>Avisar <b>toner baixo</b> no sino de notificações</span></label>
         <label class="campo">Avisar quando o toner chegar a (%)<input id="me-lim-toner" type="number" min="1" max="50" value="${e.limite_toner ?? 10}"></label>
-        <label class="opcao-radio"><input type="checkbox" id="me-al-cil" ${e.alerta_cilindro !== false ? 'checked' : ''}> Avisar <b>cilindro</b> (unidade de imagem) no fim</label>
+        <label class="opcao-radio"><input type="checkbox" id="me-al-cil" ${e.alerta_cilindro !== false ? 'checked' : ''}> <span>Avisar <b>cilindro</b> (unidade de imagem) no fim</span></label>
         <label class="campo">Avisar quando o cilindro chegar a (%)<input id="me-lim-cil" type="number" min="1" max="50" value="${e.limite_cilindro ?? 10}"></label>
         <p class="full small muted" style="margin:-4px 0 0">O aviso aparece no sino dos administradores e dos acessos do cliente que pediram avisos de toner, e some sozinho quando o suprimento é trocado.</p>
         <label class="campo full">Observações<textarea id="me-obs" rows="2">${esc(e.observacoes || '')}</textarea></label>
@@ -1436,7 +1436,7 @@ const Equipe = {
     try { lista = chk(await sb.from('tecnico_servicos').select('*').eq('user_id', u.user_id).order('ativo', { ascending: false }).order('descricao')); } catch (e) { return erro(e); }
     const linha = s => `<div class="sv-linha" data-id="${s.id || ''}">
         <input class="sv-desc" placeholder="Ex.: Visita técnica com troca de peça" value="${esc(s.descricao || '')}">
-        <input class="sv-valor" inputmode="decimal" placeholder="0,00" value="${s.valor != null ? String(s.valor).replace('.', ',') : ''}">
+        <input class="sv-valor" data-fmt="moeda" inputmode="numeric" placeholder="0,00" value="${s.valor != null ? String(s.valor).replace('.', ',') : ''}">
         <label class="sv-ativo" title="Desmarque para deixar de oferecer este serviço"><input type="checkbox" ${s.ativo !== false ? 'checked' : ''}> Ativo</label>
         ${s.id ? '' : '<button type="button" class="btn-icone" data-tirar title="Remover">✕</button>'}</div>`;
     const m = abrirModal(`Serviços e valores · ${u.nome}`, `

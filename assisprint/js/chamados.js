@@ -186,7 +186,7 @@ const Chamados = {
           <div class="nc-grade">
             <label class="nc-campo nc-full">Nome<input id="ch-nome" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_nome || Est.eu.nome || '' : '')}" placeholder="Nome completo" autocomplete="name"></label>
             <label class="nc-campo">Telefone<input id="ch-tel" data-fmt="telefone" inputmode="tel" placeholder="(92) 3611-2063" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_tel || Est.eu.telefone || '' : '')}"></label>
-            <label class="nc-campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 98577-5000" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_whats || '' : '')}"></label>
+            <label class="nc-campo">WhatsApp<input id="ch-whats" data-fmt="telefone" inputmode="tel" placeholder="(92) 9 8577-5000" value="${esc(Est.eu.papel === 'cliente' ? Est.eu.prefs?.contato_whats || '' : '')}"></label>
           </div>
           <label class="nc-chave"><input type="checkbox" id="ch-mesmo"><span class="nc-chave-trilho"></span>O WhatsApp é o mesmo número do telefone</label>
         </section>

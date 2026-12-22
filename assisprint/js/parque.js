@@ -405,7 +405,7 @@ const Parque = (() => {
         <label class="campo">Armazenamento (GB)<input id="pe-disco" inputmode="decimal" value="${a.disco_gb ?? ''}"></label>
         <label class="campo">Sistema<input id="pe-so" value="${esc(a.so || '')}" placeholder="Ex.: Windows 11 Pro"></label>`}
         <label class="campo full">De quem é<select id="pe-vinc">${opcoes([{ v: '', t: 'A confirmar' }, { v: 'locacao', t: 'Da Assistech (locação)' }, { v: 'cliente', t: 'Próprio do cliente (sem locação)' }], a.vinculo || '')}</select></label>
-        <label class="campo pe-loc">Valor mensal da locação<input id="pe-valor" inputmode="decimal" value="${a.valor_locacao != null ? String(a.valor_locacao).replace('.', ',') : ''}" placeholder="R$"></label>
+        <label class="campo pe-loc">Valor mensal da locação<input id="pe-valor" data-fmt="moeda" inputmode="numeric" value="${a.valor_locacao != null ? String(a.valor_locacao).replace('.', ',') : ''}" placeholder="R$"></label>
         <label class="campo pe-loc">Início da locação<input type="date" id="pe-ini" value="${a.locacao_inicio || ''}"></label>
         <label class="campo pe-loc">Fim da locação<input type="date" id="pe-fim" value="${a.locacao_fim || ''}"></label>
         <label class="campo">Garantia até<input type="date" id="pe-gar" value="${a.garantia_fim || ''}"></label>
