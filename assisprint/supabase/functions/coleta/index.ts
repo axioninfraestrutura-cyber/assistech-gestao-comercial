@@ -60,7 +60,7 @@ async function autenticar(db: any, token: string, maquinaId: string | null) {
 // Auditech (agente 1.9+): { acao: "auditech", maquina, maquina_id, trabalhos: [{ registro, trabalho, em, usuario, computador,
 //   impressora, porta, documento, paginas, copias, bytes }] } — um item por evento 307 do PrintService
 type Trab = { registro?: number; trabalho?: number; em?: string; usuario?: string; computador?: string; impressora?: string;
-  porta?: string; documento?: string; paginas?: number; copias?: number; bytes?: number };
+  porta?: string; documento?: string; paginas?: number; copias?: number; bytes?: number; cor?: boolean };
 const IP_PORTA = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/;
 // deno-lint-ignore no-explicit-any
 async function receberAuditech(db: any, clienteId: number, tokenId: number | null, servidor: string, maquinaId: string | null, trabalhos: unknown) {
@@ -96,7 +96,7 @@ async function receberAuditech(db: any, clienteId: number, tokenId: number | nul
       setor: at?.setor ?? eq?.setor ?? null, filial_id: at?.filial_id ?? eq?.filial_id ?? null,
       impressora: txt(t.impressora, 200), porta, equipamento_id: eq?.id ?? null,
       documento: txt(t.documento, 400), paginas: pag !== null && pag < 1e6 ? pag : null,
-      copias: cop !== null && cop >= 1 && cop < 10000 ? cop : 1, bytes: num(t.bytes),
+      copias: cop !== null && cop >= 1 && cop < 10000 ? cop : 1, bytes: num(t.bytes), cor: typeof t.cor === "boolean" ? t.cor : null,
     });
   }
   let gravadas = 0;
@@ -108,6 +108,72 @@ async function receberAuditech(db: any, clienteId: number, tokenId: number | nul
   return { ok: true, recebidas: lista.length, gravadas };
 }
 
+// Cotas por setor (agente 1.10+): { acao: "cotas", maquina, eventos: [{ tipo, em, usuario, computador, setor, impressora, documento,
+//   paginas, copias, cor, saldo, aviso_entregue }] } — grava o histórico (bloqueios e liberações sem internet) e devolve o saldo
+//   de cada setor no mês de faturamento, o setor de cada computador e as pessoas que nunca são bloqueadas.
+type Ev = { tipo?: string; em?: string; usuario?: string; computador?: string; setor?: string; impressora?: string; documento?: string;
+  paginas?: number; copias?: number; cor?: boolean; saldo?: number; aviso_entregue?: boolean };
+const TIPOS_EV = ["bloqueio", "offline", "sem_paginas"];
+const curto = (u: string | null) => (u ? u.split("\\").pop()!.trim().toLowerCase() : null);
+// deno-lint-ignore no-explicit-any
+async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown) {
+  const evs = (Array.isArray(eventos) ? eventos : []).slice(0, 2000) as Ev[];
+  const linhas = [];
+  for (const e of evs) {
+    const em = typeof e.em === "string" ? new Date(e.em) : null;
+    if (!em || isNaN(+em) || !TIPOS_EV.includes(String(e.tipo))) continue;
+    const pag = num(e.paginas), cop = num(e.copias), saldo = typeof e.saldo === "number" && Number.isFinite(e.saldo) ? Math.round(e.saldo) : null;
+    linhas.push({ cliente_id: clienteId, tipo: e.tipo, em: em.toISOString(), servidor, usuario: txt(e.usuario, 120),
+      computador: txt(e.computador, 120)?.replace(/^\\+/, "").split(".")[0] ?? null, setor: txt(e.setor, 120), impressora: txt(e.impressora, 200),
+      documento: txt(e.documento, 400) ?? "", paginas: pag !== null && pag < 1e6 ? pag : null, copias: cop !== null && cop < 10000 ? cop : null,
+      cor: typeof e.cor === "boolean" ? e.cor : null, saldo, aviso_entregue: typeof e.aviso_entregue === "boolean" ? e.aviso_entregue : null });
+  }
+  let gravados = 0;
+  if (linhas.length) {
+    const { data, error } = await db.from("cota_eventos").upsert(linhas, { onConflict: "cliente_id,servidor,em,documento,usuario", ignoreDuplicates: true }).select("id, tipo, setor");
+    if (error) return { ok: false, erro: "Falha ao gravar o histórico das cotas: " + error.message };
+    gravados = data?.length ?? 0;
+    // aviso no portal para o gestor: setores com trabalho recusado (no máximo um aviso por setor a cada 6 horas)
+    const setores = [...new Set((data ?? []).filter((d: { tipo: string }) => d.tipo === "bloqueio").map((d: { setor: string | null }) => d.setor ?? "sem setor"))];
+    if (setores.length) {
+      const { data: gest } = await db.from("usuarios").select("user_id, papel, permissoes").eq("cliente_id", clienteId).eq("ativo", true);
+      const { data: pf } = await db.from("perfis").select("chave, permissoes");
+      const pfMap = new Map((pf ?? []).map((p: { chave: string; permissoes: Record<string, boolean> }) => [p.chave, p.permissoes ?? {}]));
+      const alvos = (gest ?? []).filter((u: { papel: string; permissoes: Record<string, boolean> | null }) =>
+        (u.permissoes?.["portal.cotas"] ?? (pfMap.get(u.papel) as Record<string, boolean> | undefined)?.["portal.cotas"]) === true).map((u: { user_id: string }) => u.user_id);
+      const desde = new Date(Date.now() - 6 * 36e5).toISOString();
+      for (const s of setores) {
+        const titulo = `Cota do setor ${s} esgotada`;
+        const { data: ja } = await db.from("notificacoes").select("user_id").eq("tipo", "cota").eq("titulo", titulo).gte("created_at", desde).in("user_id", alvos.length ? alvos : ["00000000-0000-0000-0000-000000000000"]);
+        const jaSet = new Set((ja ?? []).map((n: { user_id: string }) => n.user_id));
+        const novos = alvos.filter((u: string) => !jaSet.has(u)).map((u: string) => ({ user_id: u, tipo: "cota", titulo,
+          texto: "O servidor de impressão recusou trabalhos deste setor porque a cota do mês acabou. Você pode liberar páginas extras no Auditech.", link: "#/auditech?aba=cotas" }));
+        if (novos.length) await db.from("notificacoes").insert(novos);
+      }
+    }
+  }
+
+  const { data: c } = await db.from("clientes").select("cotas_ligadas").eq("id", clienteId).single();
+  if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false };
+  const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }] = await Promise.all([
+    db.rpc("cotas_saldo", { c: clienteId }),
+    db.from("ativos").select("hostname, setor").eq("cliente_id", clienteId).not("hostname", "is", null).not("setor", "is", null),
+    db.from("cotas_excecoes").select("usuario").eq("cliente_id", clienteId),
+  ]);
+  if (e1) return { ok: false, erro: "Falha ao calcular as cotas: " + e1.message };
+  const resto = (lim: number | null, extra: number, usado: number) => (lim === null ? null : Math.max(0, lim + extra) - usado);
+  const computadores: Record<string, string> = {};
+  for (const a of ats ?? []) computadores[String(a.hostname).split(".")[0].toUpperCase()] = a.setor;
+  return {
+    ok: true, gravados, ligadas: true, gerado_em: new Date().toISOString(),
+    periodo_de: saldo?.[0]?.periodo_de ?? null,
+    setores: (saldo ?? []).map((s: { setor: string; limite_pb: number | null; limite_cor: number | null; extra_pb: number; extra_cor: number; usado_pb: number; usado_cor: number }) =>
+      ({ setor: s.setor, pb: resto(s.limite_pb, s.extra_pb, s.usado_pb), cor: resto(s.limite_cor, s.extra_cor, s.usado_cor) })),
+    computadores,
+    excecoes: (exc ?? []).map((x: { usuario: string }) => curto(x.usuario)).filter(Boolean),
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "Método não permitido" }, 405);
@@ -115,7 +181,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[] };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[] };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -139,6 +205,8 @@ Deno.serve(async (req) => {
 
   // Auditech: impressões lidas do registro do Windows no servidor de impressão
   if (b.acao === "auditech") return json(await receberAuditech(db, cli.id, au.tokenId, txt(b.maquina, 80) ?? "?", txt(b.maquina_id, 80), b.trabalhos));
+  // Cotas por setor: histórico de bloqueios e saldo atual de cada setor para o servidor de impressão
+  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos));
 
   const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();

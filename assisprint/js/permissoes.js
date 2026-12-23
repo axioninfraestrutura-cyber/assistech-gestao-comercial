@@ -50,7 +50,9 @@ const PERMISSOES = {
       ['documentos.ver', 'Ver documentos dos clientes', ''],
       ['documentos.editar', 'Enviar e excluir documentos', '']]],
     ['Agente coletor', [['agente.gerenciar', 'Gerenciar o agente', 'Chave de instalação, faixas de IP e bloqueio de computadores']]],
-    ['Auditech', [['auditech.ver', 'Ver o Auditech', 'Impressões de cada cliente: quem imprimiu, computador, setor, documento e páginas']]],
+    ['Auditech', [['auditech.ver', 'Ver o Auditech', 'Impressões de cada cliente: quem imprimiu, computador, setor, documento e páginas'],
+      ['auditech.cotas', 'Ligar e dividir as cotas', 'Liga as cotas por setor de um cliente e define o limite de páginas de cada setor'],
+      ['auditech.liberar', 'Liberar páginas extras', 'Libera páginas a mais para um setor que esgotou a cota no mês (fica registrado)']]],
     ['Acessos', [
       ['acessos.ver', 'Ver acessos', 'Quem entra no AssisPrint'],
       ['acessos.editar', 'Criar e editar acessos', 'Só dá perfis e permissões que a própria pessoa tem'],
@@ -69,7 +71,8 @@ const PERMISSOES = {
       ['portal.chamados_todos', 'Ver os chamados de toda a empresa', 'Sem esta permissão, vê só os que abriu'],
       ['portal.chamados_reabrir', 'Reabrir pela garantia', 'Em até 30 dias depois de finalizado']]],
     ['Agente coletor', [['portal.agente', 'Instalar o agente', 'Ver os computadores com o agente, a chave de instalação da empresa e baixar o instalador']]],
-    ['Auditech', [['portal.auditech', 'Ver o Auditech', 'Auditoria de impressões da empresa: quem imprimiu, computador, setor, documento, páginas, data e hora']]],
+    ['Auditech', [['portal.auditech', 'Ver o Auditech', 'Auditoria de impressões da empresa: quem imprimiu, computador, setor, documento, páginas, data e hora'],
+      ['portal.cotas', 'Gerenciar as cotas por setor', 'Dividir as páginas entre os setores, liberar extras e escolher quem nunca é bloqueado']]],
     ['Acessos', [['portal.acessos', 'Gerenciar os acessos da empresa', 'Criar, editar e bloquear os logins dos colaboradores']]],
   ],
 };

@@ -1948,3 +1948,34 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .rel-folha .au-rf-total td { border-top: 2px solid #999; }
 .rel-folha .au-rf-det td { font-size: 11px; }
 .rel-folha .au-rf-det td.au-doc { max-width: 240px; word-break: break-word; }
+
+/* ---------- Auditech: abas e cotas por setor ---------- */
+.au-subabas { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--fundo); border: 1px solid var(--borda); margin: 0 0 14px; }
+.au-subabas button { border: 0; background: none; padding: 8px 16px; border-radius: 9px; font: 600 13px var(--fonte, inherit); color: var(--muted); cursor: pointer; }
+.au-subabas button.ativo { background: var(--superficie); color: var(--roxo); box-shadow: 0 1px 4px rgba(20, 18, 90, .14); }
+.ct-desligadas { max-width: 760px; }
+.ct-desligadas h3 { margin: 0 0 8px; }
+.ct-requisitos { margin: 10px 0 16px; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; }
+.ct-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.ct-topo p { margin: 0; }
+.ct-setores, .ct-historico { margin-bottom: 14px; }
+.ct-tabela td { vertical-align: middle; }
+.ct-cota { min-width: 170px; font-size: 13px; }
+.ct-cota small { color: var(--muted); font-size: 11.5px; }
+.ct-cota .au-barra { margin: 4px 0 2px; }
+.ct-cota.alerta .au-barra i { background: linear-gradient(90deg, #f0a400, #f5c04a); }
+.ct-cota.esgotada .au-barra i { background: var(--vermelho, #d92d20); }
+.ct-cota.esgotada small { color: var(--vermelho, #d92d20); font-weight: 700; }
+.ct-livre b { display: block; }
+.ct-extra { font-size: 11px; font-weight: 700; color: var(--verde); background: var(--verde-claro); border-radius: 99px; padding: 1px 7px; }
+.ct-acoes { white-space: nowrap; text-align: right; }
+.ct-acoes .btn + .btn { margin-left: 6px; }
+.ct-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+@media (max-width: 900px) { .ct-grade { grid-template-columns: 1fr; } }
+.ct-grade h3 { margin: 0; }
+.ct-lista { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ct-lista li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 10px; font-size: 13px; }
+.ct-lista li small { color: var(--muted); flex: 1 1 100%; order: 3; }
+.ct-lista li .btn-icone { margin-left: auto; }
+.selo.ct-recusado { background: var(--vermelho-claro); color: var(--vermelho); }
+.ct-grade .au-cab { display: flex; justify-content: space-between; align-items: center; }

@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.9.0'
+$VERSAO = '1.10.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -953,7 +953,7 @@ function Verificar-Atualizacao {
 # ============================== Auditech (auditoria de impressões) ==============================
 # Só no computador marcado no instalador ("auditech": true no config.json), normalmente o servidor de impressão.
 # Lê o registro de impressão do Windows (PrintService/Operational): evento 307 = documento impresso (usuário, computador,
-# impressora, porta, páginas) e 805 = cópias do trabalho. NÃO lê nem copia o conteúdo dos documentos.
+# impressora, porta, páginas) e 805 = cópias e cor do trabalho. NÃO lê nem copia o conteúdo dos documentos.
 $LOG_IMPRESSAO = 'Microsoft-Windows-PrintService/Operational'
 function Numero-Ou-Nulo($v) { $n = 0L; if ([long]::TryParse([string]$v, [ref]$n)) { return $n }; return $null }
 function Ligar-Log-Impressao {
@@ -986,28 +986,298 @@ function Enviar-Auditech {
   if (-not $recente) { [void](Postar-Auditech @()); return }   # nada impresso ainda: só avisa que o Auditech está ativo
   if ($recente.RecordId -lt $ultimo) { $ultimo = 0L; Escrever-Log 'Auditech: o registro de impressão foi apagado; lendo de novo desde o início' }
   $evs = @(Get-WinEvent -LogName $LOG_IMPRESSAO -FilterXPath "*[System[(EventID=307 or EventID=805) and EventRecordID>$ultimo]]" -ErrorAction SilentlyContinue | Sort-Object RecordId)
-  $lista = New-Object System.Collections.ArrayList; $copias = @{}; $ate = $ultimo
+  $lista = New-Object System.Collections.ArrayList; $copias = @{}; $cores = @{}; $ate = $ultimo; $contado = $null
   foreach ($e in $evs) {
     $d = Campos-Evento $e
     if ($e.Id -eq 805) {
       # cópias: o 805 (preparo do trabalho) vem antes do 307 (impresso) do mesmo trabalho
       $c = Numero-Ou-Nulo $d['Copies']; if ($d['JobId'] -and $c) { $copias[[string]$d['JobId']] = $c }
+      # Color (DEVMODE): 1 = preto e branco, 2 = colorido
+      if ($d['JobId'] -and $d['Color']) { $cores[[string]$d['JobId']] = ([string]$d['Color'] -eq '2') }
       $ate = $e.RecordId; continue
     }
     if ($lista.Count -ge 2000) { break }   # o resto vai na próxima coleta
     $job = [string]$d['Param1']; $cop = 1
     if ($copias.ContainsKey($job)) { $cop = $copias[$job]; $copias.Remove($job) }
+    $cor = $null; if ($cores.ContainsKey($job)) { $cor = $cores[$job]; $cores.Remove($job) }
     [void]$lista.Add([ordered]@{
       registro = $e.RecordId; trabalho = (Numero-Ou-Nulo $job); em = $e.TimeCreated.ToUniversalTime().ToString('o')
       documento = $d['Param2']; usuario = $d['Param3']; computador = $d['Param4']; impressora = $d['Param5']; porta = $d['Param6']
-      bytes = (Numero-Ou-Nulo $d['Param7']); paginas = (Numero-Ou-Nulo $d['Param8']); copias = $cop })
-    $ate = $e.RecordId
+      bytes = (Numero-Ou-Nulo $d['Param7']); paginas = (Numero-Ou-Nulo $d['Param8']); copias = $cop; cor = $cor })
+    $ate = $e.RecordId; $contado = $e.TimeCreated.ToUniversalTime().ToString('o')
   }
   $r = Postar-Auditech $lista.ToArray()
   if (-not $r.ok) { throw "o AssisPrint recusou as impressões: $($r.erro)" }
-  [IO.File]::WriteAllText($arq, (@{ ultimo = $ate; em = (Get-Date).ToString('o') } | ConvertTo-Json -Compress))
+  # contado_ate: última impressão já enviada (as cotas descontam no servidor só o que veio depois)
+  if (-not $contado -and (Test-Path $arq)) { try { $contado = (Get-Content -Raw $arq | ConvertFrom-Json).contado_ate } catch { } }
+  [IO.File]::WriteAllText($arq, (@{ ultimo = $ate; em = (Get-Date).ToString('o'); contado_ate = $contado } | ConvertTo-Json -Compress))
   if ($lista.Count) { Escrever-Log "Auditech: $($lista.Count) impressão(ões) enviada(s), $($r.gravadas) nova(s)" }
 }
+
+
+# ============================== Cotas por setor (Auditech) ==============================
+# Ligadas no AssisPrint para a empresa: o agente do servidor de impressão grava o saldo de cada setor em cotas\cotas.json
+# a cada coleta e mantém o vigia (cotas\vigia.ps1, tarefa "AssisPrint Cotas", como SISTEMA) segurando os trabalhos da fila.
+# O vigia grava cada recusa (ou liberação sem internet) em cotas\eventos; a coleta seguinte envia ao AssisPrint.
+$COTAS_TAREFA = 'AssisPrint Cotas'
+function Sincronizar-Cotas {
+  $ErrorActionPreference = 'Continue'   # schtasks escreve no stderr quando a tarefa não existe
+  $pastaC = Join-Path $DADOS 'cotas'; $pastaEv = Join-Path $pastaC 'eventos'; $arqC = Join-Path $pastaC 'cotas.json'
+  $arqs = @(Get-ChildItem $pastaEv -Filter *.json -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 2000)
+  $evs = @(foreach ($a in $arqs) { try { Get-Content -Raw -Encoding UTF8 $a.FullName | ConvertFrom-Json } catch { } })
+  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; eventos = @($evs) } | ConvertTo-Json -Depth 5 -Compress
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
+    -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+  if (-not $r.ok) { throw "o AssisPrint recusou o histórico das cotas: $($r.erro)" }
+  foreach ($a in $arqs) { Remove-Item $a.FullName -Force -ErrorAction SilentlyContinue }
+  if ($evs.Count) { Escrever-Log "Cotas: $($evs.Count) registro(s) do histórico enviado(s)" }
+  $existe = (& schtasks.exe /Query /TN $COTAS_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
+
+  if (-not $r.ligadas) {
+    if ($existe -or (Test-Path $arqC)) {
+      # o vigia lê "ligadas: false", libera o que estiver segurando e encerra
+      if (Test-Path $pastaC) { [IO.File]::WriteAllText($arqC, '{"ligadas":false}') }
+      if ($existe) { & schtasks.exe /Delete /TN $COTAS_TAREFA /F 2>$null | Out-Null }
+      Escrever-Log 'Cotas: desligadas para a empresa (vigia da fila encerrado)'
+    }
+    return
+  }
+
+  if (-not (Test-Path $pastaC)) { New-Item -ItemType Directory -Path $pastaC -Force | Out-Null }
+  # contado_ate: impressões até este momento já estão no saldo do AssisPrint (o vigia desconta só as liberadas depois)
+  $contado = $null; try { $contado = (Get-Content -Raw (Join-Path $DADOS 'auditech.json') | ConvertFrom-Json).contado_ate } catch { }
+  $saldo = [ordered]@{ ligadas = $true; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
+    periodo_de = $r.periodo_de; setores = @($r.setores); computadores = $r.computadores; excecoes = @($r.excecoes) }
+  [IO.File]::WriteAllText($arqC, ($saldo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
+  $script = Join-Path $pastaC 'vigia.ps1'
+  if (-not (Test-Path $script) -or [IO.File]::ReadAllText($script) -ne $VIGIA_COTAS) { [IO.File]::WriteAllText($script, $VIGIA_COTAS, (New-Object Text.UTF8Encoding $true)) }
+
+  if (-not $existe) {
+    $acao = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>AssisPrint: vigia das cotas de impressão por setor (Auditech). Criado pelo agente coletor da Assistech.</Description></RegistrationInfo>
+  <Triggers>
+    <BootTrigger><Enabled>true</Enabled></BootTrigger>
+    <TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><Enabled>true</Enabled><Hidden>false</Hidden>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($acao))</Arguments></Exec></Actions>
+</Task>
+"@
+    $arqXml = Join-Path $env:TEMP 'assisprint-cotas.xml'
+    [IO.File]::WriteAllText($arqXml, $xml, [Text.Encoding]::Unicode)
+    & schtasks.exe /Create /TN $COTAS_TAREFA /XML $arqXml /F 2>$null | Out-Null
+    $rc = $LASTEXITCODE; Remove-Item $arqXml -Force -ErrorAction SilentlyContinue
+    Escrever-Log $(if ($rc -eq 0) { 'Cotas: vigia da fila ligado neste servidor de impressão' } else { "Cotas: não consegui criar a tarefa do vigia (código $rc)" })
+  }
+  & schtasks.exe /Run /TN $COTAS_TAREFA 2>$null | Out-Null   # já rodando: o Windows ignora
+}
+# vigia gravado em cotas\vigia.ps1 (só SISTEMA e administradores acessam a pasta de dados do agente)
+$VIGIA_COTAS = @'
+# AssisPrint - vigia das cotas (servidor de impressão)
+# Criado pelo agente coletor quando as cotas do Auditech estão ligadas para a empresa. Roda como SISTEMA o tempo todo.
+# Segura cada trabalho que chega na fila, confere a cota do setor do computador que imprimiu e libera ou recusa o trabalho inteiro.
+# Saldo: cotas.json (gravado pelo agente a cada 15 minutos) menos o que este vigia liberou depois disso.
+# Sem saldo atualizado há mais de 2 horas (sem internet): libera tudo e registra no histórico.
+param([string]$Pasta = $PSScriptRoot, [int]$MaxSegundos = 0, [switch]$Teste)
+$ErrorActionPreference = 'Stop'
+$ARQ_COTAS = Join-Path $Pasta 'cotas.json'
+$ARQ_LIB = Join-Path $Pasta 'liberados.json'
+$PASTA_EV = Join-Path $Pasta 'eventos'
+$LOG = Join-Path $Pasta 'vigia.log'
+function Log([string]$m) {
+  try { if ((Test-Path $LOG) -and (Get-Item $LOG).Length -gt 1MB) { Move-Item $LOG "$LOG.1" -Force }
+    Add-Content -Path $LOG -Value ('{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $m) -Encoding UTF8 } catch { }
+}
+# um vigia por computador
+$novo = $false; $trava = New-Object Threading.Mutex($true, 'Global\AssisPrintVigiaCotas', [ref]$novo)
+if (-not $novo) { return }
+
+if (-not ('AssisFila' -as [type])) {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class AssisTrabalho {
+  public string Impressora, Usuario, Maquina, Documento; public uint Id, Status; public int Paginas, Copias; public bool Cor; public DateTime Enviado;
+}
+public static class AssisFila {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PRINTER_INFO_4 { public string pPrinterName, pServerName; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)] struct SYSTEMTIME { public ushort Y, M, DOW, D, h, m, s, ms; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct JOB_INFO_2 {
+    public uint JobId; public string pPrinterName, pMachineName, pUserName, pDocument, pNotifyName, pDatatype, pPrintProcessor, pParameters, pDriverName;
+    public IntPtr pDevMode; public string pStatus; public IntPtr pSecurityDescriptor; public uint Status, Priority, Position, StartTime, UntilTime, TotalPages, Size;
+    public SYSTEMTIME Submitted; public uint Time, PagesPrinted; }
+  [StructLayout(LayoutKind.Sequential)] struct PRINTER_DEFAULTS { public IntPtr pDatatype, pDevMode; public uint DesiredAccess; }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string n, out IntPtr h, ref PRINTER_DEFAULTS d);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string n, out IntPtr h, IntPtr d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool EnumPrinters(uint f, string n, uint lvl, IntPtr buf, uint cb, out uint need, out uint ret);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool EnumJobs(IntPtr h, uint first, uint n, uint lvl, IntPtr buf, uint cb, out uint need, out uint ret);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool SetJob(IntPtr h, uint id, uint lvl, IntPtr job, uint cmd);
+  [DllImport("winspool.drv", SetLastError = true)] static extern IntPtr FindFirstPrinterChangeNotification(IntPtr h, uint filtro, uint opc, IntPtr info);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool FindNextPrinterChangeNotification(IntPtr h, out uint mudou, IntPtr opc, IntPtr info);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool FindClosePrinterChangeNotification(IntPtr h);
+  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  static IntPtr servidor = IntPtr.Zero, aviso = IntPtr.Zero;
+  const uint ADD_JOB = 0x100, ADMINISTER = 0x4, USE = 0x8;
+
+  // avisa quando um trabalho novo entra em qualquer fila deste computador
+  public static bool Esperar(int ms) {
+    if (aviso == IntPtr.Zero || aviso == new IntPtr(-1)) {
+      if (servidor == IntPtr.Zero && !OpenPrinter(null, out servidor, IntPtr.Zero)) { System.Threading.Thread.Sleep(ms); return false; }
+      aviso = FindFirstPrinterChangeNotification(servidor, ADD_JOB, 0, IntPtr.Zero);
+      if (aviso == new IntPtr(-1)) { System.Threading.Thread.Sleep(ms); return false; }
+    }
+    if (WaitForSingleObject(aviso, (uint)ms) != 0) return false;
+    uint m; FindNextPrinterChangeNotification(aviso, out m, IntPtr.Zero, IntPtr.Zero); return true;
+  }
+  public static void Fechar() { if (aviso != IntPtr.Zero && aviso != new IntPtr(-1)) FindClosePrinterChangeNotification(aviso); if (servidor != IntPtr.Zero) ClosePrinter(servidor); aviso = servidor = IntPtr.Zero; }
+
+  public static List<string> Impressoras() {
+    var r = new List<string>(); uint need, ret; EnumPrinters(2, null, 4, IntPtr.Zero, 0, out need, out ret);   // 2 = PRINTER_ENUM_LOCAL
+    if (need == 0) return r; IntPtr buf = Marshal.AllocHGlobal((int)need);
+    try { if (EnumPrinters(2, null, 4, buf, need, out need, out ret)) { int t = Marshal.SizeOf(typeof(PRINTER_INFO_4));
+      for (int i = 0; i < ret; i++) r.Add(((PRINTER_INFO_4)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + i * t), typeof(PRINTER_INFO_4))).pPrinterName); } }
+    finally { Marshal.FreeHGlobal(buf); } return r;
+  }
+  public static List<AssisTrabalho> Trabalhos() {
+    var r = new List<AssisTrabalho>();
+    foreach (string imp in Impressoras()) {
+      IntPtr h; if (!OpenPrinter(imp, out h, IntPtr.Zero)) continue;
+      try {
+        uint need, ret; EnumJobs(h, 0, 999, 2, IntPtr.Zero, 0, out need, out ret); if (need == 0) continue;
+        IntPtr buf = Marshal.AllocHGlobal((int)need);
+        try { if (!EnumJobs(h, 0, 999, 2, buf, need, out need, out ret)) continue; int t = Marshal.SizeOf(typeof(JOB_INFO_2));
+          for (int i = 0; i < ret; i++) {
+            var j = (JOB_INFO_2)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + i * t), typeof(JOB_INFO_2));
+            var a = new AssisTrabalho { Impressora = imp, Id = j.JobId, Usuario = j.pUserName, Maquina = j.pMachineName, Documento = j.pDocument, Status = j.Status, Paginas = (int)j.TotalPages, Copias = 1 };
+            try { a.Enviado = new DateTime(j.Submitted.Y, j.Submitted.M, j.Submitted.D, j.Submitted.h, j.Submitted.m, j.Submitted.s, DateTimeKind.Utc); } catch { a.Enviado = DateTime.UtcNow; }
+            // DEVMODEW: dmDeviceName (64 bytes), 4 campos de 2 bytes, dmFields (4), 5 campos de 2 bytes -> dmCopies em 86 e dmColor em 92
+            if (j.pDevMode != IntPtr.Zero) { short cop = Marshal.ReadInt16(j.pDevMode, 86); short cor = Marshal.ReadInt16(j.pDevMode, 92);
+              a.Copias = cop > 0 ? cop : 1; a.Cor = cor == 2; }
+            r.Add(a);
+          } }
+        finally { Marshal.FreeHGlobal(buf); }
+      } finally { ClosePrinter(h); }
+    }
+    return r;
+  }
+  // 1 = pausar, 2 = retomar, 5 = apagar
+  public static bool Controlar(string impressora, uint id, uint cmd) {
+    var d = new PRINTER_DEFAULTS { DesiredAccess = ADMINISTER | USE }; IntPtr h;
+    if (!OpenPrinter(impressora, out h, ref d) && !OpenPrinter(impressora, out h, IntPtr.Zero)) return false;
+    try { return SetJob(h, id, 0, IntPtr.Zero, cmd); } finally { ClosePrinter(h); }
+  }
+}
+"@
+}
+
+function Ler-Json($arq) { if (Test-Path $arq) { try { return Get-Content -Raw -Encoding UTF8 $arq | ConvertFrom-Json } catch { } }; return $null }
+function Curto([string]$u) { if (-not $u) { return '' }; return ($u -split '\\')[-1].Trim().ToLowerInvariant() }
+function Host-De([string]$m) { if (-not $m) { return $env:COMPUTERNAME.ToUpperInvariant() }; return ($m.TrimStart('\') -split '\.')[0].ToUpperInvariant() }
+function Gravar-Evento($ev) {
+  if (-not (Test-Path $PASTA_EV)) { New-Item -ItemType Directory -Path $PASTA_EV -Force | Out-Null }
+  [IO.File]::WriteAllText((Join-Path $PASTA_EV ([guid]::NewGuid().ToString('N') + '.json')), ($ev | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+}
+# mensagem na tela de quem imprimiu (no próprio servidor sempre funciona; nos computadores da rede o TI precisa liberar o "msg")
+function Avisar([string]$maquina, [string]$usuario, [string]$texto) {
+  try {
+    $alvo = Host-De $maquina; $argumentos = @((Curto $usuario))
+    if ($alvo -ne $env:COMPUTERNAME.ToUpperInvariant()) { $argumentos += "/server:$alvo" }
+    $argumentos += @('/time:120', $texto)
+    $p = Start-Process -FilePath "$env:SystemRoot\System32\msg.exe" -ArgumentList $argumentos -WindowStyle Hidden -PassThru
+    if (-not $p.WaitForExit(8000)) { try { $p.Kill() } catch { }; return $false }
+    return $p.ExitCode -eq 0
+  } catch { return $false }
+}
+
+$cotas = $null; $cotasData = [datetime]::MinValue
+$liberados = New-Object System.Collections.ArrayList   # { setor, cor, folhas, em } liberados depois do último saldo
+$l = Ler-Json $ARQ_LIB; if ($l) { foreach ($x in @($l)) { [void]$liberados.Add($x) } }
+$segurados = @{}; $decididos = @{}
+$inicio = Get-Date
+$eu = $MyInvocation.MyCommand.Path; $euData = if ($eu) { (Get-Item $eu).LastWriteTimeUtc } else { $null }
+Log 'Vigia das cotas iniciado'
+# "Começar a imprimir depois do spool da última página": o trabalho só sai inteiro, depois da decisão
+if (-not $Teste) { try { Get-CimInstance Win32_Printer -Filter 'Local = TRUE' | Where-Object { -not $_.Queued } | ForEach-Object { try { Set-CimInstance -InputObject $_ -Property @{ Queued = $true }; Log "Fila $($_.Name): imprimir só depois do spool completo" } catch { } } } catch { } }
+
+try {
+  while ($true) {
+    if ($MaxSegundos -and ((Get-Date) - $inicio).TotalSeconds -gt $MaxSegundos) { break }
+    [void][AssisFila]::Esperar(1000)
+    # versão nova gravada pelo agente: encerra (a tarefa agendada abre a nova em até 5 minutos)
+    if ($euData -and (Test-Path $eu) -and (Get-Item $eu).LastWriteTimeUtc -ne $euData) { Log 'Vigia atualizado: reiniciando'; break }
+    # saldo novo do agente?
+    if (Test-Path $ARQ_COTAS) { $d = (Get-Item $ARQ_COTAS).LastWriteTimeUtc; if ($d -ne $cotasData) { $c = Ler-Json $ARQ_COTAS; if ($c) { $cotas = $c; $cotasData = $d
+      # o que já entrou na conta do AssisPrint sai da conta local
+      $ate = [datetime]::MinValue; try { $ate = ([datetime]$cotas.contado_ate).ToUniversalTime() } catch { }
+      foreach ($x in @($liberados)) { try { if (([datetime]$x.em).ToUniversalTime() -le $ate) { $liberados.Remove($x) } } catch { $liberados.Remove($x) } }
+      [IO.File]::WriteAllText($ARQ_LIB, (ConvertTo-Json @($liberados.ToArray()) -Compress)) } } }
+    if ($cotas -and $cotas.ligadas -eq $false) {
+      foreach ($k in @($segurados.Keys)) { $s = $segurados[$k]; [void][AssisFila]::Controlar($s.Impressora, $s.Id, 2) }
+      Log 'Cotas desligadas para a empresa: vigia encerrado (trabalhos segurados foram liberados)'; break
+    }
+    $agora = (Get-Date).ToUniversalTime()
+    $offline = -not $cotas -or -not $cotas.gerado_local -or ($agora - ([datetime]$cotas.gerado_local).ToUniversalTime()).TotalHours -gt 2
+    $vistos = @{}
+    foreach ($j in [AssisFila]::Trabalhos()) {
+      $k = "$($j.Impressora)|$($j.Id)"; $vistos[$k] = $true
+      if ($decididos.ContainsKey($k)) { continue }
+      if (-not $segurados.ContainsKey($k)) {
+        if (($j.Status -band 0x10) -or ($j.Status -band 0x80)) { $decididos[$k] = $true; continue }   # já imprimindo/impresso antes do vigia
+        [void][AssisFila]::Controlar($j.Impressora, $j.Id, 1); $segurados[$k] = $j
+      }
+      # espera o spool terminar (as páginas só aparecem no fim), no máximo 10 minutos
+      if (($j.Status -band 0x8) -and ($agora - $j.Enviado).TotalMinutes -lt 10) { continue }
+
+      $setor = $null; if ($cotas -and $cotas.computadores) { $setor = $cotas.computadores.(Host-De $j.Maquina) }
+      $usuario = Curto $j.Usuario
+      $folhas = [Math]::Max(0, $j.Paginas) * [Math]::Max(1, $j.Copias)
+      $tipo = if ($j.Cor) { 'cor' } else { 'pb' }
+      $cota = $null; if ($setor -and $cotas.setores) { $cota = @($cotas.setores | Where-Object { $_.setor -eq $setor })[0] }
+      $limitado = $cota -and $null -ne $cota.$tipo
+      $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = (Host-De $j.Maquina); setor = $setor; impressora = $j.Impressora
+        documento = $j.Documento; paginas = $j.Paginas; copias = $j.Copias; cor = $j.Cor }
+      $acao = 2
+      if (-not $limitado -or ($cotas.excecoes -contains $usuario)) { }
+      elseif ($offline) { $ev.tipo = 'offline'; Gravar-Evento $ev; Log "Sem saldo atualizado (sem internet?): liberado $($j.Documento) de $usuario ($setor)" }
+      elseif ($j.Paginas -le 0) { $ev.tipo = 'sem_paginas'; Gravar-Evento $ev; Log "Páginas desconhecidas: liberado $($j.Documento) de $usuario ($setor)" }
+      else {
+        $usado = 0; foreach ($x in $liberados) { if ($x.setor -eq $setor -and [bool]$x.cor -eq $j.Cor) { $usado += [int]$x.folhas } }
+        $saldo = [int]$cota.$tipo - $usado
+        if ($folhas -le $saldo) { [void]$liberados.Add([ordered]@{ setor = $setor; cor = $j.Cor; folhas = $folhas; em = $agora.ToString('o') })
+          [IO.File]::WriteAllText($ARQ_LIB, (ConvertTo-Json @($liberados.ToArray()) -Compress)) }
+        else {
+          $acao = 5
+          $txt = "AssisPrint: a cota de impressão $(if ($j.Cor) { 'colorida' } else { 'preto e branco' }) do setor $setor acabou neste mês. " +
+            "O documento `"$($j.Documento)`" ($folhas folha$(if ($folhas -ne 1) { 's' })) não foi impresso. Restam $([Math]::Max(0, $saldo)). Peça liberação ao gestor do setor."
+          $ev.tipo = 'bloqueio'; $ev.saldo = $saldo; $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
+          Log "RECUSADO: $($j.Documento) de $usuario ($setor, $folhas folhas $tipo, saldo $saldo)"
+        }
+      }
+      if (-not [AssisFila]::Controlar($j.Impressora, $j.Id, $acao)) { Log "Não consegui $(if ($acao -eq 5) { 'apagar' } else { 'liberar' }) o trabalho $($j.Id) em $($j.Impressora)" }
+      $segurados.Remove($k); $decididos[$k] = $true
+    }
+    foreach ($k in @($decididos.Keys)) { if (-not $vistos.ContainsKey($k)) { $decididos.Remove($k) } }
+    foreach ($k in @($segurados.Keys)) { if (-not $vistos.ContainsKey($k)) { $segurados.Remove($k) } }
+  }
+} catch { Log "ERRO: $($_.Exception.Message)" }
+finally {
+  # nunca deixa trabalho preso: o que ficou segurado volta para a fila
+  foreach ($k in @($segurados.Keys)) { $s = $segurados[$k]; [void][AssisFila]::Controlar($s.Impressora, $s.Id, 2) }
+  [AssisFila]::Fechar(); $trava.ReleaseMutex()
+}
+
+'@
+
 
 # ============================== Execução ==============================
 try {
@@ -1068,6 +1338,8 @@ if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersio
 # 3) Auditech: impressões feitas por este computador (servidor de impressão), se marcado na instalação
 if (-not $Testar -and $script:cfg.auditech -eq $true) {
   try { Enviar-Auditech } catch { Escrever-Log "ERRO (Auditech): $($_.Exception.Message)"; $falhou = $true }
+  # cotas por setor: saldo para o vigia da fila e histórico de bloqueios
+  try { Sincronizar-Cotas } catch { Escrever-Log "ERRO (cotas): $($_.Exception.Message)"; $falhou = $true }
 }
 
 # 4) Versão nova publicada pela Assistech? (no máximo uma vez por hora)

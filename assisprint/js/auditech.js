@@ -78,8 +78,25 @@ const Auditech = {
   },
 
   // ---------------------------------------------------------------- aba Auditech
+  // título e as duas partes: Impressões (auditoria) e Cotas por setor (bloqueio no servidor de impressão)
   async tela({ clienteId, alvo } = {}) {
-    const cid = clienteId || Est.eu.cliente_id, el = alvo || vista(), f = this.filtros();
+    const cid = clienteId || Est.eu.cliente_id, raiz = alvo || vista();
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    if (!alvo && q.get('aba') === 'cotas') this.guardar({ sub: 'cotas' });   // link do aviso "cota esgotada"
+    const sub = this.estado().sub === 'cotas' ? 'cotas' : 'impressoes';
+    raiz.innerHTML = `${alvo ? '' : `<div class="ap-titulo"><div><h1>Auditech</h1><p class="muted">Auditoria de impressões: quem imprimiu, de qual computador e setor, em qual impressora, o nome do documento, as páginas e a data e hora exatas.</p></div></div>`}
+      <div class="au-subabas" id="au-sub"><button type="button" data-sub="impressoes" class="${sub === 'impressoes' ? 'ativo' : ''}">Impressões</button><button type="button" data-sub="cotas" class="${sub === 'cotas' ? 'ativo' : ''}">Cotas por setor</button></div>
+      <div id="au-corpo"></div>`;
+    $$('#au-sub button').forEach(b => b.onclick = () => {
+      this.guardar({ sub: b.dataset.sub });
+      if (!alvo && q.get('aba')) location.hash = '#/auditech'; else this.tela({ clienteId, alvo });
+    });
+    const corpo = $('#au-corpo');
+    return sub === 'cotas' ? Cotas.tela({ cid, el: corpo, recarregar: () => this.tela({ clienteId, alvo }) }) : this.impressoes({ clienteId, alvo, cid, el: corpo });
+  },
+
+  async impressoes({ clienteId, alvo, cid, el }) {
+    const f = this.filtros();
     const [linhas, op, srv] = await Promise.all([this.carregar(cid, f), this.opcoes(cid),
       sb.from('ativos').select('hostname, auditech_em').eq('cliente_id', cid).not('auditech_em', 'is', null).order('auditech_em', { ascending: false }).limit(5).then(r => r.data || [])]);
     const t = this.totais(linhas), grupos = this.agrupar(linhas, f.por), maxF = Math.max(1, ...grupos.map(g => g.folhas));
@@ -89,9 +106,7 @@ const Auditech = {
     const MOSTRAR = 300;
     const servidores = srv.length ? srv.map(s => `<b>${esc(s.hostname || 'servidor')}</b> (último envio ${fmtDataHora(s.auditech_em)})`).join(', ') : null;
     el.innerHTML = `
-      ${alvo ? '' : `<div class="ap-titulo"><div><h1>Auditech</h1><p class="muted">Auditoria de impressões: quem imprimiu, de qual computador e setor, em qual impressora, o nome do documento, as páginas e a data e hora exatas.</p></div>
-        ${exporta ? `<div class="ap-acoes"><button class="btn" id="au-csv">⇩ Exportar CSV</button>${podeRel ? '<button class="btn" id="au-rel">🖨 Relatório para imprimir</button>' : ''}</div>` : ''}</div>`}
-      ${alvo && exporta ? `<div class="au-acoes-aba"><button class="btn btn-sm" id="au-csv">⇩ Exportar CSV</button>${podeRel ? '<button class="btn btn-sm" id="au-rel">🖨 Relatório para imprimir</button>' : ''}</div>` : ''}
+      ${exporta ? `<div class="au-acoes-aba"><button class="btn btn-sm" id="au-csv">⇩ Exportar CSV</button>${podeRel ? '<button class="btn btn-sm" id="au-rel">🖨 Relatório para imprimir</button>' : ''}</div>` : ''}
       <div class="card card-pad au-filtros">
         <div class="au-campos">${this.camposFiltro(f, op, 'au')}</div>
         <div class="au-botoes"><button class="btn btn-primario" id="au-aplicar">Filtrar</button>
