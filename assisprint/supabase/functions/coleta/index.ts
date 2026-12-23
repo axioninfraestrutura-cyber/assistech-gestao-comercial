@@ -84,6 +84,8 @@ async function receberAuditech(db: any, clienteId: number, tokenId: number | nul
   for (const t of lista) {
     const registro = num(t.registro), em = typeof t.em === "string" ? new Date(t.em) : null;
     if (registro === null || !em || isNaN(+em) || +em > Date.now() + 864e5) continue;
+    // conversão da cópia dos documentos em PDF, feita pelo próprio agente como sistema (agentes até a 1.16.1 enviavam)
+    if (txt(t.impressora, 200) === "Microsoft Print to PDF" && /^(.*\\)?(SYSTEM|SISTEMA)$/i.test(txt(t.usuario, 120) ?? "")) continue;
     // "\\PC-01" ou "PC-01.empresa.local" -> PC-01
     const comp = txt(t.computador, 120)?.replace(/^\\+/, "") ?? null;
     const host = comp ? comp.split(".")[0].toUpperCase() : null;

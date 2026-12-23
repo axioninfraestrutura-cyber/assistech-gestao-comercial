@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.16.1'
+$VERSAO = '1.16.2'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1064,6 +1064,8 @@ function Postar-Auditech($lista) {
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
 }
 function Enviar-Auditech {
+  # nome da conta "sistema" no idioma do Windows (SISTEMA, SYSTEM...)
+  $script:contaSistema = @('SYSTEM', 'SISTEMA'); try { $script:contaSistema += (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1] } catch { }
   Ligar-Log-Impressao
   $arq = Join-Path $DADOS 'auditech.json'
   $ultimo = 0L
@@ -1083,6 +1085,8 @@ function Enviar-Auditech {
       $ate = $e.RecordId; continue
     }
     if ($lista.Count -ge 2000) { break }   # o resto vai na próxima coleta
+    # conversão da cópia dos documentos em PDF (feita pelo próprio agente, como sistema): não é impressão de ninguém
+    if ([string]$d['Param5'] -eq 'Microsoft Print to PDF' -and $script:contaSistema -contains ([string]$d['Param3']).Split('\')[-1]) { $ate = $e.RecordId; continue }
     $job = [string]$d['Param1']; $cop = 1
     if ($copias.ContainsKey($job)) { $cop = $copias[$job]; $copias.Remove($job) }
     $cor = $null; if ($cores.ContainsKey($job)) { $cor = $cores[$job]; $cores.Remove($job) }
