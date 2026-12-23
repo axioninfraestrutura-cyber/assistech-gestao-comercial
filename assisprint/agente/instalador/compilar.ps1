@@ -40,19 +40,30 @@ static class Segredo {
   public static byte[] Chave() { var k = new byte[32]; for (int i = 0; i < 32; i++) k[i] = (byte)(b[i] ^ a[31 - i]); return k; }
 }
 "@)
+# app do agente (AssisPrint.exe): abre sem administrador; vai dentro do instalador e é gravado em Program Files\AssisPrint\Painel
+$painelExe = Join-Path $env:TEMP ('assisprint-painel-' + [guid]::NewGuid().ToString('N') + '.exe')
+$painelMan = Join-Path $env:TEMP 'assisprint-painel.manifest'
+(Get-Content "$aqui\app.manifest" -Raw) -replace 'requireAdministrator', 'asInvoker' -replace 'AssisPrint\.Agente', 'AssisPrint.Painel' | Set-Content $painelMan -Encoding UTF8
+$painelVer = Join-Path $env:TEMP ('assisprint-painel-' + [guid]::NewGuid().ToString('N') + '.cs')
+[IO.File]::WriteAllText($painelVer, "[assembly: System.Reflection.AssemblyVersion(`"$v.0`")]`n[assembly: System.Reflection.AssemblyFileVersion(`"$v.0`")]")
 try {
   if ($Demo) {
     $man = Join-Path $env:TEMP 'assisprint-demo.manifest'
     (Get-Content "$aqui\app.manifest" -Raw) -replace 'requireAdministrator', 'asInvoker' | Set-Content $man -Encoding UTF8
     $opc += '/define:DEMO', "/win32manifest:$man"
   } else { $opc += "/win32manifest:$aqui\app.manifest" }
+  & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 "/win32manifest:$painelMan" "/win32icon:$aqui\icone.ico" `
+    /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    /resource:"$aqui\icone-256.png,icone.png" /out:"$painelExe" "$aqui\Painel.cs" "$painelVer"
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o app do agente ($LASTEXITCODE)" }
   & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 @opc `
     /win32icon:"$aqui\icone.ico" `
     /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:"$sma" `
     /resource:"$aqui\icone-256.png,icone.png" `
+    /resource:"$painelExe,painel.exe" `
     /out:"$saida" "$aqui\Instalador.cs" "$aqui\Assistente.cs" "$aqui\Termo.cs" "$aqui\Pacote.cs" "$gerado"
   if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar ($LASTEXITCODE)" }
-} finally { Remove-Item $gerado -Force -ErrorAction SilentlyContinue }
+} finally { Remove-Item $gerado -Force -ErrorAction SilentlyContinue; Remove-Item $painelExe, $painelVer, $painelMan -Force -ErrorAction SilentlyContinue }
 
 # assinatura digital (sem ela o Windows Defender e o SmartScreen tendem a bloquear o instalador)
 if (-not $SemAssinar -and -not $Demo) {

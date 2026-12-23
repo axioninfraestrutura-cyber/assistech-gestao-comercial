@@ -34,6 +34,7 @@ class Assistente : Form
     // páginas e controles
     Panel pgBoas, pgTermo, pgChave, pgOpcoes, pgProgresso, pgFim;
     CheckBox ckLi, ckAut, ckMostrar, ckImpressoras, ckComputador, ckAuditech;
+    CheckBox ckArea, ckBandeja, ckAbrir; bool opcoesAplicadas;
     TextBox txChave, txLog; Label lbChaveSt, lbCliente, lbOutro, lbEtapa, lbFimTit, lbFimTxt; LinkLabel lkLog;
     RichTextBox rtTermo; ProgressBar barra; int fimTipo;   // 1 ok, 2 aviso, 3 erro
 
@@ -227,6 +228,11 @@ class Assistente : Form
         lkLog = new LinkLabel { Text = "Ver o registro do agente", Bounds = new Rectangle(M, 384, 240, 22), LinkColor = Roxo, ActiveLinkColor = Roxo, Visible = false };
         lkLog.LinkClicked += delegate { try { Process.Start("notepad.exe", "\"" + Instalador.Log + "\""); } catch { } };
         pgFim.Controls.Add(lkLog);
+        // app do agente: atalhos e abrir agora (aplicados ao clicar em Concluir)
+        ckArea = new CheckBox { Text = "Criar atalho do app AssisPrint Agente na área de trabalho", Bounds = new Rectangle(M, 300, LARG, 26), ForeColor = Titulo, Checked = true, Visible = false };
+        ckBandeja = new CheckBox { Text = "Mostrar o ícone do agente ao lado do relógio (para todos os usuários)", Bounds = new Rectangle(M, 328, LARG, 26), ForeColor = Titulo, Visible = false };
+        ckAbrir = new CheckBox { Text = "Abrir o app agora", Bounds = new Rectangle(M, 356, LARG, 26), ForeColor = Titulo, Checked = true, Visible = false };
+        pgFim.Controls.AddRange(new Control[] { ckArea, ckBandeja, ckAbrir });
     }
 
     // ------------------------------------------------------------------ navegação
@@ -262,7 +268,7 @@ class Assistente : Form
     {
         if (ocupado || !btAvancar.Enabled) return;
         Panel p = paginas[atual];
-        if (p == pgFim) { Close(); return; }
+        if (p == pgFim) { AplicarOpcoesFim(); Close(); return; }
         if (p == pgChave) { if (remover && !instaladoAntes) { Instalador.LimparRegistro(); Codigo = 0; terminou = true; Close(); } else ConferirChave(); return; }
         if (p == pgOpcoes) { Instalar(); return; }
         Ir(atual + 1);
@@ -384,9 +390,8 @@ class Assistente : Form
         else if (r == 0)
         {
             lbFimTit.Text = "Tudo pronto!";
-            lbFimTxt.Text = "O AssisPrint Agente foi instalado e já enviou o inventário deste computador" + (cli != null ? " para " + cli : "") + ". Ele aparece em \"Meus equipamentos\" no AssisPrint.\n\n" +
-                "O agente roda sozinho em segundo plano a cada 15 minutos, inclusive na bateria e logo depois de ligar o computador. Não é preciso fazer mais nada.\n\n" +
-                "Para desinstalar, use \"Aplicativos instalados\" do Windows (a chave de instalação será pedida).";
+            lbFimTxt.Text = "O agente foi instalado e já enviou o inventário deste computador" + (cli != null ? " para " + cli : "") + ". Ele roda sozinho a cada 15 minutos, mesmo sem ninguém usar o computador.\n\n" +
+                "Para ver se está tudo certo, abra o app \"AssisPrint Agente\" (menu Iniciar ou pesquisa do Windows).";
         }
         else if (r == 2)
         {
@@ -400,10 +405,25 @@ class Assistente : Form
             lbFimTxt.Text = "Algo deu errado: " + (ultimoErro ?? "erro desconhecido") + "\n\nTente de novo. Se continuar, fale com a Assistech.";
             lkLog.Visible = File.Exists(Instalador.Log);
         }
+        // opções do app só quando o agente ficou instalado
+        bool comApp = !remover && r != 1 && File.Exists(Instalador.ExePainel);
+#if DEMO
+        comApp = !remover && r != 1;
+#endif
+        ckArea.Visible = ckBandeja.Visible = ckAbrir.Visible = comApp;
+        if (comApp) { float z = lbFimTxt.Width / (float)LARG; lbFimTxt.Height = (int)(124 * z); lkLog.Top = ckAbrir.Bottom + (int)(6 * z); }
         barra.Style = ProgressBarStyle.Continuous; barra.Value = 100;
         Ir(paginas.IndexOf(pgFim));
         pgFim.Invalidate();
         btAvancar.Focus();
+    }
+
+    void AplicarOpcoesFim()
+    {
+        if (opcoesAplicadas || !ckArea.Visible) return;
+        opcoesAplicadas = true;
+        Instalador.OpcoesPainel(ckArea.Checked, ckBandeja.Checked);
+        if (ckAbrir.Checked) Instalador.AbrirPainel();
     }
 
     void SalvarTermo()
@@ -418,6 +438,7 @@ class Assistente : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (terminou) AplicarOpcoesFim();
         if (ocupado && paginas[atual] == pgProgresso) { e.Cancel = true; MessageBox.Show(this, "Aguarde terminar. Leva no máximo 1 a 2 minutos.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         if (!terminou && e.CloseReason == CloseReason.UserClosing)
         {

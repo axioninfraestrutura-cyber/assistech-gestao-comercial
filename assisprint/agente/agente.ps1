@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.13.0'
+$VERSAO = '1.14.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -19,6 +19,7 @@ $LOG = Join-Path $DADOS 'agente.log'
 function Escrever-Log([string]$msg) {
   $linha = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $msg
   if ($Testar) { Write-Host $linha }
+  if ($script:etapa -and $script:etapa.linhas.Count -lt 200) { [void]$script:etapa.linhas.Add($msg) }
   try {
     if ((Test-Path $LOG) -and (Get-Item $LOG).Length -gt 1MB) { Move-Item $LOG "$LOG.1" -Force }
     Add-Content -Path $LOG -Value $linha -Encoding UTF8
@@ -929,6 +930,7 @@ function Verificar-Atualizacao {
   $corpo = @{ acao = 'consultar'; versao = $VERSAO; maquina_id = (Id-Maquina) } | ConvertTo-Json -Compress
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/agente-pacote') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+  [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o'); versao_publicada = $(if ($r.versao) { [string]$r.versao } else { $VERSAO }) } | ConvertTo-Json))
   if ($r.nada -or -not $r.versao -or [version]$r.versao -le [version]$VERSAO) { return }
   $dados = [Convert]::FromBase64String($r.dados)
   $sha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($dados) | ForEach-Object { $_.ToString('x2') })
@@ -1574,16 +1576,110 @@ finally {
 '@
 
 
+# ============================== Painel do agente (app AssisPrint no computador) ==============================
+# Cada coleta vira um registro: cada etapa (impressoras, inventário, Auditech, cotas, fila central, atualização) com o que fez,
+# se enviou ao AssisPrint e o erro, se houve. O app "AssisPrint Agente" (AssisPrint.exe, sem administrador) lê
+# C:\ProgramData\AssisPrint-Painel\status.json: lá NÃO vão o token nem a configuração secreta, só o que o técnico precisa ver.
+$PAINEL_PASTA = Join-Path $env:ProgramData 'AssisPrint-Painel'
+$script:diario = New-Object Collections.ArrayList
+$script:etapa = $null
+$script:inicioColeta = Get-Date
+function Iniciar-Etapa([string]$chave, [string]$nome) {
+  $script:etapa = [ordered]@{ chave = $chave; nome = $nome; estado = 'ok'; resumo = $null; linhas = (New-Object Collections.ArrayList); inicio = (Get-Date); segundos = 0 }
+  [void]$script:diario.Add($script:etapa)
+}
+function Fechar-Etapa([string]$estado, [string]$resumo) {
+  $e = $script:etapa; if (-not $e) { return }
+  if ($estado) { $e.estado = $estado }
+  if ($resumo) { $e.resumo = $resumo } elseif (-not $e.resumo -and $e.linhas.Count) { $e.resumo = ($e.linhas[$e.linhas.Count - 1] -replace '^\s+', '') }
+  $e.segundos = [math]::Round(((Get-Date) - $e.inicio).TotalSeconds, 1)
+  $script:etapa = $null
+}
+function Etapa-Desligada([string]$chave, [string]$nome, [string]$motivo) {
+  [void]$script:diario.Add([ordered]@{ chave = $chave; nome = $nome; estado = 'desligado'; resumo = $motivo; linhas = @(); inicio = (Get-Date); segundos = 0 })
+}
+function Ler-JsonSeguro([string]$arq) { if (Test-Path $arq) { try { return (Get-Content -Raw -Encoding UTF8 $arq | ConvertFrom-Json) } catch { } }; return $null }
+function Info-Tarefa([string]$nome, [switch]$Propria) {
+  try {
+    $t = Get-ScheduledTask -TaskName $nome -ErrorAction Stop; $i = $t | Get-ScheduledTaskInfo
+    # a coleta grava o resumo de dentro da própria tarefa: "rodando" aqui é ela mesma
+    $e = "$($t.State)"; if ($Propria -and $e -eq 'Running') { $e = 'Ready' }
+    return [ordered]@{ existe = $true; estado = $e; ultima = (Iso $i.LastRunTime); resultado = $i.LastTaskResult; proxima = (Iso $i.NextRunTime) }
+  } catch { return [ordered]@{ existe = $false } }
+}
+function Gravar-Painel([string]$erroGeral) {
+  $ErrorActionPreference = 'Continue'   # programas do Windows (icacls) escrevem avisos no stderr
+  try {
+    if (-not (Test-Path $PAINEL_PASTA)) { New-Item -ItemType Directory -Path $PAINEL_PASTA -Force | Out-Null }
+    # sistema e administradores alteram; os usuários do computador só leem (o técnico abre o app sem senha)
+    try { & icacls.exe $PAINEL_PASTA /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>$null | Out-Null } catch { }
+    $fim = Get-Date
+    $erros = @($script:diario | Where-Object { $_.estado -eq 'erro' }).Count
+    $avisos = @($script:diario | Where-Object { $_.estado -eq 'aviso' }).Count
+    $resultado = if ($erroGeral -or $erros) { 'erro' } elseif ($avisos) { 'aviso' } else { 'ok' }
+    $etapas = @($script:diario | ForEach-Object { [ordered]@{ chave = $_.chave; nome = $_.nome; estado = $_.estado; resumo = $_.resumo; segundos = $_.segundos
+      linhas = @($_.linhas | Select-Object -Last 40) } })
+    $coleta = [ordered]@{ inicio = (Iso $script:inicioColeta); fim = (Iso $fim); segundos = [math]::Round(($fim - $script:inicioColeta).TotalSeconds, 1)
+      resultado = $resultado; erro = $(if ($erroGeral) { $erroGeral } else { $null }); versao = $VERSAO; etapas = $etapas }
+
+    # histórico: as últimas 300 coletas (as 30 mais novas com o detalhe de cada etapa)
+    $arqH = Join-Path $DADOS 'historico.json'
+    $hist = @(); $h = Ler-JsonSeguro $arqH; if ($h) { $hist = @($h) }
+    $hist = @(@($coleta) + $hist | Select-Object -First 300)
+    for ($i = 30; $i -lt $hist.Count; $i++) { foreach ($e in @($hist[$i].etapas)) { if ($e.linhas) { $e.linhas = @() } } }
+    [IO.File]::WriteAllText($arqH, (ConvertTo-Json -InputObject @($hist) -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
+
+    # último envio bem-sucedido de cada etapa (para "há quanto tempo enviou")
+    $arqU = Join-Path $DADOS 'painel-ultimos.json'
+    $ult = @{}; $u = Ler-JsonSeguro $arqU; if ($u) { foreach ($p in $u.PSObject.Properties) { $ult[$p.Name] = $p.Value } }
+    foreach ($e in $script:diario) { if ($e.estado -eq 'ok') { $ult[$e.chave] = (Iso $fim) } }
+    [IO.File]::WriteAllText($arqU, ($ult | ConvertTo-Json -Compress))
+
+    $cfg = $script:cfg
+    $os = Cim Win32_OperatingSystem | Select-Object -First 1
+    $atu = Ler-JsonSeguro (Join-Path $DADOS 'atualizacao.json')
+    $cot = Ler-JsonSeguro (Join-Path $DADOS 'cotas\cotas.json')
+    $fila = Ler-JsonSeguro (Join-Path $DADOS 'fila-central.json')
+    $ips = @(); try { $ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | ForEach-Object { $_.IPAddress }) } catch { }
+    $reg = $null; try { $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente' -ErrorAction Stop } catch { }
+    $usuario = $null; try { $usuario = (Cim Win32_ComputerSystem | Select-Object -First 1).UserName } catch { }
+    $status = [ordered]@{
+      formato = 1; gerado_em = (Iso $fim); versao = $VERSAO
+      versao_publicada = $(if ($atu) { $atu.versao_publicada } else { $null }); atualizacao_conferida = $(if ($atu) { $atu.conferido_em } else { $null })
+      programa_versao = $(try { (Get-Item (Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'AssisPrint\AssisPrint-Agente.exe') -ErrorAction Stop).VersionInfo.FileVersion } catch { $null })
+      instalado_em = $(if ($reg -and $reg.InstallDate -match '^\d{8}$') { "$($reg.InstallDate.Substring(0,4))-$($reg.InstallDate.Substring(4,2))-$($reg.InstallDate.Substring(6,2))" } else { $null })
+      cliente = $(if ($cfg) { $cfg.cliente } else { $null }); servidor = $(if ($cfg -and $cfg.url) { $cfg.url.TrimEnd('/') } else { $null })
+      computador = [ordered]@{ nome = $env:COMPUTERNAME; usuario = $usuario; ips = $ips; windows = $(if ($os) { (("$($os.Caption) " + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion).Trim() -replace '^Microsoft ', '') } else { $null })
+        ligado_desde = $(if ($os) { Iso $os.LastBootUpTime } else { $null }); id = (Id-Maquina) }
+      opcoes = [ordered]@{ impressoras = ($cfg -and $cfg.impressoras -ne $false); inventario = ($cfg -and $cfg.inventario -ne $false); auditech = ($cfg -and $cfg.auditech -eq $true)
+        atualizacao = ($cfg -and $cfg.atualizacao -ne $false); faixas = @($(if ($cfg) { $cfg.faixas | Where-Object { $_ } })); ips = @($(if ($cfg) { $cfg.ips | Where-Object { $_ } })) }
+      tarefas = [ordered]@{ agente = (Info-Tarefa 'AssisPrint Agente' -Propria); cotas = (Info-Tarefa $COTAS_TAREFA); aviso_toner = (Info-Tarefa $AVISO_TAREFA) }
+      recursos = [ordered]@{
+        cotas = $(if ($cot) { [bool]$cot.ligadas } else { $false })
+        copias = $(if ($cot -and $cot.copias) { [ordered]@{ ligadas = [bool]$cot.copias.ligadas; pasta = $cot.copias.pasta; dias = $cot.copias.dias } } else { $null })
+        fila = $(if ($fila -and @($fila.conexoes).Count) { [ordered]@{ servidor = $fila.servidor; conexoes = @($fila.conexoes); erro = $fila.erro } } elseif ($fila -and $fila.erro) { [ordered]@{ servidor = $null; conexoes = @(); erro = $fila.erro } } else { $null })
+      }
+      ultimos_ok = $ult
+      ultima = $coleta
+      historico = @($hist | Select-Object -First 200)
+    }
+    $tmp = Join-Path $PAINEL_PASTA 'status.tmp'
+    [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $status -Depth 8 -Compress), (New-Object Text.UTF8Encoding $false))
+    Move-Item $tmp (Join-Path $PAINEL_PASTA 'status.json') -Force
+  } catch { try { Add-Content -Path $LOG -Value ('{0:yyyy-MM-dd HH:mm:ss}  Painel: não consegui gravar o resumo ({1})' -f (Get-Date), $_.Exception.Message) -Encoding UTF8 } catch { } }
+}
+
 # ============================== Execução ==============================
 try {
   if (-not (Test-Path $Config)) { throw "Arquivo de configuração não encontrado: $Config" }
   $script:cfg = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
   if (-not $script:cfg.comunidade) { $script:cfg | Add-Member comunidade 'public' -Force }
-} catch { Escrever-Log "ERRO: $($_.Exception.Message)"; if ($Testar) { throw }; exit 1 }
+} catch { Escrever-Log "ERRO: $($_.Exception.Message)"; if ($Testar) { throw }; Gravar-Painel $_.Exception.Message; exit 1 }
 $falhou = $false
 
 # 1) Impressoras da rede (só no computador escolhido para isso; nos demais, "impressoras": false no config.json)
 if ($script:cfg.impressoras -ne $false) {
+  Iniciar-Etapa 'impressoras' 'Impressoras da rede'
   try {
     # Onde procurar: definido no painel do AssisPrint (faixa principal = rede deste computador + faixas extras,
     # ex.: lojas ligadas ao servidor). Sem resposta do painel, usa a última configuração recebida ou o config.json.
@@ -1616,14 +1712,17 @@ if ($script:cfg.impressoras -ne $false) {
       $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
         -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
       Escrever-Log "Enviado ao AssisPrint: $($r.recebidas) recebida(s), $($r.novas) nova(s), $($r.leituras) leitura(s) gravada(s)"
+      Fechar-Etapa $(if ($impressoras.Count) { 'ok' } else { 'aviso' }) $(if ($impressoras.Count) { "$($impressoras.Count) impressora(s) lida(s) em $($alvos.Count) endereços e enviada(s) ao AssisPrint" } else { "Nenhuma impressora respondeu em $($alvos.Count) endereços ($($faixas -join ', ')). Confira a rede e o SNMP." })
     }
-  } catch { Escrever-Log "ERRO (impressoras): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
-}
+  } catch { Escrever-Log "ERRO (impressoras): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true; Fechar-Etapa 'erro' "Não enviou: $($_.Exception.Message)" }
+  Fechar-Etapa
+} else { Etapa-Desligada 'impressoras' 'Impressoras da rede' 'Desligado na instalação (outro computador da empresa procura as impressoras)' }
 
 # 2) Este computador e os monitores ligados nele (Meus equipamentos)
 if ($script:cfg.inventario -ne $false) {
-  try { Enviar-Inventario } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true }
-}
+  Iniciar-Etapa 'inventario' 'Inventário deste computador'
+  try { Enviar-Inventario; Fechar-Etapa 'ok' } catch { Escrever-Log "ERRO (inventário): $($_.Exception.Message)"; if ($Testar) { throw }; $falhou = $true; Fechar-Etapa 'erro' "Não enviou: $($_.Exception.Message)" }
+} else { Etapa-Desligada 'inventario' 'Inventário deste computador' 'Desligado na instalação' }
 # versão mostrada em "Aplicativos instalados" acompanha a do agente (também depois de se atualizar sozinho)
 if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente'; if ((Test-Path $reg) -and (Get-ItemProperty $reg).DisplayVersion -ne $VERSAO) { Set-ItemProperty $reg DisplayVersion $VERSAO }
   # "Desinstalar" nas Configurações roda sem elevação e a pasta do programa só abre para administradores: passa pelo UAC antes (instalações até a 1.8.0)
@@ -1632,14 +1731,45 @@ if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersio
 
 # 3) Auditech: impressões feitas por este computador (servidor de impressão), se marcado na instalação
 if (-not $Testar -and $script:cfg.auditech -eq $true) {
-  try { Enviar-Auditech } catch { Escrever-Log "ERRO (Auditech): $($_.Exception.Message)"; $falhou = $true }
+  Iniciar-Etapa 'auditech' 'Auditech (impressões deste servidor)'
+  try { Enviar-Auditech; Fechar-Etapa 'ok' $(if (-not $script:etapa.linhas.Count) { 'Nenhuma impressão nova desde a última coleta' }) } catch { Escrever-Log "ERRO (Auditech): $($_.Exception.Message)"; $falhou = $true; Fechar-Etapa 'erro' "Não enviou: $($_.Exception.Message)" }
   # cotas por setor: saldo para o vigia da fila e histórico de bloqueios
-  try { Sincronizar-Cotas } catch { Escrever-Log "ERRO (cotas): $($_.Exception.Message)"; $falhou = $true }
-}
+  Iniciar-Etapa 'cotas' 'Cotas e cópias'
+  try {
+    Sincronizar-Cotas
+    $c = Ler-JsonSeguro (Join-Path $DADOS 'cotas\cotas.json')
+    $txt = @(); if ($c -and $c.ligadas) { $txt += 'cotas ligadas' } else { $txt += 'cotas desligadas' }
+    if ($c -and $c.copias -and $c.copias.ligadas) { $txt += "cópias ligadas ($($c.copias.dias) dias)" }
+    Fechar-Etapa 'ok' ("Saldo conferido com o AssisPrint: " + ($txt -join ', '))
+  } catch { Escrever-Log "ERRO (cotas): $($_.Exception.Message)"; $falhou = $true; Fechar-Etapa 'erro' "Não conferiu: $($_.Exception.Message)" }
+} elseif (-not $Testar) {
+  Etapa-Desligada 'auditech' 'Auditech (impressões deste servidor)' 'Desligado: este computador não é o servidor de impressão'
+  # Auditech desmarcado depois (painel do agente): o vigia das cotas solta a fila e sai
+  try { $ErrorActionPreference = 'Continue'; $pc = Join-Path $DADOS 'cotas'
+    if ((& schtasks.exe /Query /TN $COTAS_TAREFA 2>$null) -and $LASTEXITCODE -eq 0) { if (Test-Path $pc) { [IO.File]::WriteAllText((Join-Path $pc 'cotas.json'), '{"ligadas":false}') }; & schtasks.exe /Delete /TN $COTAS_TAREFA /F 2>$null | Out-Null; Escrever-Log 'Cotas: vigia da fila encerrado (Auditech desligado neste computador)' }
+  } catch { } finally { $ErrorActionPreference = 'Stop' } }
 
 # 3b) Fila central: imprimir pela fila do servidor de impressão (ligada no AssisPrint para a empresa)
-if (-not $Testar) { try { Sincronizar-Fila } catch { Escrever-Log "ERRO (fila central): $($_.Exception.Message)" } }
+if (-not $Testar) {
+  Iniciar-Etapa 'fila' 'Fila central de impressão'
+  try {
+    Sincronizar-Fila
+    $f = Ler-JsonSeguro (Join-Path $DADOS 'fila-central.json')
+    if ($f -and $f.erro) { Fechar-Etapa 'aviso' $f.erro }
+    elseif ($f -and @($f.conexoes).Count) { Fechar-Etapa 'ok' ("Imprime pelo servidor: " + (@($f.conexoes) -join ', ')) }
+    else { Fechar-Etapa 'desligado' $(if ($script:cfg.auditech -eq $true) { 'Este computador é o servidor de impressão' } else { 'Desligada para este computador (imprime direto na impressora)' }) }
+  } catch { Escrever-Log "ERRO (fila central): $($_.Exception.Message)"; Fechar-Etapa 'aviso' "Não conferiu: $($_.Exception.Message)" }
+}
 
 # 4) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
-if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
+if (-not $Testar -and $script:cfg.atualizacao -ne $false) {
+  Iniciar-Etapa 'atualizacao' 'Atualização do agente'
+  try {
+    Verificar-Atualizacao
+    $a = Ler-JsonSeguro (Join-Path $DADOS 'atualizacao.json')
+    $pub = if ($a) { [string]$a.versao_publicada } else { '' }
+    Fechar-Etapa 'ok' $(if (-not $script:etapa.linhas.Count) { if ($pub -and [version]$pub -gt [version]$VERSAO) { "Versão $pub disponível: instala na próxima conferência" } else { "Versão $VERSAO em dia (confere a cada hora)" } })
+  } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))"; Fechar-Etapa 'aviso' "Não conferiu: $($_.Exception.Message)" }
+} elseif (-not $Testar) { Etapa-Desligada 'atualizacao' 'Atualização do agente' 'Atualização automática desligada' }
+if (-not $Testar) { Gravar-Painel $null }
 if ($falhou) { exit 1 }

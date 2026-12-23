@@ -10,6 +10,7 @@
 //   /impressoras sim|nao                            este computador procura as impressoras da rede?
 //   /computador sim|nao                             envia o inventário deste computador e dos monitores? (padrão: sim)
 //   /faixas 10.0.5.1-254,10.0.6.0/24                redes a procurar (padrão: a rede deste computador)
+//   /atalho sim|nao  /bandeja sim|nao              app do agente na área de trabalho (padrão sim) e ao lado do relógio (padrão não)
 //   /remover                                        desinstala (pede a chave; com /silencioso use /chave)
 //   /termo                                          salva o termo de uso e privacidade na Área de Trabalho
 using System;
@@ -65,6 +66,7 @@ static class Instalador
         {
             try { return Pacote.Executar(); } catch { return 1; }
         }
+        if (args.Length > 0 && args[0].TrimStart('/', '-').ToLowerInvariant() == "configurar") return Configurar(args);
         bool remover = false, silencioso = false, aceitar = false, termo = false; string faixas = null, chave = null, impressoras = null, computador = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -78,6 +80,8 @@ static class Instalador
             else if (a == "impressoras" && i + 1 < args.Length) impressoras = args[++i].ToLowerInvariant();
             else if (a == "computador" && i + 1 < args.Length) computador = args[++i].ToLowerInvariant();
             else if (a == "auditech" && i + 1 < args.Length) AuditechArg = args[++i].ToLowerInvariant();
+            else if (a == "atalho" && i + 1 < args.Length) AtalhoArg = args[++i].ToLowerInvariant();
+            else if (a == "bandeja" && i + 1 < args.Length) BandejaArg = args[++i].ToLowerInvariant();
         }
         int r;
 #if DEMO
@@ -135,7 +139,9 @@ static class Instalador
             if (st != 200) { rel(st == 0 ? "Sem conexão com o AssisPrint." : (Texto(resp, "erro") ?? "Chave recusada."), 3); return 1; }
             bool buscar = impressoras != null ? (impressoras.StartsWith("s") || impressoras == "1" || impressoras.StartsWith("y")) : Texto(resp, "coletor_impressoras") == null;
             bool inventario = computador == null || Sim(computador);
-            return InstalarCom(resp, n, buscar, inventario, AuditechArg != null && Sim(AuditechArg), faixas, rel);
+            int ri = InstalarCom(resp, n, buscar, inventario, AuditechArg != null && Sim(AuditechArg), faixas, rel);
+            if (ri != 1) OpcoesPainel(AtalhoArg == null || Sim(AtalhoArg), BandejaArg != null && Sim(BandejaArg));
+            return ri;
         }
         catch (Exception e) { rel(e.Message, 3); return 1; }
     }
@@ -238,6 +244,7 @@ static class Instalador
         // o programa também: os usuários do computador não abrem nem copiam o agente
         Rodar("icacls.exe", "\"" + PastaProg + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F", true);
         rel("Arquivos e configuração gravados.", 1);
+        InstalarPainel(rel);
 
         // "Aplicativos instalados" do Windows: desinstalar por lá também pede a chave
         rel("Registrando no Windows", 4);
@@ -290,9 +297,115 @@ static class Instalador
         return 2;
     }
 
+    // ------------------------------------------------------------------ app "AssisPrint Agente" (AssisPrint.exe, sem administrador)
+    // Fica em Program Files\AssisPrint\Painel (os usuários podem abrir), com atalho no menu Iniciar: aparece na pesquisa do
+    // Windows como qualquer aplicativo. Área de trabalho e ícone ao lado do relógio são opções do fim da instalação.
+    public static readonly string PastaPainel = Path.Combine(PastaProg, "Painel");
+    public static string ExePainel { get { return Path.Combine(PastaPainel, "AssisPrint.exe"); } }
+    static string AtalhoMenu { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "AssisPrint Agente.lnk"); } }
+    static string AtalhoArea { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "AssisPrint Agente.lnk"); } }
+    const string INICIAR = @"Software\Microsoft\Windows\CurrentVersion\Run", NOME_APP = "AssisPrint Agente";
+    // /atalho sim|nao (área de trabalho, padrão sim) e /bandeja sim|nao (ícone ao lado do relógio, padrão não) na instalação silenciosa
+    public static string AtalhoArg, BandejaArg;
+
+    public static void InstalarPainel(Relato rel)
+    {
+        try
+        {
+            FecharPainel();
+            Directory.CreateDirectory(PastaPainel);
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("painel.exe"))
+            {
+                if (s == null) { rel("Este instalador não traz o app do agente.", 2); return; }
+                using (FileStream f = File.Create(ExePainel)) s.CopyTo(f);
+            }
+            // a pasta do programa é só de administradores; o app abre para todos (só lê o resumo das coletas)
+            Rodar("icacls.exe", "\"" + PastaPainel + "\" /grant *S-1-5-32-545:(OI)(CI)RX", true);
+            CriarAtalho(AtalhoMenu, ExePainel, "", "Veja se o agente do AssisPrint está rodando e enviando");
+            rel("App \"AssisPrint Agente\" instalado: abra pelo menu Iniciar ou pela pesquisa do Windows.", 1);
+        }
+        catch (Exception e) { rel("Não consegui instalar o app do agente: " + e.Message, 2); }
+    }
+    public static void OpcoesPainel(bool area, bool bandeja)
+    {
+        if (!File.Exists(ExePainel)) return;
+        try { if (area) CriarAtalho(AtalhoArea, ExePainel, "", "Veja se o agente do AssisPrint está rodando e enviando"); else if (File.Exists(AtalhoArea)) File.Delete(AtalhoArea); } catch { }
+        try
+        {
+            using (RegistryKey b = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey k = b.CreateSubKey(INICIAR))
+            { if (bandeja) k.SetValue(NOME_APP, "\"" + ExePainel + "\" /bandeja"); else k.DeleteValue(NOME_APP, false); }
+        }
+        catch { }
+    }
+    // o instalador roda como administrador: abre o app pelo Explorer, como o usuário comum (e o ícone do relógio, se ligado, sobe junto)
+    public static void AbrirPainel() { try { if (File.Exists(ExePainel)) Process.Start("explorer.exe", "\"" + ExePainel + "\""); } catch { } }
+    static void FecharPainel()
+    {
+        foreach (Process p in Process.GetProcessesByName("AssisPrint")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+    }
+    public static void RemoverPainel()
+    {
+        FecharPainel();
+        foreach (string a in new[] { AtalhoMenu, AtalhoArea }) { try { if (File.Exists(a)) File.Delete(a); } catch { } }
+        OpcoesPainelRemover();
+        try { string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AssisPrint-Painel"); if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+    }
+    static void OpcoesPainelRemover()
+    {
+        try { using (RegistryKey b = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)) using (RegistryKey k = b.OpenSubKey(INICIAR, true)) if (k != null) k.DeleteValue(NOME_APP, false); } catch { }
+    }
+    static void CriarAtalho(string lnk, string alvo, string argumentos, string descricao)
+    {
+        Type t = Type.GetTypeFromProgID("WScript.Shell");
+        object sh = Activator.CreateInstance(t);
+        try
+        {
+            object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+            Type ts = sc.GetType();
+            ts.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { alvo });
+            ts.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { argumentos });
+            ts.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Path.GetDirectoryName(alvo) });
+            ts.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { descricao });
+            ts.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { alvo + ",0" });
+            ts.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+            Marshal.ReleaseComObject(sc);
+        }
+        finally { Marshal.ReleaseComObject(sh); }
+    }
+
+    // ------------------------------------------------------------------ /configurar (aberto pelo app, com administrador)
+    // AssisPrint-Agente.exe /configurar /computador sim /impressoras nao /auditech nao: muda as coletas e roda o agente na hora
+    static string SimNao(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v is bool && (bool)v ? "sim" : "não"; }
+    static int Configurar(string[] args)
+    {
+        string cfgArq = Path.Combine(Pasta, "config.json");
+        try
+        {
+            if (!File.Exists(cfgArq)) throw new Exception("O agente não está instalado neste computador.");
+            Dictionary<string, object> cfg = LerJson(cfgArq);
+            for (int i = 1; i + 1 < args.Length; i++)
+            {
+                string a = args[i].TrimStart('/', '-').ToLowerInvariant(), v = args[i + 1].ToLowerInvariant();
+                if (a == "computador") { cfg["inventario"] = Sim(v); i++; }
+                else if (a == "impressoras") { cfg["impressoras"] = Sim(v); i++; }
+                else if (a == "auditech") { cfg["auditech"] = Sim(v); i++; }
+            }
+            object x; bool algum = false;
+            foreach (string c in new[] { "inventario", "impressoras", "auditech" }) if (cfg.TryGetValue(c, out x) && x is bool && (bool)x) algum = true;
+            if (!algum) throw new Exception("Deixe pelo menos uma coleta marcada.");
+            File.WriteAllText(cfgArq, Ser.Serialize(cfg), new UTF8Encoding(false));
+            try { File.AppendAllText(Log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  Opções mudadas pelo app: inventário " + SimNao(cfg, "inventario") + ", impressoras " + SimNao(cfg, "impressoras") + ", Auditech " + SimNao(cfg, "auditech") + Environment.NewLine, Encoding.UTF8); } catch { }
+            Rodar("schtasks.exe", "/Run /TN \"" + TAREFA + "\"", true);
+            return 0;
+        }
+        catch (Exception e) { MessageBox.Show(e.Message, "AssisPrint Agente", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+    }
+
     // ------------------------------------------------------------------ remover (depois da chave conferida)
     public static int RemoverCom(Relato rel)
     {
+        RemoverPainel();
         rel("Removendo a tarefa agendada", 4);
         Rodar("schtasks.exe", "/Delete /TN \"" + TAREFA + "\" /F", true);
         LimparRegistro();
