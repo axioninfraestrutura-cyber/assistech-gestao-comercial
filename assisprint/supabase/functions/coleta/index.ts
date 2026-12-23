@@ -116,8 +116,42 @@ type Ev = { tipo?: string; em?: string; usuario?: string; computador?: string; s
   paginas?: number; copias?: number; cor?: boolean; saldo?: number; limite?: string; aviso_entregue?: boolean };
 const TIPOS_EV = ["bloqueio", "offline", "sem_paginas"];
 const curto = (u: string | null) => (u ? u.split("\\").pop()!.trim().toLowerCase() : null);
+const hostDe = (m: string | null) => (m ? m.replace(/^\\+/, "").split(".")[0].toUpperCase() : "");
+const IP_OK = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const SHARE_OK = /^[A-Za-z0-9._ -]{1,80}$/;
+
+// Fila central (agente 1.13+, computadores sem Auditech): { acao: "fila", maquina, maquina_id, estado } — guarda como está a
+// impressão do computador e devolve se ele deve imprimir pela fila do servidor (e quais filas) ou voltar à impressora direta.
 // deno-lint-ignore no-explicit-any
-async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null) {
+async function receberFila(db: any, clienteId: number, maquina: string, maquinaId: string | null, estado: unknown) {
+  const host = hostDe(maquina);
+  if (maquinaId && estado && typeof estado === "object") {
+    const e = estado as Record<string, unknown>;
+    const lista = (v: unknown) => (Array.isArray(v) ? v.slice(0, 30).map((x) => txt(x, 200)).filter(Boolean) : []);
+    await db.from("ativos").update({ fila_estado: { ligado: e.ligado === true, servidor: txt(e.servidor, 80), conexoes: lista(e.conexoes), removidas: lista(e.removidas),
+      erro: txt(e.erro, 400), aviso: e.aviso === true, em: new Date().toISOString() } }).eq("cliente_id", clienteId).eq("maquina_id", maquinaId);
+  }
+  const { data: c } = await db.from("clientes").select("fila_central, fila_servidor, fila_todos, fila_computadores, fila_aviso").eq("id", clienteId).single();
+  const srv = c?.fila_servidor ?? null;
+  const vale = c?.fila_central === true && !!srv && host !== srv && (c.fila_todos === true || (c.fila_computadores ?? []).includes(host));
+  if (!vale) return { ok: true, aplicar: false };
+  // filas compartilhadas pelo servidor escolhido (o agente dele informa a cada 15 minutos)
+  const { data: ats } = await db.from("ativos").select("hostname, filas").eq("cliente_id", clienteId).not("filas", "is", null);
+  const s = (ats ?? []).find((a: { hostname: string | null }) => hostDe(a.hostname) === srv);
+  const filas = ((s?.filas ?? []) as { nome: string; share: string | null; ip: string }[]).filter((f) => f.share && SHARE_OK.test(f.share) && IP_OK.test(f.ip))
+    .map((f) => ({ nome: f.nome, share: f.share, ip: f.ip }));
+  // sem filas informadas ainda: não mexe em nada (nunca tira a impressora direta sem ter para onde ir)
+  if (!filas.length) return { ok: true, aplicar: false, motivo: "o servidor ainda não informou as filas compartilhadas" };
+  return { ok: true, aplicar: true, servidor: srv, filas, aviso: c.fila_aviso !== false };
+}
+// deno-lint-ignore no-explicit-any
+async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null, filas: unknown = null) {
+  // impressoras de rede do servidor e como estão compartilhadas (agente 1.13+): base da fila central
+  if (maquinaId && Array.isArray(filas)) {
+    const fl = filas.slice(0, 50).map((f: Record<string, unknown>) => ({ nome: txt(f.nome, 200), share: txt(f.share, 80), ip: txt(f.ip, 45), driver: txt(f.driver, 200) }))
+      .filter((f) => f.nome && f.ip && IP_OK.test(f.ip));
+    await db.from("ativos").update({ filas: fl }).eq("cliente_id", clienteId).eq("maquina_id", maquinaId);
+  }
   // resumo da pasta de cópias deste servidor (só números: o conteúdo dos documentos nunca sai do servidor)
   if (maquinaId && copiasInfo && typeof copiasInfo === "object") {
     const ci = copiasInfo as Record<string, unknown>;
@@ -161,10 +195,12 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     }
   }
 
-  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario").eq("id", clienteId).single();
+  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario, fila_central, fila_servidor").eq("id", clienteId).single();
   // cópia dos documentos (agente 1.12+): guardada só no servidor, aberta só pelo usuário do Windows do gestor
   const copias = { ligadas: c?.copias_ligadas === true, dias: c?.copias_dias ?? 15, usuario: c?.copias_usuario ?? null };
-  if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false, copias };
+  // fila central (agente 1.13+): este é o servidor escolhido? então compartilha as impressoras de rede
+  const fila = { compartilhar: c?.fila_central === true && !!c?.fila_servidor && c.fila_servidor === hostDe(servidor) };
+  if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false, copias, fila };
   const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }, { data: pcs, error: e2 }] = await Promise.all([
     db.rpc("cotas_saldo", { c: clienteId }),
     db.from("ativos").select("hostname, setor").eq("cliente_id", clienteId).not("hostname", "is", null).not("setor", "is", null),
@@ -176,7 +212,7 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
   const computadores: Record<string, string> = {};
   for (const a of ats ?? []) computadores[String(a.hostname).split(".")[0].toUpperCase()] = a.setor;
   return {
-    ok: true, gravados, ligadas: true, gerado_em: new Date().toISOString(), copias,
+    ok: true, gravados, ligadas: true, gerado_em: new Date().toISOString(), copias, fila,
     periodo_de: saldo?.[0]?.periodo_de ?? null,
     setores: (saldo ?? []).map((s: { setor: string; limite_pb: number | null; limite_cor: number | null; extra_pb: number; extra_cor: number; usado_pb: number; usado_cor: number }) =>
       ({ setor: s.setor, pb: resto(s.limite_pb, s.extra_pb, s.usado_pb), cor: resto(s.limite_cor, s.extra_cor, s.usado_cor) })),
@@ -195,7 +231,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[]; copias?: unknown };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[]; copias?: unknown; filas?: unknown; estado?: unknown };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -220,7 +256,9 @@ Deno.serve(async (req) => {
   // Auditech: impressões lidas do registro do Windows no servidor de impressão
   if (b.acao === "auditech") return json(await receberAuditech(db, cli.id, au.tokenId, txt(b.maquina, 80) ?? "?", txt(b.maquina_id, 80), b.trabalhos));
   // Cotas por setor: histórico de bloqueios e saldo atual de cada setor para o servidor de impressão
-  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos, txt(b.maquina_id, 80), b.copias));
+  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos, txt(b.maquina_id, 80), b.copias, b.filas));
+  // Fila central: o computador pergunta se deve imprimir pela fila do servidor de impressão
+  if (b.acao === "fila") return json(await receberFila(db, cli.id, txt(b.maquina, 80) ?? "", txt(b.maquina_id, 80), b.estado));
 
   const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();

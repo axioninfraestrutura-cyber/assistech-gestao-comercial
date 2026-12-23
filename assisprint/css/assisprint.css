@@ -1995,3 +1995,15 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .ct-passou { color: var(--vermelho, #d92d20); font-weight: 700; }
 .cp-passos { margin: 10px 0 12px; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; }
 #cp-outro[hidden] { display: none; }
+
+/* Auditech: fila central */
+.fc-op { display: flex; align-items: center; gap: .5rem; font-weight: normal; cursor: pointer; }
+.fc-op[hidden], #fc-lista-box[hidden] { display: none; }
+.fc-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .25rem .75rem; max-height: 260px; overflow: auto; padding: .5rem; border: 1px solid var(--borda, #ddd); border-radius: 6px; }
+.fc-form { display: flex; flex-direction: column; gap: .9rem; }
+.fc-campo { display: flex; flex-direction: column; gap: .35rem; font-weight: 600; }
+.fc-campo select { font-weight: normal; }
+.fc-form .fc-op { text-align: left; justify-content: flex-start; }
+.fc-form .fc-op input { width: auto; margin: 0; flex: none; }
+.fc-lista .fc-op small { margin-left: auto; }
+#au-corpo > .card + .card { margin-top: 1rem; }

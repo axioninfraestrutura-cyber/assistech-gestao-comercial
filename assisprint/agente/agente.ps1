@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.12.0'
+$VERSAO = '1.13.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1015,6 +1015,117 @@ function Enviar-Auditech {
 }
 
 
+# ============================== Fila central (computadores sem Auditech) ==============================
+# Ligada no AssisPrint, o computador passa a imprimir pela fila do servidor de impressão (onde ficam a auditoria, as cotas e as
+# cópias): liga na fila do servidor para todos os usuários, tira a impressora direta do mesmo IP (guardando como era) e passa a
+# impressora padrão de quem usava a direta. Desligada (ou fora da lista), desfaz: volta a impressora direta e tira a ligação.
+$CONEXOES_REG = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Connections'
+function Conexao-Existe([string]$srv, [string]$share) { return Test-Path (Join-Path $CONEXOES_REG ",,$srv,$share") }
+function Padrao-Dos-Usuarios([string[]]$de, [string]$para) {
+  # impressora padrão de cada usuário com sessão aberta (a dos demais é trocada quando entrarem, na próxima coleta)
+  foreach ($h in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' })) {
+    $k = "Registry::HKEY_USERS\$($h.PSChildName)\Software\Microsoft\Windows NT\CurrentVersion\Windows"
+    try { $atual = (Get-ItemProperty $k -Name Device -ErrorAction Stop).Device } catch { continue }
+    $nome = ($atual -split ',')[0]
+    if ($de -contains $nome) { Set-ItemProperty $k -Name Device -Value "$para,winspool,Ne00:"; Set-ItemProperty $k -Name LegacyDefaultPrinterMode -Value 1 -Type DWord
+      Escrever-Log "Fila central: impressora padrão de um usuário passou de $nome para $para" }
+  }
+}
+function Sincronizar-Fila {
+  $arq = Join-Path $DADOS 'fila-central.json'
+  $est = $null; if (Test-Path $arq) { try { $est = Get-Content -Raw $arq -ErrorAction Stop | ConvertFrom-Json } catch { } }
+  if (-not $est) { $est = [pscustomobject]@{ servidor = $null; conexoes = @(); removidas = @(); rpc_antes = $null; firewall = @(); erro = $null } }
+  $relatorio = { [ordered]@{ ligado = [bool](@($est.conexoes).Count); servidor = $est.servidor; conexoes = @($est.conexoes); removidas = @(@($est.removidas) | ForEach-Object { $_.nome })
+    erro = $est.erro; aviso = $null -ne $est.rpc_antes } }
+  $chamar = { param($estado) [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $c = [ordered]@{ acao = 'fila'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; estado = $estado } | ConvertTo-Json -Depth 5 -Compress
+    Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 30 -Headers @{ 'x-agente-token' = $script:cfg.token } `
+      -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($c)) }
+  $r = & $chamar (& $relatorio)
+  if (-not $r.ok) { throw "o AssisPrint recusou: $($r.erro)" }
+  $antes = ($est | ConvertTo-Json -Depth 5 -Compress)
+  $aplicar = [bool]$r.aplicar -and $script:cfg.auditech -ne $true   # o próprio servidor nunca imprime "por ele mesmo"
+  $querer = @(if ($aplicar) { foreach ($f in @($r.filas)) { "\\$($r.servidor)\$($f.share)" } })
+  $erros = @()
+  $conexoesAntes = @($est.conexoes)
+
+  # 1) ligações que não valem mais (desligado, outro servidor, fila que sumiu): tira
+  foreach ($cx in @($est.conexoes)) {
+    if ($querer -contains $cx) { continue }
+    & rundll32.exe printui.dll,PrintUIEntry /gd /n"$cx" /q | Out-Null; Start-Sleep -Seconds 2
+    $est.conexoes = @(@($est.conexoes) | Where-Object { $_ -ne $cx }); Escrever-Log "Fila central: ligação $cx retirada"
+  }
+  # 2) impressoras diretas tiradas antes e que voltam (desligado ou o IP saiu da fila central)
+  $ipsQuerer = @(if ($aplicar) { @($r.filas) | ForEach-Object { $_.ip } })
+  foreach ($p in @($est.removidas)) {
+    if ($ipsQuerer -contains $p.ip) { continue }
+    try {
+      # porta WSD não se cria por comando: volta numa porta TCP/IP padrão com o mesmo IP
+      $porta = if ($p.porta -like 'WSD-*') { "IP_$($p.ip)" } else { $p.porta }
+      if (-not (Get-PrinterPort -Name $porta -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $porta -PrinterHostAddress $p.ip }
+      if (-not (Get-Printer -Name $p.nome -ErrorAction SilentlyContinue)) { Add-Printer -Name $p.nome -DriverName $p.driver -PortName $porta }
+      if ($p.share) { try { Set-Printer -Name $p.nome -Shared $true -ShareName $p.share } catch { } }
+      $volta = @(@($r.filas) | Where-Object { $_.ip -eq $p.ip } | ForEach-Object { "\\$($r.servidor)\$($_.share)" }) + @($conexoesAntes | Where-Object { $_ })
+      Padrao-Dos-Usuarios @($volta) $p.nome
+      $est.removidas = @(@($est.removidas) | Where-Object { $_.nome -ne $p.nome }); Escrever-Log "Fila central: impressora direta $($p.nome) ($($p.ip)) devolvida"
+    } catch { $erros += "não consegui devolver $($p.nome): $($_.Exception.Message)" }
+  }
+
+  if ($aplicar) {
+    # 3) liga na fila do servidor para todos os usuários deste computador
+    $novas = 0
+    foreach ($f in @($r.filas)) {
+      $cx = "\\$($r.servidor)\$($f.share)"
+      if (-not (Conexao-Existe $r.servidor $f.share)) {
+        # instala o driver pela fila (funciona com domínio; sem domínio, o Windows instala quando o usuário entrar)
+        try { Add-Printer -ConnectionName $cx -ErrorAction Stop } catch { }
+        & rundll32.exe printui.dll,PrintUIEntry /ga /n"$cx" /q | Out-Null
+        for ($i = 0; $i -lt 10 -and -not (Conexao-Existe $r.servidor $f.share); $i++) { Start-Sleep -Seconds 1 }
+        if (Conexao-Existe $r.servidor $f.share) { $novas++; Escrever-Log "Fila central: ligado na fila $cx para todos os usuários" }
+        else { $erros += "não consegui ligar na fila $cx"; continue }
+      }
+      if (@($est.conexoes) -notcontains $cx) { $est.conexoes = @(@($est.conexoes) + $cx) }
+      # 4) tira a impressora direta do mesmo IP (só depois da ligação feita), guardando como era para poder devolver
+      foreach ($p in @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Local' -and $_.Name -notmatch 'fax' -and $_.DriverName -notmatch 'fax' })) {
+        $ip = Ip-Da-Porta $p.PortName
+        if ($ip -ne $f.ip) { continue }
+        try {
+          $guardar = [ordered]@{ nome = $p.Name; driver = $p.DriverName; porta = $p.PortName; ip = $ip; share = $(if ($p.Shared) { $p.ShareName } else { $null }) }
+          Remove-Printer -Name $p.Name -ErrorAction Stop
+          $est.removidas = @(@($est.removidas) | Where-Object { $_.nome -ne $p.Name }) + @([pscustomobject]$guardar)
+          Escrever-Log "Fila central: impressora direta $($p.Name) ($ip) retirada; agora imprime por $cx"
+        } catch { $erros += "não consegui tirar $($p.Name): $($_.Exception.Message)" }
+      }
+      # 5) quem usava a direta como padrão passa a usar a fila do servidor
+      Padrao-Dos-Usuarios @(@($est.removidas) | Where-Object { $_.ip -eq $f.ip } | ForEach-Object { $_.nome }) $cx
+    }
+    # a ligação "para todos" aparece para quem já está com a sessão aberta depois de reiniciar o spooler (sem trabalhos na fila)
+    if ($novas -and -not @(Get-CimInstance Win32_PrintJob -ErrorAction SilentlyContinue).Count) { try { Restart-Service Spooler -Force -ErrorAction Stop } catch { } }
+    # 6) aviso de cota na tela: o servidor manda a mensagem para este computador (msg.exe)
+    if ($r.aviso -and $null -eq $est.rpc_antes) {
+      $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+      $v = $null; try { $v = (Get-ItemProperty $k -Name AllowRemoteRPC -ErrorAction Stop).AllowRemoteRPC } catch { }
+      $est.rpc_antes = $(if ($null -eq $v) { -1 } else { [int]$v })
+      Set-ItemProperty $k -Name AllowRemoteRPC -Value 1 -Type DWord
+      try { $fw = @(Get-NetFirewallRule -Group '@FirewallAPI.dll,-28502' -ErrorAction Stop | Where-Object { -not $_.Enabled -and "$($_.Profile)" -notmatch 'Public|Any' })
+        foreach ($x in $fw) { Enable-NetFirewallRule -Name $x.Name }; $est.firewall = @($fw | ForEach-Object { $_.Name }) } catch { }
+      Escrever-Log 'Fila central: aviso de cota na tela liberado (AllowRemoteRPC e firewall da rede particular)'
+    }
+  }
+  # aviso desligado (ou fila central desligada): volta como estava
+  if ((-not $aplicar -or -not $r.aviso) -and $null -ne $est.rpc_antes) {
+    $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    if ($est.rpc_antes -eq -1) { Remove-ItemProperty $k -Name AllowRemoteRPC -ErrorAction SilentlyContinue } else { Set-ItemProperty $k -Name AllowRemoteRPC -Value $est.rpc_antes -Type DWord }
+    foreach ($n in @($est.firewall)) { try { Disable-NetFirewallRule -Name $n } catch { } }
+    $est.rpc_antes = $null; $est.firewall = @(); Escrever-Log 'Fila central: aviso de cota na tela voltou como era'
+  }
+  $est.servidor = $(if ($aplicar) { $r.servidor } else { $null })
+  $est.erro = $(if ($erros) { $erros -join '; ' } elseif (-not $aplicar -and $r.motivo) { $r.motivo } else { $null })
+  foreach ($e in $erros) { Escrever-Log "Fila central: $e" }
+  $json = $est | ConvertTo-Json -Depth 5 -Compress
+  if ($json -ne $antes) { [IO.File]::WriteAllText($arq, $json); try { [void](& $chamar (& $relatorio)) } catch { } }
+}
+
 # ============================== Cotas por setor (Auditech) ==============================
 # Ligadas no AssisPrint para a empresa: o agente do servidor de impressão grava o saldo de cada setor em cotas\cotas.json
 # a cada coleta e mantém o vigia (cotas\vigia.ps1, tarefa "AssisPrint Cotas", como SISTEMA) segurando os trabalhos da fila.
@@ -1061,6 +1172,52 @@ function Resumo-Copias($erro) {
     ultima = $(if ($est) { $est.ultima } else { $null }); erro = $erro }
 }
 
+# ---- fila central: o servidor compartilha as impressoras de rede e informa as filas ao AssisPrint ----
+# IP da impressora pela porta: TCP/IP padrão (endereço na porta) ou WSD (o Windows guarda o UUID da impressora; o endereço
+# está no dispositivo WSD com esse UUID, ex.: http://192.168.0.46:3911/)
+$script:wsdIps = $null
+function Ip-Da-Porta([string]$porta) {
+  $ip = $null; try { $ip = (Get-PrinterPort -Name $porta -ErrorAction Stop).PrinterHostAddress } catch { }
+  if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') { return $ip }
+  if ($porta -notlike 'WSD-*') { return $null }
+  try { $uuid = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\$porta" -ErrorAction Stop).'Printer UUID' } catch { return $null }
+  if (-not $uuid) { return $null }
+  if ($null -eq $script:wsdIps) {
+    $script:wsdIps = @{}
+    foreach ($d in @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\DAFWSDPROVIDER\URN:UUID:*' })) {
+      $l = $null; try { $l = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_LocationInfo' -ErrorAction Stop).Data } catch { }
+      if ($l -match '//(\d{1,3}(\.\d{1,3}){3})[:/]' -and $d.InstanceId -match 'URN:UUID:([0-9A-F-]{36})') { $script:wsdIps[$matches[1].ToLowerInvariant()] = ($l -replace '^.*?//(\d{1,3}(\.\d{1,3}){3}).*$', '$1') }
+    }
+  }
+  return $script:wsdIps[$uuid.ToLowerInvariant()]
+}
+function Filas-Do-Servidor {
+  # impressoras deste computador ligadas a um IP (porta TCP/IP padrão); as virtuais (PDF, OneNote, fax...) ficam de fora
+  $r = @()
+  foreach ($p in @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Local' })) {
+    $ip = Ip-Da-Porta $p.PortName
+    if (-not $ip) { continue }
+    $r += [ordered]@{ nome = $p.Name; share = $(if ($p.Shared) { $p.ShareName } else { $null }); ip = $ip; driver = $p.DriverName }
+  }
+  return $r
+}
+function Compartilhar-Filas {
+  $usados = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Shared } | ForEach-Object { $_.ShareName.ToUpperInvariant() })
+  foreach ($p in @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Local' -and -not $_.Shared })) {
+    $ip = Ip-Da-Porta $p.PortName
+    if (-not $ip) { continue }
+    # nome curto e sem acento para o compartilhamento: "HP LaserJet Pro M428f (Rede)" -> "HP-LaserJet-Pro-M428f-Rede"
+    $base = ($p.Name.Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', '' -replace '[^A-Za-z0-9]+', '-').Trim('-')
+    if ($base.Length -gt 40) { $base = $base.Substring(0, 40).Trim('-') }; if (-not $base) { $base = 'Impressora' }
+    $nome = $base; $n = 2; while ($usados -contains $nome.ToUpperInvariant()) { $nome = "$base-$n"; $n++ }
+    try { Set-Printer -Name $p.Name -Shared $true -ShareName $nome; $usados += $nome.ToUpperInvariant(); Escrever-Log "Fila central: impressora $($p.Name) compartilhada como $nome" }
+    catch { Escrever-Log "Fila central: não consegui compartilhar $($p.Name) ($($_.Exception.Message))" }
+  }
+  # "Compartilhamento de Arquivos e Impressoras" no firewall, só nas redes de domínio e particular (nunca na pública)
+  try { Get-NetFirewallRule -Group '@FirewallAPI.dll,-28502' -ErrorAction Stop | Where-Object { -not $_.Enabled -and "$($_.Profile)" -notmatch 'Public|Any' } |
+      ForEach-Object { Enable-NetFirewallRule -Name $_.Name; Escrever-Log "Fila central: firewall liberado ($($_.DisplayName), rede $($_.Profile))" } } catch { }
+}
+
 function Sincronizar-Cotas {
   $ErrorActionPreference = 'Continue'   # schtasks escreve no stderr quando a tarefa não existe
   $pastaC = Join-Path $DADOS 'cotas'; $pastaEv = Join-Path $pastaC 'eventos'; $arqC = Join-Path $pastaC 'cotas.json'
@@ -1068,7 +1225,7 @@ function Sincronizar-Cotas {
   $evs = @(foreach ($a in $arqs) { try { Get-Content -Raw -Encoding UTF8 $a.FullName | ConvertFrom-Json } catch { } })
   $arqPrep = Join-Path $pastaC 'copias-preparo.json'
   $copInfo = $null; if (Test-Path $PASTA_COPIAS) { $e0 = $null; try { $e0 = (Get-Content -Raw $arqPrep | ConvertFrom-Json).erro } catch { }; $copInfo = Resumo-Copias $e0 }
-  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; eventos = @($evs); copias = $copInfo } | ConvertTo-Json -Depth 5 -Compress
+  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; eventos = @($evs); copias = $copInfo; filas = @(Filas-Do-Servidor) } | ConvertTo-Json -Depth 5 -Compress
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
@@ -1076,6 +1233,7 @@ function Sincronizar-Cotas {
   foreach ($a in $arqs) { Remove-Item $a.FullName -Force -ErrorAction SilentlyContinue }
   if ($evs.Count) { Escrever-Log "Cotas: $($evs.Count) registro(s) do histórico enviado(s)" }
   $existe = (& schtasks.exe /Query /TN $COTAS_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
+  if ($r.fila -and $r.fila.compartilhar) { Compartilhar-Filas }
 
   # cópia dos documentos (pode estar ligada mesmo com as cotas desligadas: o vigia é o mesmo)
   $cop = $r.copias; $copiasOn = [bool]($cop -and $cop.ligadas)
@@ -1478,6 +1636,9 @@ if (-not $Testar -and $script:cfg.auditech -eq $true) {
   # cotas por setor: saldo para o vigia da fila e histórico de bloqueios
   try { Sincronizar-Cotas } catch { Escrever-Log "ERRO (cotas): $($_.Exception.Message)"; $falhou = $true }
 }
+
+# 3b) Fila central: imprimir pela fila do servidor de impressão (ligada no AssisPrint para a empresa)
+if (-not $Testar) { try { Sincronizar-Fila } catch { Escrever-Log "ERRO (fila central): $($_.Exception.Message)" } }
 
 # 4) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
 if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
