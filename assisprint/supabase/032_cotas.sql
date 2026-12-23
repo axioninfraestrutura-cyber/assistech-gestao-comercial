@@ -132,3 +132,7 @@ grant execute on function cotas_saldo(bigint) to authenticated;
 
 -- permissões novas: o gestor do cliente divide as cotas
 update perfis set permissoes = permissoes || '{"portal.cotas": true}'::jsonb where chave = 'cliente_admin';
+
+-- a tabela clientes tem permissão por coluna: o portal lê cotas_ligadas, mas só ligar_cotas() muda o valor
+grant select (cotas_ligadas) on public.clientes to authenticated;
+revoke insert (cotas_ligadas), update (cotas_ligadas) on public.clientes from authenticated;

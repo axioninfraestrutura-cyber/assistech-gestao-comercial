@@ -109,10 +109,11 @@ async function receberAuditech(db: any, clienteId: number, tokenId: number | nul
 }
 
 // Cotas por setor (agente 1.10+): { acao: "cotas", maquina, eventos: [{ tipo, em, usuario, computador, setor, impressora, documento,
-//   paginas, copias, cor, saldo, aviso_entregue }] } — grava o histórico (bloqueios e liberações sem internet) e devolve o saldo
-//   de cada setor no mês de faturamento, o setor de cada computador e as pessoas que nunca são bloqueadas.
+//   paginas, copias, cor, saldo, limite, aviso_entregue }] } — grava o histórico (bloqueios e liberações sem internet) e devolve o saldo
+//   de cada setor e de cada computador com cota (agente 1.11+) no mês de faturamento, o setor de cada computador e as pessoas que
+//   nunca são bloqueadas.
 type Ev = { tipo?: string; em?: string; usuario?: string; computador?: string; setor?: string; impressora?: string; documento?: string;
-  paginas?: number; copias?: number; cor?: boolean; saldo?: number; aviso_entregue?: boolean };
+  paginas?: number; copias?: number; cor?: boolean; saldo?: number; limite?: string; aviso_entregue?: boolean };
 const TIPOS_EV = ["bloqueio", "offline", "sem_paginas"];
 const curto = (u: string | null) => (u ? u.split("\\").pop()!.trim().toLowerCase() : null);
 // deno-lint-ignore no-explicit-any
@@ -126,15 +127,16 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     linhas.push({ cliente_id: clienteId, tipo: e.tipo, em: em.toISOString(), servidor, usuario: txt(e.usuario, 120),
       computador: txt(e.computador, 120)?.replace(/^\\+/, "").split(".")[0] ?? null, setor: txt(e.setor, 120), impressora: txt(e.impressora, 200),
       documento: txt(e.documento, 400) ?? "", paginas: pag !== null && pag < 1e6 ? pag : null, copias: cop !== null && cop < 10000 ? cop : null,
-      cor: typeof e.cor === "boolean" ? e.cor : null, saldo, aviso_entregue: typeof e.aviso_entregue === "boolean" ? e.aviso_entregue : null });
+      cor: typeof e.cor === "boolean" ? e.cor : null, saldo, limite: e.limite === "computador" || e.limite === "setor" ? e.limite : null, aviso_entregue: typeof e.aviso_entregue === "boolean" ? e.aviso_entregue : null });
   }
   let gravados = 0;
   if (linhas.length) {
-    const { data, error } = await db.from("cota_eventos").upsert(linhas, { onConflict: "cliente_id,servidor,em,documento,usuario", ignoreDuplicates: true }).select("id, tipo, setor");
+    const { data, error } = await db.from("cota_eventos").upsert(linhas, { onConflict: "cliente_id,servidor,em,documento,usuario", ignoreDuplicates: true }).select("id, tipo, setor, computador, limite");
     if (error) return { ok: false, erro: "Falha ao gravar o histórico das cotas: " + error.message };
     gravados = data?.length ?? 0;
     // aviso no portal para o gestor: setores com trabalho recusado (no máximo um aviso por setor a cada 6 horas)
-    const setores = [...new Set((data ?? []).filter((d: { tipo: string }) => d.tipo === "bloqueio").map((d: { setor: string | null }) => d.setor ?? "sem setor"))];
+    const setores = [...new Set((data ?? []).filter((d: { tipo: string }) => d.tipo === "bloqueio")
+      .map((d: { setor: string | null; computador: string | null; limite: string | null }) => d.limite === "computador" ? `do computador ${d.computador ?? "?"}` : `do setor ${d.setor ?? "sem setor"}`))];
     if (setores.length) {
       const { data: gest } = await db.from("usuarios").select("user_id, papel, permissoes").eq("cliente_id", clienteId).eq("ativo", true);
       const { data: pf } = await db.from("perfis").select("chave, permissoes");
@@ -143,11 +145,11 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
         (u.permissoes?.["portal.cotas"] ?? (pfMap.get(u.papel) as Record<string, boolean> | undefined)?.["portal.cotas"]) === true).map((u: { user_id: string }) => u.user_id);
       const desde = new Date(Date.now() - 6 * 36e5).toISOString();
       for (const s of setores) {
-        const titulo = `Cota do setor ${s} esgotada`;
+        const titulo = `Cota ${s} esgotada`;
         const { data: ja } = await db.from("notificacoes").select("user_id").eq("tipo", "cota").eq("titulo", titulo).gte("created_at", desde).in("user_id", alvos.length ? alvos : ["00000000-0000-0000-0000-000000000000"]);
         const jaSet = new Set((ja ?? []).map((n: { user_id: string }) => n.user_id));
         const novos = alvos.filter((u: string) => !jaSet.has(u)).map((u: string) => ({ user_id: u, tipo: "cota", titulo,
-          texto: "O servidor de impressão recusou trabalhos deste setor porque a cota do mês acabou. Você pode liberar páginas extras no Auditech.", link: "#/auditech?aba=cotas" }));
+          texto: "O servidor de impressão recusou documentos porque a cota do mês acabou. Você pode liberar páginas extras no Auditech.", link: "#/auditech?aba=cotas" }));
         if (novos.length) await db.from("notificacoes").insert(novos);
       }
     }
@@ -155,12 +157,13 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
 
   const { data: c } = await db.from("clientes").select("cotas_ligadas").eq("id", clienteId).single();
   if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false };
-  const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }] = await Promise.all([
+  const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }, { data: pcs, error: e2 }] = await Promise.all([
     db.rpc("cotas_saldo", { c: clienteId }),
     db.from("ativos").select("hostname, setor").eq("cliente_id", clienteId).not("hostname", "is", null).not("setor", "is", null),
     db.from("cotas_excecoes").select("usuario").eq("cliente_id", clienteId),
+    db.rpc("cotas_saldo_computador", { c: clienteId }),
   ]);
-  if (e1) return { ok: false, erro: "Falha ao calcular as cotas: " + e1.message };
+  if (e1 || e2) return { ok: false, erro: "Falha ao calcular as cotas: " + (e1 ?? e2).message };
   const resto = (lim: number | null, extra: number, usado: number) => (lim === null ? null : Math.max(0, lim + extra) - usado);
   const computadores: Record<string, string> = {};
   for (const a of ats ?? []) computadores[String(a.hostname).split(".")[0].toUpperCase()] = a.setor;
@@ -169,6 +172,9 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     periodo_de: saldo?.[0]?.periodo_de ?? null,
     setores: (saldo ?? []).map((s: { setor: string; limite_pb: number | null; limite_cor: number | null; extra_pb: number; extra_cor: number; usado_pb: number; usado_cor: number }) =>
       ({ setor: s.setor, pb: resto(s.limite_pb, s.extra_pb, s.usado_pb), cor: resto(s.limite_cor, s.extra_cor, s.usado_cor) })),
+    maquinas: (pcs ?? []).filter((p: { limite_pb: number | null; limite_cor: number | null }) => p.limite_pb !== null || p.limite_cor !== null)
+      .map((p: { computador: string; limite_pb: number | null; limite_cor: number | null; extra_pb: number; extra_cor: number; usado_pb: number; usado_cor: number }) =>
+        ({ computador: p.computador, pb: resto(p.limite_pb, p.extra_pb, p.usado_pb), cor: resto(p.limite_cor, p.extra_cor, p.usado_cor) })),
     computadores,
     excecoes: (exc ?? []).map((x: { usuario: string }) => curto(x.usuario)).filter(Boolean),
   };

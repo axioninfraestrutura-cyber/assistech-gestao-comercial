@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.10.0'
+$VERSAO = '1.11.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1048,7 +1048,7 @@ function Sincronizar-Cotas {
   # contado_ate: impressões até este momento já estão no saldo do AssisPrint (o vigia desconta só as liberadas depois)
   $contado = $null; try { $contado = (Get-Content -Raw (Join-Path $DADOS 'auditech.json') | ConvertFrom-Json).contado_ate } catch { }
   $saldo = [ordered]@{ ligadas = $true; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
-    periodo_de = $r.periodo_de; setores = @($r.setores); computadores = $r.computadores; excecoes = @($r.excecoes) }
+    periodo_de = $r.periodo_de; setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes) }
   [IO.File]::WriteAllText($arqC, ($saldo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
   $script = Join-Path $pastaC 'vigia.ps1'
   if (-not (Test-Path $script) -or [IO.File]::ReadAllText($script) -ne $VIGIA_COTAS) { [IO.File]::WriteAllText($script, $VIGIA_COTAS, (New-Object Text.UTF8Encoding $true)) }
@@ -1238,29 +1238,39 @@ try {
       # espera o spool terminar (as páginas só aparecem no fim), no máximo 10 minutos
       if (($j.Status -band 0x8) -and ($agora - $j.Enviado).TotalMinutes -lt 10) { continue }
 
-      $setor = $null; if ($cotas -and $cotas.computadores) { $setor = $cotas.computadores.(Host-De $j.Maquina) }
+      $pc = Host-De $j.Maquina
+      $setor = $null; if ($cotas -and $cotas.computadores) { $setor = $cotas.computadores.$pc }
       $usuario = Curto $j.Usuario
       $folhas = [Math]::Max(0, $j.Paginas) * [Math]::Max(1, $j.Copias)
       $tipo = if ($j.Cor) { 'cor' } else { 'pb' }
+      # duas cotas podem valer ao mesmo tempo: a do setor e a do computador (a cota do setor dividida entre as máquinas)
       $cota = $null; if ($setor -and $cotas.setores) { $cota = @($cotas.setores | Where-Object { $_.setor -eq $setor })[0] }
-      $limitado = $cota -and $null -ne $cota.$tipo
-      $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = (Host-De $j.Maquina); setor = $setor; impressora = $j.Impressora
+      $cotaPc = $null; if ($cotas -and $cotas.maquinas) { $cotaPc = @($cotas.maquinas | Where-Object { $_.computador -eq $pc })[0] }
+      $limSetor = $cota -and $null -ne $cota.$tipo
+      $limPc = $cotaPc -and $null -ne $cotaPc.$tipo
+      $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = $pc; setor = $setor; impressora = $j.Impressora
         documento = $j.Documento; paginas = $j.Paginas; copias = $j.Copias; cor = $j.Cor }
       $acao = 2
-      if (-not $limitado -or ($cotas.excecoes -contains $usuario)) { }
-      elseif ($offline) { $ev.tipo = 'offline'; Gravar-Evento $ev; Log "Sem saldo atualizado (sem internet?): liberado $($j.Documento) de $usuario ($setor)" }
-      elseif ($j.Paginas -le 0) { $ev.tipo = 'sem_paginas'; Gravar-Evento $ev; Log "Páginas desconhecidas: liberado $($j.Documento) de $usuario ($setor)" }
+      if (-not ($limSetor -or $limPc) -or ($cotas.excecoes -contains $usuario)) { }
+      elseif ($offline) { $ev.tipo = 'offline'; Gravar-Evento $ev; Log "Sem saldo atualizado (sem internet?): liberado $($j.Documento) de $usuario ($pc)" }
+      elseif ($j.Paginas -le 0) { $ev.tipo = 'sem_paginas'; Gravar-Evento $ev; Log "Páginas desconhecidas: liberado $($j.Documento) de $usuario ($pc)" }
       else {
-        $usado = 0; foreach ($x in $liberados) { if ($x.setor -eq $setor -and [bool]$x.cor -eq $j.Cor) { $usado += [int]$x.folhas } }
-        $saldo = [int]$cota.$tipo - $usado
-        if ($folhas -le $saldo) { [void]$liberados.Add([ordered]@{ setor = $setor; cor = $j.Cor; folhas = $folhas; em = $agora.ToString('o') })
+        $saldo = [int]::MaxValue; $qual = ''
+        if ($limSetor) {
+          $usado = 0; foreach ($x in $liberados) { if ($x.setor -eq $setor -and [bool]$x.cor -eq $j.Cor) { $usado += [int]$x.folhas } }
+          $s = [int]$cota.$tipo - $usado; if ($s -lt $saldo) { $saldo = $s; $qual = "do setor $setor" } }
+        if ($limPc) {
+          $usado = 0; foreach ($x in $liberados) { if ($x.computador -eq $pc -and [bool]$x.cor -eq $j.Cor) { $usado += [int]$x.folhas } }
+          $s = [int]$cotaPc.$tipo - $usado; if ($s -lt $saldo) { $saldo = $s; $qual = "deste computador ($pc)" } }
+        if ($folhas -le $saldo) { [void]$liberados.Add([ordered]@{ setor = $setor; computador = $pc; cor = $j.Cor; folhas = $folhas; em = $agora.ToString('o') })
           [IO.File]::WriteAllText($ARQ_LIB, (ConvertTo-Json @($liberados.ToArray()) -Compress)) }
         else {
           $acao = 5
-          $txt = "AssisPrint: a cota de impressão $(if ($j.Cor) { 'colorida' } else { 'preto e branco' }) do setor $setor acabou neste mês. " +
+          $txt = "AssisPrint: a cota de impressão $(if ($j.Cor) { 'colorida' } else { 'preto e branco' }) $qual acabou neste mês. " +
             "O documento `"$($j.Documento)`" ($folhas folha$(if ($folhas -ne 1) { 's' })) não foi impresso. Restam $([Math]::Max(0, $saldo)). Peça liberação ao gestor do setor."
-          $ev.tipo = 'bloqueio'; $ev.saldo = $saldo; $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
-          Log "RECUSADO: $($j.Documento) de $usuario ($setor, $folhas folhas $tipo, saldo $saldo)"
+          $ev.tipo = 'bloqueio'; $ev.saldo = $saldo; $ev.limite = if ($qual -like 'deste*') { 'computador' } else { 'setor' }
+          $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
+          Log "RECUSADO: $($j.Documento) de $usuario ($pc, cota $qual, $folhas folhas $tipo, saldo $saldo)"
         }
       }
       if (-not [AssisFila]::Controlar($j.Impressora, $j.Id, $acao)) { Log "Não consegui $(if ($acao -eq 5) { 'apagar' } else { 'liberar' }) o trabalho $($j.Id) em $($j.Impressora)" }
