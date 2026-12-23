@@ -3,7 +3,12 @@
 #   -Demo <arquivo.exe>   gera uma versão de TESTE (não pede administrador e grava imagens das telas com /fotos <pasta>)
 # O .exe NÃO leva o agente: ele é baixado, criptografado, na instalação (veja Pacote.cs). Leva só a chave que abre o
 # pacote, lida de Documentos\assisprint\chave-pacote-agente.bin (fora do Git) e embaralhada a cada compilação.
-param([string]$Demo, [string]$ChavePacote = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'assisprint\chave-pacote-agente.bin'))
+# Assinatura digital: se houver no Windows um certificado de assinatura de código (token USB, eSigner/CKA ou .pfx
+# importado), o .exe sai assinado com ele e com carimbo de tempo. Sem certificado, compila e só avisa.
+#   -Certificado <impressão digital>   escolhe o certificado quando houver mais de um
+#   -SemAssinar                        não assina (testes)
+param([string]$Demo, [string]$ChavePacote = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'assisprint\chave-pacote-agente.bin'),
+  [string]$Certificado, [switch]$SemAssinar, [string]$CarimboTempo = 'http://timestamp.digicert.com')
 $ErrorActionPreference = 'Stop'
 $aqui = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -48,4 +53,20 @@ try {
     /out:"$saida" "$aqui\Instalador.cs" "$aqui\Assistente.cs" "$aqui\Termo.cs" "$aqui\Pacote.cs" "$gerado"
   if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar ($LASTEXITCODE)" }
 } finally { Remove-Item $gerado -Force -ErrorAction SilentlyContinue }
+
+# assinatura digital (sem ela o Windows Defender e o SmartScreen tendem a bloquear o instalador)
+if (-not $SemAssinar -and -not $Demo) {
+  $agora = Get-Date
+  $certs = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert -ErrorAction SilentlyContinue |
+    Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt $agora -and $_.NotBefore -le $agora } | Sort-Object NotAfter -Descending)
+  if ($Certificado) { $certs = @($certs | Where-Object { $_.Thumbprint -eq ($Certificado -replace '\s', '').ToUpper() }) }
+  if ($certs.Count -eq 0) {
+    Write-Warning 'Nenhum certificado de assinatura de código válido no Windows: o instalador saiu SEM assinatura e pode ser bloqueado pelo antivírus.'
+  } else {
+    $c = $certs[0]
+    $r = Set-AuthenticodeSignature -FilePath $saida -Certificate $c -HashAlgorithm SHA256 -TimestampServer $CarimboTempo -IncludeChain NotRoot
+    if ($r.Status -ne 'Valid') { throw "Falha ao assinar ($($r.Status)): $($r.StatusMessage)" }
+    Write-Host "Assinado por: $($c.Subject)  (válido até $($c.NotAfter.ToString('dd/MM/yyyy')))"
+  }
+}
 Get-Item $saida | Select-Object Name, Length, LastWriteTime

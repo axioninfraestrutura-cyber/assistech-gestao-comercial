@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.8.2'
+$VERSAO = '1.8.3'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -967,7 +967,9 @@ if ($script:cfg.impressoras -ne $false) {
     $remota = Ler-Config-Painel $locais
     $faixas = @($script:cfg.faixas | Where-Object { $_ })
     if ($remota) {
-      $faixas = @($(if ($remota.usar_principal -ne $false) { $locais }) + @($remota.faixas | Where-Object { $_ }) + $faixas) | Select-Object -Unique
+      # @() em cada parte: com uma rede só, $locais vira texto e "texto + lista" grudava as faixas (até a 1.8.2)
+      $principal = @(if ($remota.usar_principal -ne $false) { $locais })
+      $faixas = @(@($principal) + @($remota.faixas | Where-Object { $_ }) + @($faixas) | Where-Object { $_ } | Select-Object -Unique)
     } elseif (-not $faixas) { $faixas = $locais }
     $alvos = @($faixas | ForEach-Object { Expandir-Faixa $_ }) + @($script:cfg.ips | Where-Object { $_ }) | Select-Object -Unique
     Escrever-Log "Procurando impressoras em $($alvos.Count) endereços ($($faixas -join ', '))"
