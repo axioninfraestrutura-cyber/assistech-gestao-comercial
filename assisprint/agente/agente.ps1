@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.14.0'
+$VERSAO = '1.15.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1045,6 +1045,10 @@ function Sincronizar-Fila {
       -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($c)) }
   $r = & $chamar (& $relatorio)
   if (-not $r.ok) { throw "o AssisPrint recusou: $($r.erro)" }
+  # impressoras do servidor que o técnico pode instalar pelo app (tela Impressoras)
+  try { [IO.File]::WriteAllText((Join-Path $DADOS 'fila-disponiveis.json'), (@{ em = (Get-Date).ToString('o'); servidor = $r.disponiveis.servidor; filas = @($r.disponiveis.filas) } | ConvertTo-Json -Depth 4 -Compress)) } catch { }
+  # instaladas pelo app: a fila central automática nunca tira
+  $doApp = @(); $app = Ler-JsonSeguro (Join-Path $DADOS 'impressoras-app.json'); if ($app) { $doApp = @(@($app.conexoes) | ForEach-Object { $_.cx }) }
   $antes = ($est | ConvertTo-Json -Depth 5 -Compress)
   $aplicar = [bool]$r.aplicar -and $script:cfg.auditech -ne $true   # o próprio servidor nunca imprime "por ele mesmo"
   $querer = @(if ($aplicar) { foreach ($f in @($r.filas)) { "\\$($r.servidor)\$($f.share)" } })
@@ -1054,6 +1058,7 @@ function Sincronizar-Fila {
   # 1) ligações que não valem mais (desligado, outro servidor, fila que sumiu): tira
   foreach ($cx in @($est.conexoes)) {
     if ($querer -contains $cx) { continue }
+    if ($doApp -contains $cx) { $est.conexoes = @(@($est.conexoes) | Where-Object { $_ -ne $cx }); continue }
     & rundll32.exe printui.dll,PrintUIEntry /gd /n"$cx" /q | Out-Null; Start-Sleep -Seconds 2
     $est.conexoes = @(@($est.conexoes) | Where-Object { $_ -ne $cx }); Escrever-Log "Fila central: ligação $cx retirada"
   }
@@ -1607,6 +1612,18 @@ function Info-Tarefa([string]$nome, [switch]$Propria) {
     return [ordered]@{ existe = $true; estado = $e; ultima = (Iso $i.LastRunTime); resultado = $i.LastTaskResult; proxima = (Iso $i.NextRunTime) }
   } catch { return [ordered]@{ existe = $false } }
 }
+# tela Impressoras do app: filas do servidor da empresa, impressoras diretas (sem controle) e as instaladas pelo app
+function Impressoras-Do-Painel {
+  $d = Ler-JsonSeguro (Join-Path $DADOS 'fila-disponiveis.json')
+  $app = Ler-JsonSeguro (Join-Path $DADOS 'impressoras-app.json')
+  $diretas = @()
+  foreach ($p in @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Local' })) {
+    $ip = $null; try { $ip = Ip-Da-Porta $p.PortName } catch { }
+    if ($ip) { $diretas += [ordered]@{ nome = $p.Name; ip = $ip; porta = $p.PortName; driver = $p.DriverName; share = $(if ($p.Shared) { $p.ShareName } else { $null }) } }
+  }
+  return [ordered]@{ servidor = $(if ($d) { $d.servidor } else { $null }); filas = @(if ($d) { @($d.filas) }); atualizado_em = $(if ($d) { $d.em } else { $null })
+    diretas = $diretas; do_app = @(if ($app) { @($app.conexoes) }) }
+}
 function Gravar-Painel([string]$erroGeral) {
   $ErrorActionPreference = 'Continue'   # programas do Windows (icacls) escrevem avisos no stderr
   try {
@@ -1658,6 +1675,7 @@ function Gravar-Painel([string]$erroGeral) {
         cotas = $(if ($cot) { [bool]$cot.ligadas } else { $false })
         copias = $(if ($cot -and $cot.copias) { [ordered]@{ ligadas = [bool]$cot.copias.ligadas; pasta = $cot.copias.pasta; dias = $cot.copias.dias } } else { $null })
         fila = $(if ($fila -and @($fila.conexoes).Count) { [ordered]@{ servidor = $fila.servidor; conexoes = @($fila.conexoes); erro = $fila.erro } } elseif ($fila -and $fila.erro) { [ordered]@{ servidor = $null; conexoes = @(); erro = $fila.erro } } else { $null })
+        impressoras = (Impressoras-Do-Painel)
       }
       ultimos_ok = $ult
       ultima = $coleta

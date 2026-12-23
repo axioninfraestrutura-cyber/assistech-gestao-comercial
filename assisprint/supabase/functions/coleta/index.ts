@@ -133,16 +133,19 @@ async function receberFila(db: any, clienteId: number, maquina: string, maquinaI
   }
   const { data: c } = await db.from("clientes").select("fila_central, fila_servidor, fila_todos, fila_computadores, fila_aviso").eq("id", clienteId).single();
   const srv = c?.fila_servidor ?? null;
-  const vale = c?.fila_central === true && !!srv && host !== srv && (c.fila_todos === true || (c.fila_computadores ?? []).includes(host));
-  if (!vale) return { ok: true, aplicar: false };
+  if (c?.fila_central !== true || !srv || host === srv) return { ok: true, aplicar: false };
+  const vale = c.fila_todos === true || (c.fila_computadores ?? []).includes(host);
   // filas compartilhadas pelo servidor escolhido (o agente dele informa a cada 15 minutos)
   const { data: ats } = await db.from("ativos").select("hostname, filas").eq("cliente_id", clienteId).not("filas", "is", null);
   const s = (ats ?? []).find((a: { hostname: string | null }) => hostDe(a.hostname) === srv);
   const filas = ((s?.filas ?? []) as { nome: string; share: string | null; ip: string }[]).filter((f) => f.share && SHARE_OK.test(f.share) && IP_OK.test(f.ip))
     .map((f) => ({ nome: f.nome, share: f.share, ip: f.ip }));
+  // disponiveis (agente 1.15+): o técnico pode instalar qualquer fila do servidor pelo app, mesmo fora da lista automática
+  const disponiveis = { servidor: srv, filas };
+  if (!vale) return { ok: true, aplicar: false, disponiveis };
   // sem filas informadas ainda: não mexe em nada (nunca tira a impressora direta sem ter para onde ir)
-  if (!filas.length) return { ok: true, aplicar: false, motivo: "o servidor ainda não informou as filas compartilhadas" };
-  return { ok: true, aplicar: true, servidor: srv, filas, aviso: c.fila_aviso !== false };
+  if (!filas.length) return { ok: true, aplicar: false, motivo: "o servidor ainda não informou as filas compartilhadas", disponiveis };
+  return { ok: true, aplicar: true, servidor: srv, filas, aviso: c.fila_aviso !== false, disponiveis };
 }
 // deno-lint-ignore no-explicit-any
 async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null, filas: unknown = null) {

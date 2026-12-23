@@ -67,6 +67,7 @@ static class Instalador
             try { return Pacote.Executar(); } catch { return 1; }
         }
         if (args.Length > 0 && args[0].TrimStart('/', '-').ToLowerInvariant() == "configurar") return Configurar(args);
+        if (args.Length > 0 && args[0].TrimStart('/', '-').ToLowerInvariant() == "impressora") return Impressora(args);
         bool remover = false, silencioso = false, aceitar = false, termo = false; string faixas = null, chave = null, impressoras = null, computador = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -372,6 +373,105 @@ static class Instalador
             Marshal.ReleaseComObject(sc);
         }
         finally { Marshal.ReleaseComObject(sh); }
+    }
+
+    // ------------------------------------------------------------------ /impressora (aberto pelo app, com administrador)
+    // AssisPrint-Agente.exe /impressora instalar \\SERVIDOR\fila [/ip 192.168.0.46] [/trocar]   liga na fila do servidor para todos os
+    //   usuários (com o driver) e, com /trocar, tira a impressora direta do mesmo IP (guardada para voltar se a fila for removida)
+    // AssisPrint-Agente.exe /impressora remover \\SERVIDOR\fila                                  tira a ligação e devolve a direta
+    static readonly Regex FILA_OK = new Regex(@"^\\\\([A-Za-z0-9._-]{1,63})\\([A-Za-z0-9._ -]{1,80})$");
+    static readonly Regex IP_OK = new Regex(@"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$");
+    static string ArqApp { get { return Path.Combine(Pasta, "impressoras-app.json"); } }
+
+    static int Impressora(string[] args)
+    {
+        string acao = args.Length > 1 ? args[1].ToLowerInvariant() : "", cx = args.Length > 2 ? args[2] : "", ip = null; bool trocar = false;
+        for (int i = 3; i < args.Length; i++)
+        {
+            string a = args[i].TrimStart('/', '-').ToLowerInvariant();
+            if (a == "ip" && i + 1 < args.Length) ip = args[++i]; else if (a == "trocar") trocar = true;
+        }
+        try
+        {
+            Match m = FILA_OK.Match(cx);
+            if (!m.Success || (acao != "instalar" && acao != "remover") || (ip != null && !IP_OK.IsMatch(ip))) throw new Exception("Pedido inválido.");
+            string conexao = Path.Combine(@"SYSTEM\CurrentControlSet\Control\Print\Connections", ",," + m.Groups[1].Value + "," + m.Groups[2].Value);
+            var app = File.Exists(ArqApp) ? LerJson(ArqApp) : new Dictionary<string, object>();
+            var lista = new List<object>(); object x;
+            if (app.TryGetValue("conexoes", out x) && x is object[]) lista.AddRange((object[])x);
+            Dictionary<string, object> meu = null;
+            foreach (object o in lista) { var d = o as Dictionary<string, object>; if (d != null && string.Equals(Texto(d, "cx"), cx, StringComparison.OrdinalIgnoreCase)) meu = d; }
+
+            if (acao == "instalar")
+            {
+                // /in instala o driver (como administrador, o Windows deixa) e /ga liga a fila para todos os usuários
+                Rodar("rundll32.exe", "printui.dll,PrintUIEntry /in /q /n\"" + cx + "\"", true);
+                Rodar("rundll32.exe", "printui.dll,PrintUIEntry /ga /q /n\"" + cx + "\"", true);
+                for (int i = 0; i < 15 && !ExisteConexao(conexao); i++) System.Threading.Thread.Sleep(1000);
+                if (!ExisteConexao(conexao)) throw new Exception("O Windows não conseguiu ligar na fila " + cx + ".\nConfira se o servidor está ligado e se a impressora está compartilhada nele.");
+                var removidas = new List<object>();
+                if (meu != null && meu.TryGetValue("removidas", out x) && x is object[]) removidas.AddRange((object[])x);
+                if (trocar && ip != null)
+                    foreach (Dictionary<string, object> d in Diretas())
+                    {
+                        if (Texto(d, "ip") != ip) continue;
+                        Rodar("rundll32.exe", "printui.dll,PrintUIEntry /dl /q /n\"" + Texto(d, "nome") + "\"", true);
+                        removidas.Add(new Dictionary<string, object> { { "nome", Texto(d, "nome") }, { "driver", Texto(d, "driver") }, { "porta", Texto(d, "porta") }, { "ip", ip }, { "share", Texto(d, "share") } });
+                        Registrar("Impressora direta " + Texto(d, "nome") + " (" + ip + ") retirada pelo app; agora imprime por " + cx);
+                    }
+                if (meu == null) { meu = new Dictionary<string, object>(); lista.Add(meu); }
+                meu["cx"] = cx; meu["ip"] = ip; meu["em"] = DateTime.Now.ToString("o"); meu["removidas"] = removidas.ToArray();
+                Registrar("Impressora " + cx + " instalada pelo app para todos os usuários");
+            }
+            else
+            {
+                Rodar("rundll32.exe", "printui.dll,PrintUIEntry /gd /q /n\"" + cx + "\"", true);
+                Rodar("rundll32.exe", "printui.dll,PrintUIEntry /dn /q /n\"" + cx + "\"", true);
+                if (meu != null && meu.TryGetValue("removidas", out x) && x is object[])
+                    foreach (object o in (object[])x) { var d = o as Dictionary<string, object>; if (d != null) DevolverDireta(d); }
+                if (meu != null) lista.Remove(meu);
+                Registrar("Impressora " + cx + " removida pelo app");
+            }
+            app["conexoes"] = lista.ToArray();
+            File.WriteAllText(ArqApp, Ser.Serialize(app), new UTF8Encoding(false));
+            // a ligação "para todos" aparece para quem já está com a sessão aberta depois de reiniciar o spooler (sem trabalhos na fila)
+            Rodar("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"if (-not @(Get-CimInstance Win32_PrintJob -ErrorAction SilentlyContinue).Count) { Restart-Service Spooler -Force }\"", true);
+            Rodar("schtasks.exe", "/Run /TN \"" + TAREFA + "\"", true);
+            return 0;
+        }
+        catch (Exception e) { MessageBox.Show(e.Message, "AssisPrint Agente", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+    }
+    static bool ExisteConexao(string chave)
+    {
+        using (RegistryKey b = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)) using (RegistryKey k = b.OpenSubKey(chave)) return k != null;
+    }
+    static void Registrar(string t) { try { File.AppendAllText(Log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + t + Environment.NewLine, Encoding.UTF8); } catch { } }
+    // impressoras diretas (com IP) que o agente listou na última coleta
+    static List<Dictionary<string, object>> Diretas()
+    {
+        var r = new List<Dictionary<string, object>>(); object x;
+        try
+        {
+            var st = LerJson(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AssisPrint-Painel"), "status.json"));
+            var rec = st.TryGetValue("recursos", out x) ? x as Dictionary<string, object> : null;
+            var imp = rec != null && rec.TryGetValue("impressoras", out x) ? x as Dictionary<string, object> : null;
+            if (imp != null && imp.TryGetValue("diretas", out x) && x is object[]) foreach (object o in (object[])x) { var d = o as Dictionary<string, object>; if (d != null) r.Add(d); }
+        }
+        catch { }
+        return r;
+    }
+    static string Ps(string s) { return "'" + (s ?? "").Replace("'", "''") + "'"; }
+    static void DevolverDireta(Dictionary<string, object> d)
+    {
+        string nome = Texto(d, "nome"), driver = Texto(d, "driver"), porta = Texto(d, "porta"), ip = Texto(d, "ip"), share = Texto(d, "share");
+        if (nome == null || driver == null || ip == null || !IP_OK.IsMatch(ip)) return;
+        // porta WSD não se cria por comando: volta numa porta TCP/IP padrão com o mesmo IP
+        if (porta == null || porta.StartsWith("WSD-", StringComparison.OrdinalIgnoreCase)) porta = "IP_" + ip;
+        string cmd = "$ErrorActionPreference='Stop'; if (-not (Get-PrinterPort -Name " + Ps(porta) + " -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name " + Ps(porta) + " -PrinterHostAddress " + Ps(ip) + " }; " +
+            "if (-not (Get-Printer -Name " + Ps(nome) + " -ErrorAction SilentlyContinue)) { Add-Printer -Name " + Ps(nome) + " -DriverName " + Ps(driver) + " -PortName " + Ps(porta) + " }" +
+            (share != null ? "; Set-Printer -Name " + Ps(nome) + " -Shared $true -ShareName " + Ps(share) : "");
+        int rc = Rodar("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(cmd)), true);
+        Registrar(rc == 0 ? "Impressora direta " + nome + " (" + ip + ") devolvida pelo app" : "Não consegui devolver a impressora direta " + nome + " (código " + rc + ")");
     }
 
     // ------------------------------------------------------------------ /configurar (aberto pelo app, com administrador)

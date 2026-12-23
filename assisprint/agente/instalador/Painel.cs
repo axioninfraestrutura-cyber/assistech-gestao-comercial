@@ -231,8 +231,8 @@ class Painel : Form
     static Font F(float pt, FontStyle s = FontStyle.Regular) { return new Font(FONTE, pt * 4f / 3f * K, s, GraphicsUnit.Pixel); }
     static Font F1(float pt, FontStyle s = FontStyle.Regular) { return new Font(FONTE, pt * 4f / 3f, s, GraphicsUnit.Pixel); }   // dentro de ScaleTransform
     static Rectangle R(int x, int y, int w, int h) { return new Rectangle((int)(x * K), (int)(y * K), (int)(w * K), (int)(h * K)); }
-    static readonly string[] NOMES = { "Visão geral", "Histórico", "Configurações", "Diagnóstico" };
-    static readonly string[] SUBS = { "Como o agente está neste computador agora.", "Cada coleta do agente: quando rodou, quanto demorou e o que enviou.",
+    static readonly string[] NOMES = { "Visão geral", "Impressoras", "Histórico", "Configurações", "Diagnóstico" };
+    static readonly string[] SUBS = { "Como o agente está neste computador agora.", "Instale as impressoras do servidor e escolha a padrão.", "Cada coleta do agente: quando rodou, quanto demorou e o que enviou.",
         "O que o agente coleta neste computador e o que está ligado no AssisPrint.", "Testes rápidos para descobrir por que algo não chegou ao AssisPrint." };
 
     Dictionary<string, object> st; string erroLeitura; DateTime lido = DateTime.MinValue;
@@ -288,12 +288,12 @@ class Painel : Form
 
     void TestarConexao()
     {
-        conexaoOk = 0; conexao = "Testando…"; if (pagina == 0 || pagina == 3) Mostrar(pagina);
+        conexaoOk = 0; conexao = "Testando…"; if (pagina == 0 || pagina == 4) Mostrar(pagina);
         string url = App.S(st, "servidor");
         var t = new Thread(delegate()
         {
             bool ok; string r = App.TestarConexao(url, out ok);
-            try { BeginInvoke((MethodInvoker)delegate { conexao = r; conexaoOk = ok ? 1 : 2; if (pagina == 0 || pagina == 3) Mostrar(pagina); }); } catch { }
+            try { BeginInvoke((MethodInvoker)delegate { conexao = r; conexaoOk = ok ? 1 : 2; if (pagina == 0 || pagina == 4) Mostrar(pagina); }); } catch { }
         }) { IsBackground = true };
         t.Start();
     }
@@ -305,7 +305,7 @@ class Painel : Form
         area.SuspendLayout();
         while (area.Controls.Count > 0) { Control c = area.Controls[0]; area.Controls.RemoveAt(0); c.Dispose(); }
         area.AutoScrollPosition = new Point(0, 0);
-        if (p == 0) PaginaGeral(); else if (p == 1) PaginaHistorico(); else if (p == 2) PaginaConfig(); else PaginaDiagnostico();
+        if (p == 0) PaginaGeral(); else if (p == 1) PaginaImpressoras(); else if (p == 2) PaginaHistorico(); else if (p == 3) PaginaConfig(); else PaginaDiagnostico();
         // espaço no fim da rolagem; depois tudo vai para o zoom da tela
         area.Controls.Add(new Panel { Bounds = new Rectangle(0, AlturaUsada() + 8, 10, 20), BackColor = Fundo });
         foreach (Control c in area.Controls) c.Scale(new SizeF(K, K));
@@ -567,6 +567,167 @@ class Painel : Form
         catch (Exception e) { UseWaitCursor = false; MessageBox.Show(this, "Não consegui salvar: " + e.Message, App.TITULO, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
+    // ------------------------------------------------------------------ Impressoras
+    // filas do servidor de impressão da empresa (instalar com um clique) e as impressoras que este usuário vê no Windows
+    static string Padrao() { try { return new System.Drawing.Printing.PrinterSettings().PrinterName; } catch { return null; } }
+    static List<string> Instaladas()
+    {
+        var l = new List<string>();
+        try { foreach (string n in System.Drawing.Printing.PrinterSettings.InstalledPrinters) l.Add(n); } catch { }
+        return l;
+    }
+    static bool Igual(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+    bool PodeImpressora()
+    {
+        Version pv; return Version.TryParse(App.S(st, "programa_versao") ?? "", out pv) && pv >= new Version(1, 15);
+    }
+    bool ocupadoImp;
+
+    void PaginaImpressoras()
+    {
+        int y = 20;
+        object imp = App.G(st, "recursos", "impressoras");
+        string srv = App.S(imp, "servidor");
+        object[] filas = App.A(imp, "filas"), diretas = App.A(imp, "diretas"), doApp = App.A(imp, "do_app");
+        List<string> inst = Instaladas(); string padrao = Padrao();
+        bool pode = PodeImpressora();
+
+        // servidor de impressão da empresa
+        int linhas = Math.Max(1, filas.Length);
+        int alt = 74 + (srv != null && filas.Length > 0 ? linhas * 58 : 62) + (pode ? 0 : 26);
+        var c1 = Cartao(M, y, Largura, alt);
+        Rot(c1, "Impressoras do servidor da empresa", 20, 16, Largura - 40, 24, 11.5f, FontStyle.Bold, Titulo);
+        Rot(c1, srv != null ? "Servidor " + srv.ToUpperInvariant() + ": imprimindo por ele, cada impressão passa pelo Auditech (cotas e registro)."
+            : "As impressoras do servidor aparecem aqui quando a fila central estiver ligada no portal AssisPrint.", 20, 42, Largura - 40, 20, 9f, FontStyle.Regular, Cinza).AutoEllipsis = true;
+        int ry = 74;
+        if (srv == null || filas.Length == 0)
+        {
+            string t = App.B(st, "opcoes", "auditech") ? "Este computador é o servidor de impressão: as impressoras dele são compartilhadas com os outros computadores."
+                : srv == null ? "Fila central desligada para esta empresa. Peça à Assistech (ou ligue em Auditech › Fila central no portal)."
+                : "O servidor " + srv.ToUpperInvariant() + " ainda não informou as impressoras compartilhadas (ele informa a cada 15 minutos).";
+            Rot(c1, t, 20, ry, Largura - 40, 44, 9.5f, FontStyle.Regular, Titulo);
+            ry += 62;
+        }
+        else
+            foreach (object f in filas)
+            {
+                string share = App.S(f, "share"), ip = App.S(f, "ip"), cx = "\\\\" + srv + "\\" + share;
+                bool tem = inst.Exists(n => Igual(n, cx)), ehPadrao = Igual(padrao, cx);
+                bool meu = false; foreach (object d in doApp) if (Igual(App.S(d, "cx"), cx)) meu = true;
+                if (ry > 74) { var sep = new Panel { Bounds = new Rectangle(20, ry - 8, Largura - 40, 1), BackColor = Borda }; c1.Controls.Add(sep); }
+                Rot(c1, App.S(f, "nome") ?? share, 20, ry, Largura - 360, 22, 10f, FontStyle.Bold, Titulo).AutoEllipsis = true;
+                Rot(c1, cx + "   ·   IP " + ip, 20, ry + 22, Largura - 360, 20, 8.75f, FontStyle.Regular, Cinza).AutoEllipsis = true;
+                int bx = Largura - 20;
+                if (!tem)
+                {
+                    var b = Botao("Instalar", true); b.Bounds = new Rectangle(bx - 120, ry + 2, 120, 36); b.Enabled = pode && !ocupadoImp; c1.Controls.Add(b);
+                    object ff = f; b.Click += delegate { InstalarFila(srv, ff); };
+                }
+                else
+                {
+                    if (meu)
+                    {
+                        var b = Botao("Remover", false); b.Bounds = new Rectangle(bx - 100, ry + 2, 100, 36); b.Enabled = pode && !ocupadoImp; c1.Controls.Add(b);
+                        b.Click += delegate { RemoverFila(cx); }; bx -= 110;
+                    }
+                    if (!ehPadrao) { var b = Botao("Tornar padrão", false); b.Bounds = new Rectangle(bx - 130, ry + 2, 130, 36); c1.Controls.Add(b); b.Click += delegate { TornarPadrao(cx); }; bx -= 140; }
+                    Rot(c1, ehPadrao ? "✔ Instalada · padrão" : "✔ Instalada", bx - 150, ry + 10, 150, 20, 9.25f, FontStyle.Bold, Verde).TextAlign = ContentAlignment.TopRight;
+                }
+                ry += 58;
+            }
+        if (!pode) Rot(c1, "Para instalar por aqui, rode de novo o instalador mais novo do agente (a configuração é mantida).", 20, ry - 4, Largura - 40, 20, 8.75f, FontStyle.Italic, Amarelo);
+        y += alt + 16;
+
+        // o que este usuário tem instalado
+        var lista = new List<string>(inst);
+        lista.Sort(delegate(string a, string b) { return (Igual(a, padrao) ? 0 : 1).CompareTo(Igual(b, padrao) ? 0 : 1) != 0 ? (Igual(a, padrao) ? 0 : 1).CompareTo(Igual(b, padrao) ? 0 : 1) : string.Compare(a, b, StringComparison.OrdinalIgnoreCase); });
+        int alt2 = 74 + Math.Max(1, lista.Count) * 52;
+        var c2 = Cartao(M, y, Largura, alt2);
+        Rot(c2, "Instaladas neste computador", 20, 16, Largura - 40, 24, 11.5f, FontStyle.Bold, Titulo);
+        Rot(c2, "As impressoras que aparecem para " + Environment.UserName + " ao imprimir.", 20, 42, Largura - 40, 20, 9f, FontStyle.Regular, Cinza);
+        ry = 74;
+        if (lista.Count == 0) Rot(c2, "Nenhuma impressora instalada.", 20, ry, 400, 22, 9.5f, FontStyle.Regular, Titulo);
+        foreach (string n in lista)
+        {
+            string tipo; Color cor;
+            string ipDireta = null; foreach (object d in diretas) if (Igual(App.S(d, "nome"), n)) ipDireta = App.S(d, "ip");
+            if (n.StartsWith("\\\\") && srv != null && n.StartsWith("\\\\" + srv + "\\", StringComparison.OrdinalIgnoreCase)) { tipo = "Pelo servidor de impressão · com controle do Auditech"; cor = Verde; }
+            else if (n.StartsWith("\\\\")) { tipo = "Compartilhada por outro computador (" + n.Substring(2).Split('\\')[0] + ")"; cor = Cinza; }
+            else if (ipDireta != null) { tipo = "Direto na impressora (IP " + ipDireta + ")" + (srv != null ? " · sem controle do Auditech" : ""); cor = srv != null ? Amarelo : Cinza; }
+            else { tipo = "Neste computador (PDF, arquivo ou USB)"; cor = Cinza; }
+            bool ehPadrao = Igual(n, padrao);
+            if (ry > 74) { var sep = new Panel { Bounds = new Rectangle(20, ry - 7, Largura - 40, 1), BackColor = Borda }; c2.Controls.Add(sep); }
+            Rot(c2, n, 20, ry, Largura - 220, 22, 9.75f, FontStyle.Bold, Titulo).AutoEllipsis = true;
+            Rot(c2, tipo, 20, ry + 21, Largura - 220, 20, 8.75f, FontStyle.Regular, cor).AutoEllipsis = true;
+            if (ehPadrao) Rot(c2, "★ Padrão", Largura - 20 - 130, ry + 10, 130, 20, 9.25f, FontStyle.Bold, Roxo).TextAlign = ContentAlignment.TopRight;
+            else { var b = Botao("Tornar padrão", false); b.Bounds = new Rectangle(Largura - 20 - 130, ry + 4, 130, 34); c2.Controls.Add(b); string nn = n; b.Click += delegate { TornarPadrao(nn); }; }
+            ry += 52;
+        }
+    }
+
+    void TornarPadrao(string nome)
+    {
+        try
+        {
+            // o Windows não troca sozinho a padrão depois disso
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\Windows")) k.SetValue("LegacyDefaultPrinterMode", 1, RegistryValueKind.DWord);
+            using (Process p = Process.Start(new ProcessStartInfo("rundll32.exe", "printui.dll,PrintUIEntry /y /q /n\"" + nome + "\"") { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(15000);
+            Aviso(Igual(Padrao(), nome) ? nome + " agora é a impressora padrão." : "O Windows não aceitou trocar a impressora padrão.");
+        }
+        catch (Exception e) { Aviso("Não consegui trocar a impressora padrão: " + e.Message); }
+        Mostrar(pagina);
+    }
+
+    void InstalarFila(string srv, object f)
+    {
+        string share = App.S(f, "share"), ip = App.S(f, "ip"), cx = "\\\\" + srv + "\\" + share;
+        var dir = new List<string>();
+        foreach (object d in App.A(st, "recursos", "impressoras", "diretas")) if (App.S(d, "ip") == ip) dir.Add(App.S(d, "nome"));
+        bool trocar = false;
+        if (dir.Count > 0)
+        {
+            DialogResult r = MessageBox.Show(this, "Este computador também imprime direto nessa impressora (" + string.Join(", ", dir.ToArray()) + "), sem passar pelo servidor: sem cota e sem registro no Auditech.\n\n" +
+                "Tirar a impressora direta e deixar só a do servidor? (recomendado)\n\nSim: troca pela do servidor   ·   Não: instala e mantém as duas", App.TITULO, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.Cancel) return;
+            trocar = r == DialogResult.Yes;
+        }
+        PedidoImpressora("/impressora instalar \"" + cx + "\" /ip " + ip + (trocar ? " /trocar" : ""), "Instalando " + cx + "… (pode levar até 1 minuto)", delegate(bool ok)
+        {
+            if (!ok) return;
+            // espera a impressora aparecer para este usuário (a ligação "para todos" chega depois de reiniciar o spooler)
+            for (int i = 0; i < 20 && !Instaladas().Exists(n => Igual(n, cx)); i++) Thread.Sleep(1000);
+            BeginInvoke((MethodInvoker)delegate
+            {
+                if (!Instaladas().Exists(n => Igual(n, cx))) { Aviso("Instalada. Ela aparece para os usuários depois de sair e entrar de novo no Windows."); Mostrar(pagina); return; }
+                Mostrar(pagina);
+                if (MessageBox.Show(this, cx + " foi instalada para todos os usuários deste computador.\n\nUsar como impressora padrão?", App.TITULO, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) TornarPadrao(cx);
+                else Aviso(cx + " instalada.");
+            });
+        });
+    }
+
+    void RemoverFila(string cx)
+    {
+        if (MessageBox.Show(this, "Remover " + cx + " deste computador, para todos os usuários?\n\nSe uma impressora direta foi tirada ao instalar, ela volta.", App.TITULO, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        PedidoImpressora("/impressora remover \"" + cx + "\"", "Removendo " + cx + "…", delegate(bool ok) { if (ok) BeginInvoke((MethodInvoker)delegate { Aviso(cx + " removida."); Mostrar(pagina); }); });
+    }
+
+    // roda o AssisPrint-Agente.exe com administrador sem travar a tela; depois chama "fim" (fora da tela)
+    void PedidoImpressora(string args, string msg, Action<bool> fim)
+    {
+        Process p;
+        try { p = App.Admin(App.ExeAgente, args); }
+        catch (Exception e) { MessageBox.Show(this, "Não consegui pedir a instalação: " + e.Message, App.TITULO, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (p == null) return;
+        ocupadoImp = true; UseWaitCursor = true; Aviso(msg); Mostrar(pagina);
+        new Thread(delegate()
+        {
+            bool ok = p.WaitForExit(120000) && p.ExitCode == 0;
+            try { BeginInvoke((MethodInvoker)delegate { ocupadoImp = false; UseWaitCursor = false; if (!ok) { Aviso("Não deu certo. Veja a mensagem do Windows ou o registro do agente (Diagnóstico)."); Mostrar(pagina); } }); } catch { }
+            fim(ok);
+        }) { IsBackground = true }.Start();
+    }
+
     // ------------------------------------------------------------------ Diagnóstico
     void PaginaDiagnostico()
     {
@@ -739,7 +900,7 @@ class Painel : Form
     void ClicarLateral(object o, MouseEventArgs e)
     {
         Point lp = Logico(e.Location); int i = ItemEm(lp);
-        if (i >= 0 && i != pagina) { Mostrar(i); if (i == 3 && conexaoOk == 0) { } }
+        if (i >= 0 && i != pagina) { Mostrar(i);  }
         else if (LinkPortal(lp)) App.Abrir(App.PORTAL);
     }
     void PintarLateral(object o, PaintEventArgs e)
@@ -752,7 +913,7 @@ class Painel : Form
         if (logo != null) g.DrawImage(logo, 24, 30, 44, 44);
         using (var f = F1(14f, FontStyle.Bold)) g.DrawString("AssisPrint", f, Brushes.White, 76, 29);
         using (var f = F1(8.75f)) using (var b = new SolidBrush(Color.FromArgb(200, 255, 255, 255))) g.DrawString("Agente · Assistech", f, b, 78, 55);
-        string[] icones = { "◉", "☰", "⚙", "✚" };
+        string[] icones = { "◉", "▤", "☰", "⚙", "✚" };
         for (int i = 0; i < NOMES.Length; i++)
         {
             Rectangle it = ItemRet(i);
