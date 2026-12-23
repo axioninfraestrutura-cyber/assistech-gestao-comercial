@@ -407,8 +407,14 @@ static class Instalador
                 // /in instala o driver (como administrador, o Windows deixa) e /ga liga a fila para todos os usuários
                 Rodar("rundll32.exe", "printui.dll,PrintUIEntry /in /q /n\"" + cx + "\"", true);
                 Rodar("rundll32.exe", "printui.dll,PrintUIEntry /ga /q /n\"" + cx + "\"", true);
-                for (int i = 0; i < 15 && !ExisteConexao(conexao); i++) System.Threading.Thread.Sleep(1000);
-                if (!ExisteConexao(conexao)) throw new Exception("O Windows não conseguiu ligar na fila " + cx + ".\nConfira se o servidor está ligado e se a impressora está compartilhada nele.");
+                // servidor que pede usuário e senha (grupo de trabalho): a ligação "para todos" é recusada, porque é feita pelo
+                // Windows sem a conta do servidor; a do usuário (com a conta guardada no Windows dele) funciona e basta
+                string doUsuario = Path.Combine(@"Printers\Connections", ",," + m.Groups[1].Value + "," + m.Groups[2].Value);
+                for (int i = 0; i < 15 && !ExisteConexao(conexao) && !ExisteDoUsuario(doUsuario); i++) System.Threading.Thread.Sleep(1000);
+                bool paraTodos = ExisteConexao(conexao);
+                if (!paraTodos && !ExisteDoUsuario(doUsuario))
+                    throw new Exception("O Windows não conseguiu ligar na fila " + cx + ".\n\nSe o servidor pede usuário e senha: aperte Win + R, digite \\\\" + m.Groups[1].Value +
+                        ", entre com a conta do servidor (" + m.Groups[1].Value + "\\usuário) marcando \"Lembrar minhas credenciais\" e clique em Instalar de novo.\n\nConfira também se o servidor está ligado e se a impressora está compartilhada nele.");
                 var removidas = new List<object>();
                 if (meu != null && meu.TryGetValue("removidas", out x) && x is object[]) removidas.AddRange((object[])x);
                 if (trocar && ip != null)
@@ -420,8 +426,8 @@ static class Instalador
                         Registrar("Impressora direta " + Texto(d, "nome") + " (" + ip + ") retirada pelo app; agora imprime por " + cx);
                     }
                 if (meu == null) { meu = new Dictionary<string, object>(); lista.Add(meu); }
-                meu["cx"] = cx; meu["ip"] = ip; meu["em"] = DateTime.Now.ToString("o"); meu["removidas"] = removidas.ToArray();
-                Registrar("Impressora " + cx + " instalada pelo app para todos os usuários");
+                meu["cx"] = cx; meu["ip"] = ip; meu["em"] = DateTime.Now.ToString("o"); meu["removidas"] = removidas.ToArray(); meu["para_todos"] = paraTodos;
+                Registrar("Impressora " + cx + " instalada pelo app " + (paraTodos ? "para todos os usuários" : "para o usuário " + Environment.UserName + " (o servidor pede senha: cada usuário precisa da conta do servidor guardada no Windows)"));
             }
             else
             {
@@ -440,6 +446,10 @@ static class Instalador
             return 0;
         }
         catch (Exception e) { MessageBox.Show(e.Message, "AssisPrint Agente", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+    }
+    static bool ExisteDoUsuario(string chave)
+    {
+        try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(chave)) return k != null; } catch { return false; }
     }
     static bool ExisteConexao(string chave)
     {
