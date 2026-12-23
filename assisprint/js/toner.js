@@ -110,13 +110,13 @@ const Toner = {
       $('#tn-avisar').onclick = async () => {
         const l = filtradas().filter(e => passa(e)), alvo = l.filter(e => abaixo(e) && e.alerta_toner !== false);
         if (!alvo.length) return toast('Nenhuma impressora da lista está abaixo do limite com o aviso ligado.');
-        if (!await confirmar(`Mandar o aviso de toner baixo de ${fmtNum(alvo.length)} impressora${alvo.length === 1 ? '' : 's'} abaixo do limite? Chega no sino dos usuários de cada cliente que recebem avisos de toner e da equipe que acompanha as impressoras. Quem já tinha recebido recebe de novo, como lembrete.`,
+        if (!await confirmar(`Mandar o aviso de toner baixo de ${fmtNum(alvo.length)} impressora${alvo.length === 1 ? '' : 's'} abaixo do limite? Chega no sino dos usuários de cada cliente que recebem avisos de toner e da equipe que acompanha as impressoras. Quem já tinha recebido recebe de novo, como lembrete. Nos computadores com a chave "Toner" ligada, a janela de toner aparece na tela em até 15 minutos (na próxima coleta do agente).`,
           { titulo: 'Avisar toner baixo agora', botao: 'Mandar avisos' })) return;
         const b = $('#tn-avisar'); b.disabled = true;
         try {
           let imps = 0, avisos = 0;
           for (let i = 0; i < l.length; i += 300) { const r = chk(await sb.rpc('toner_avisar', { ids: l.slice(i, i + 300).map(e => e.id) })); imps += r.impressoras; avisos += r.novos + r.lembretes; }
-          toast(`Aviso de toner baixo enviado: ${fmtNum(imps)} impressora${imps === 1 ? '' : 's'} (${fmtNum(avisos)} toner${avisos === 1 ? '' : 's'})`);
+          toast(`Aviso de toner baixo enviado: ${fmtNum(imps)} impressora${imps === 1 ? '' : 's'} (${fmtNum(avisos)} toner${avisos === 1 ? '' : 's'}). A janela no Windows aparece em até 15 min.`);
         } catch (er) { erro(er); } finally { b.disabled = false; }
       };
     }
