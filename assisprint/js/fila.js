@@ -41,13 +41,14 @@ const Fila = {
           <li>Nos computadores: agente <b>sem</b> Auditech, versão 1.13 ou mais nova.</li>
           <li>Com <b>domínio</b> (Active Directory) funciona direto. Sem domínio, cada usuário precisa existir também no servidor, com a mesma senha, senão o Windows pede senha para imprimir.</li>
           <li>Comece com <b>poucos computadores</b> (opção "Só estes computadores") e, depois de testar, passe para todos.</li>
+          <li>Ou ligue <b>sem nenhum automático</b>: o técnico instala as impressoras do servidor pelo app <b>AssisPrint Agente</b> (aba Impressoras), um computador por vez.</li>
         </ul>
         ${podeMudar ? '<button class="btn btn-primario" id="fc-ligar">Configurar e ligar</button>' : '<p class="muted small">Para ligar, fale com a Assistech.</p>'}
       </div>` : `
       <div class="ct-topo">
         <div class="ct-resumo">
           <span>Servidor: <b class="ct-pc-nome">${esc(cli.fila_servidor)}</b></span>
-          <span>Vale para: <b>${cli.fila_todos ? 'todos os computadores' : `${lista.size} computador${lista.size === 1 ? '' : 'es'}`}</b></span>
+          <span>Vale para: <b>${cli.fila_todos ? 'todos os computadores' : lista.size ? `${lista.size} computador${lista.size === 1 ? '' : 'es'}` : 'só quem instalar pelo app'}</b></span>
           <span>Aviso de cota na tela: <b>${cli.fila_aviso ? 'liberado' : 'não'}</b></span>
         </div>
         <div>${podeMudar ? '<button class="btn btn-sm" id="fc-config">✎ Configurar</button> <button class="btn btn-sm" id="fc-desligar">Desligar</button>' : ''}</div>
@@ -69,27 +70,30 @@ const Fila = {
       </div>` : ''}`;
 
     const configurar = () => {
+      const modo = cli.fila_todos ? 'todos' : lista.size ? 'lista' : cli.fila_central || !pcs.filter(a => a.id !== servidores[0]?.id).length ? 'app' : 'lista';
       const opSrv = (servidores.length ? servidores : comHost).map(a => `<option value="${esc(host(a))}" ${host(a) === (cli.fila_servidor || host(servidores[0] || {})) ? 'selected' : ''}>${esc(host(a))}${a.auditech_em ? ' (Auditech)' : ''}</option>`).join('');
       abrirModal('Fila central', `<div class="fc-form">
         <label class="fc-campo">Servidor de impressão<select id="fc-srv">${opSrv || '<option value="">Nenhum computador com agente</option>'}</select></label>
         <div class="fc-campo"><span>Vale para</span>
-          <label class="fc-op"><input type="radio" name="fc-todos" value="0" ${!cli.fila_todos ? 'checked' : ''}> Só estes computadores (para testar primeiro)</label>
-          <label class="fc-op"><input type="radio" name="fc-todos" value="1" ${cli.fila_todos ? 'checked' : ''}> Todos os computadores da empresa (os novos entram sozinhos)</label>
+          <label class="fc-op"><input type="radio" name="fc-todos" value="app" ${modo === 'app' ? 'checked' : ''}> Nenhum automático: o técnico instala pelo app AssisPrint Agente (aba Impressoras)</label>
+          <label class="fc-op"><input type="radio" name="fc-todos" value="0" ${modo === 'lista' ? 'checked' : ''}> Só estes computadores (para testar primeiro)</label>
+          <label class="fc-op"><input type="radio" name="fc-todos" value="1" ${modo === 'todos' ? 'checked' : ''}> Todos os computadores da empresa (os novos entram sozinhos)</label>
         </div>
-        <div id="fc-lista-box"><div class="fc-lista">${comHost.map(a => `<label class="fc-op" data-host="${esc(host(a))}"><input type="checkbox" value="${esc(host(a))}" ${lista.has(host(a)) ? 'checked' : ''}> <span class="ct-pc-nome">${esc(host(a))}</span> <small class="muted">${esc(a.setor || '')}</small></label>`).join('') || '<p class="muted small">Nenhum computador com agente.</p>'}</div></div>
+        <div id="fc-lista-box"><div class="fc-lista">${comHost.map(a => `<label class="fc-op" data-host="${esc(host(a))}"><input type="checkbox" value="${esc(host(a))}" ${lista.has(host(a)) ? 'checked' : ''}> <span class="ct-pc-nome">${esc(host(a))}</span> <small class="muted">${esc(a.setor || '')}</small></label>`).join('') || '<p class="muted small">Nenhum computador com agente.</p>'}</div><p class="muted small" id="fc-lista-vazia" hidden>Nenhum outro computador com o agente ainda. Instale o agente nos computadores dos funcionários e eles aparecem aqui.</p></div>
         <label class="fc-op"><input type="checkbox" id="fc-aviso" ${cli.fila_aviso !== false ? 'checked' : ''}> Liberar o aviso de cota na tela de quem imprimiu (o agente ajusta o Windows e o firewall da rede particular)</label>
         <p class="muted small">Ao salvar, cada computador muda na próxima coleta (até 15 minutos). A impressora direta só sai depois que a fila do servidor estiver ligada, e volta se você desligar.</p></div>`, {
         onSalvar: async () => {
-          const servidor = $('#fc-srv').value, todos = $('input[name=fc-todos]:checked').value === '1';
-          const computadores = $$('#fc-lista-box input:checked').map(i => i.value).filter(h => h !== servidor);
+          const servidor = $('#fc-srv').value, op = $('input[name=fc-todos]:checked').value, todos = op === '1';
+          const computadores = op === '0' ? $$('#fc-lista-box input:checked').map(i => i.value).filter(h => h !== servidor) : [];
           if (!servidor) throw new Error('Escolha o servidor de impressão');
-          if (!todos && !computadores.length) throw new Error('Marque pelo menos um computador, ou escolha "Todos os computadores"');
+          if (op === '0' && !computadores.length) throw new Error('Marque pelo menos um computador, ou escolha outra opção em "Vale para"');
           if (todos && !cli.fila_todos && !await confirmar(`Ligar a fila central em TODOS os computadores (${pcs.length})? Em até 15 minutos cada um passa a imprimir pelo servidor ${servidor}.`)) return false;
           chk(await sb.rpc('configurar_fila', { c: cid, ligar: true, servidor, todos, computadores, aviso: $('#fc-aviso').checked }));
           toast('Fila central salva: os computadores mudam na próxima coleta (até 15 minutos)'); recarregar();
         } });
-      const mostrar = () => { const todos = $('input[name=fc-todos]:checked').value === '1'; $('#fc-lista-box').hidden = todos;
-        $$('#fc-lista-box [data-host]').forEach(l => { l.hidden = l.dataset.host === $('#fc-srv').value; }); };
+      const mostrar = () => { $('#fc-lista-box').hidden = $('input[name=fc-todos]:checked').value !== '0';
+        const ls = $$('#fc-lista-box [data-host]'); ls.forEach(l => { l.hidden = l.dataset.host === $('#fc-srv').value; });
+        $('#fc-lista-vazia').hidden = !ls.length || ls.some(l => !l.hidden); $('#fc-lista-box .fc-lista').hidden = ls.length > 0 && !ls.some(l => !l.hidden); };
       $$('input[name=fc-todos]').forEach(i => i.onchange = mostrar); $('#fc-srv').onchange = mostrar; mostrar();
     };
     if ($('#fc-ligar')) $('#fc-ligar').onclick = configurar;
