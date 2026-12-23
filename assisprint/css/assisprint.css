@@ -1993,3 +1993,4 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .ct-tabela tr.ct-pc td:first-child { padding-left: 26px; }
 .ct-pc-nome { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
 .ct-passou { color: var(--vermelho, #d92d20); font-weight: 700; }
+.cp-passos { margin: 10px 0 12px; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; }

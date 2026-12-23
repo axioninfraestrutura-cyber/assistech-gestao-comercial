@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.11.0'
+$VERSAO = '1.12.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1020,12 +1020,55 @@ function Enviar-Auditech {
 # a cada coleta e mantém o vigia (cotas\vigia.ps1, tarefa "AssisPrint Cotas", como SISTEMA) segurando os trabalhos da fila.
 # O vigia grava cada recusa (ou liberação sem internet) em cotas\eventos; a coleta seguinte envia ao AssisPrint.
 $COTAS_TAREFA = 'AssisPrint Cotas'
+# ---- cópia dos documentos: pasta só neste servidor, aberta só pelo usuário do Windows do gestor ----
+$PASTA_COPIAS = Join-Path $env:SystemDrive 'AssisPrint-Copias'
+function Preparar-Copias($cfg) {
+  # devolve a pasta pronta (ou $null) e o erro, se houver
+  $erro = $null
+  if (-not (Test-Path $PASTA_COPIAS)) { New-Item -ItemType Directory -Path $PASTA_COPIAS -Force | Out-Null }
+  try {
+    # só SISTEMA (o agente) e o gestor: sem herança, sem Administradores, sem Usuários
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $her = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'; $pro = [Security.AccessControl.PropagationFlags]::None
+    $sis = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sis, 'FullControl', $her, $pro, 'Allow')))
+    if ($cfg.usuario) {
+      try { $sid = (New-Object Security.Principal.NTAccount($cfg.usuario)).Translate([Security.Principal.SecurityIdentifier])
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'ReadAndExecute', $her, $pro, 'Allow'))) }
+      catch { $erro = "o usuário do Windows `"$($cfg.usuario)`" não existe neste servidor: ninguém consegue abrir a pasta" }
+    } else { $erro = 'falta informar o usuário do Windows do gestor: ninguém consegue abrir a pasta' }
+    (Get-Item $PASTA_COPIAS).SetAccessControl($acl)   # só as permissões (o dono continua quem criou: o SISTEMA)
+  } catch { $erro = "não consegui proteger a pasta ($($_.Exception.Message))" }
+  return @{ erro = $erro }
+}
+function Limpar-Copias([int]$dias) {
+  # apaga os dias mais antigos que o prazo (as pastas têm o nome da data: 2026-12-23)
+  if (-not (Test-Path $PASTA_COPIAS)) { return }
+  $limite = (Get-Date).Date.AddDays(-[Math]::Max(1, $dias))
+  foreach ($d in @(Get-ChildItem $PASTA_COPIAS -Directory -ErrorAction SilentlyContinue)) {
+    $data = [datetime]::MinValue
+    if ([datetime]::TryParseExact($d.Name, 'yyyy-MM-dd', $null, 'None', [ref]$data) -and $data -lt $limite) {
+      try { Remove-Item $d.FullName -Recurse -Force; Escrever-Log "Cópias: apagada a pasta $($d.Name) (mais de $dias dias)" } catch { } }
+  }
+}
+function Resumo-Copias($erro) {
+  $arqs = @(Get-ChildItem $PASTA_COPIAS -File -Recurse -ErrorAction SilentlyContinue)
+  $est = $null; try { $est = Get-Content -Raw (Join-Path (Join-Path $DADOS 'cotas') 'copias-estado.json') | ConvertFrom-Json } catch { }
+  if (-not $erro -and $est -and $est.erro) { $erro = "última cópia falhou: $($est.erro)" }
+  return [ordered]@{ pasta = $PASTA_COPIAS; arquivos = $arqs.Count; bytes = [long](($arqs | Measure-Object Length -Sum).Sum)
+    pdf = @($arqs | Where-Object { $_.Extension -eq '.pdf' }).Count; outros = @($arqs | Where-Object { $_.Extension -ne '.pdf' }).Count
+    ultima = $(if ($est) { $est.ultima } else { $null }); erro = $erro }
+}
+
 function Sincronizar-Cotas {
   $ErrorActionPreference = 'Continue'   # schtasks escreve no stderr quando a tarefa não existe
   $pastaC = Join-Path $DADOS 'cotas'; $pastaEv = Join-Path $pastaC 'eventos'; $arqC = Join-Path $pastaC 'cotas.json'
   $arqs = @(Get-ChildItem $pastaEv -Filter *.json -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 2000)
   $evs = @(foreach ($a in $arqs) { try { Get-Content -Raw -Encoding UTF8 $a.FullName | ConvertFrom-Json } catch { } })
-  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; eventos = @($evs) } | ConvertTo-Json -Depth 5 -Compress
+  $arqPrep = Join-Path $pastaC 'copias-preparo.json'
+  $copInfo = $null; if (Test-Path $PASTA_COPIAS) { $e0 = $null; try { $e0 = (Get-Content -Raw $arqPrep | ConvertFrom-Json).erro } catch { }; $copInfo = Resumo-Copias $e0 }
+  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; eventos = @($evs); copias = $copInfo } | ConvertTo-Json -Depth 5 -Compress
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
@@ -1034,12 +1077,23 @@ function Sincronizar-Cotas {
   if ($evs.Count) { Escrever-Log "Cotas: $($evs.Count) registro(s) do histórico enviado(s)" }
   $existe = (& schtasks.exe /Query /TN $COTAS_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
 
-  if (-not $r.ligadas) {
+  # cópia dos documentos (pode estar ligada mesmo com as cotas desligadas: o vigia é o mesmo)
+  $cop = $r.copias; $copiasOn = [bool]($cop -and $cop.ligadas)
+  if ($copiasOn) {
+    if (-not (Test-Path $PASTA_COPIAS)) { Escrever-Log "Cópias: ligadas para a empresa (pasta $PASTA_COPIAS, $($cop.dias) dias)" }
+    $prep = Preparar-Copias $cop
+    if (-not (Test-Path $pastaC)) { New-Item -ItemType Directory -Path $pastaC -Force | Out-Null }
+    [IO.File]::WriteAllText($arqPrep, (@{ erro = $prep.erro } | ConvertTo-Json -Compress))
+    if ($prep.erro) { Escrever-Log "Cópias: $($prep.erro)" }
+  }
+  if (Test-Path $PASTA_COPIAS) { Limpar-Copias $(if ($cop -and $cop.dias) { [int]$cop.dias } else { 15 }) }
+
+  if (-not $r.ligadas -and -not $copiasOn) {
     if ($existe -or (Test-Path $arqC)) {
       # o vigia lê "ligadas: false", libera o que estiver segurando e encerra
       if (Test-Path $pastaC) { [IO.File]::WriteAllText($arqC, '{"ligadas":false}') }
       if ($existe) { & schtasks.exe /Delete /TN $COTAS_TAREFA /F 2>$null | Out-Null }
-      Escrever-Log 'Cotas: desligadas para a empresa (vigia da fila encerrado)'
+      Escrever-Log 'Cotas e cópias: desligadas para a empresa (vigia da fila encerrado)'
     }
     return
   }
@@ -1047,7 +1101,7 @@ function Sincronizar-Cotas {
   if (-not (Test-Path $pastaC)) { New-Item -ItemType Directory -Path $pastaC -Force | Out-Null }
   # contado_ate: impressões até este momento já estão no saldo do AssisPrint (o vigia desconta só as liberadas depois)
   $contado = $null; try { $contado = (Get-Content -Raw (Join-Path $DADOS 'auditech.json') | ConvertFrom-Json).contado_ate } catch { }
-  $saldo = [ordered]@{ ligadas = $true; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
+  $saldo = [ordered]@{ ligadas = [bool]$r.ligadas; copias = [ordered]@{ ligadas = $copiasOn; pasta = $PASTA_COPIAS; dias = $(if ($cop) { $cop.dias } else { 15 }) }; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
     periodo_de = $r.periodo_de; setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes) }
   [IO.File]::WriteAllText($arqC, ($saldo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
   $script = Join-Path $pastaC 'vigia.ps1'
@@ -1106,7 +1160,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public class AssisTrabalho {
-  public string Impressora, Usuario, Maquina, Documento; public uint Id, Status; public int Paginas, Copias; public bool Cor; public DateTime Enviado;
+  public string Impressora, Usuario, Maquina, Documento; public uint Id, Status, Tamanho; public int Paginas, Copias; public bool Cor; public DateTime Enviado;
 }
 public static class AssisFila {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PRINTER_INFO_4 { public string pPrinterName, pServerName; public uint Attributes; }
@@ -1126,6 +1180,11 @@ public static class AssisFila {
   [DllImport("winspool.drv", SetLastError = true)] static extern bool FindNextPrinterChangeNotification(IntPtr h, out uint mudou, IntPtr opc, IntPtr info);
   [DllImport("winspool.drv", SetLastError = true)] static extern bool FindClosePrinterChangeNotification(IntPtr h);
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct DOC_INFO_1 { public string pDocName, pOutputFile, pDatatype; }
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ReadPrinter(IntPtr h, byte[] buf, uint cb, out uint lidos);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint StartDocPrinter(IntPtr h, uint lvl, ref DOC_INFO_1 di);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] buf, uint cb, out uint escritos);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr h);
   static IntPtr servidor = IntPtr.Zero, aviso = IntPtr.Zero;
   const uint ADD_JOB = 0x100, ADMINISTER = 0x4, USE = 0x8;
 
@@ -1158,7 +1217,7 @@ public static class AssisFila {
         try { if (!EnumJobs(h, 0, 999, 2, buf, need, out need, out ret)) continue; int t = Marshal.SizeOf(typeof(JOB_INFO_2));
           for (int i = 0; i < ret; i++) {
             var j = (JOB_INFO_2)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + i * t), typeof(JOB_INFO_2));
-            var a = new AssisTrabalho { Impressora = imp, Id = j.JobId, Usuario = j.pUserName, Maquina = j.pMachineName, Documento = j.pDocument, Status = j.Status, Paginas = (int)j.TotalPages, Copias = 1 };
+            var a = new AssisTrabalho { Impressora = imp, Id = j.JobId, Usuario = j.pUserName, Maquina = j.pMachineName, Documento = j.pDocument, Status = j.Status, Tamanho = j.Size, Paginas = (int)j.TotalPages, Copias = 1 };
             try { a.Enviado = new DateTime(j.Submitted.Y, j.Submitted.M, j.Submitted.D, j.Submitted.h, j.Submitted.m, j.Submitted.s, DateTimeKind.Utc); } catch { a.Enviado = DateTime.UtcNow; }
             // DEVMODEW: dmDeviceName (64 bytes), 4 campos de 2 bytes, dmFields (4), 5 campos de 2 bytes -> dmCopies em 86 e dmColor em 92
             if (j.pDevMode != IntPtr.Zero) { short cop = Marshal.ReadInt16(j.pDevMode, 86); short cor = Marshal.ReadInt16(j.pDevMode, 92);
@@ -1170,6 +1229,37 @@ public static class AssisFila {
     }
     return r;
   }
+  // cópia do documento: o conteúdo do trabalho na fila, lido pelo próprio spooler ("Impressora,Job 12")
+  public static byte[] Ler(string impressora, uint id) {
+    IntPtr h; if (!OpenPrinter(impressora + ",Job " + id, out h, IntPtr.Zero)) throw new Exception("não abri o trabalho (erro " + Marshal.GetLastWin32Error() + ")");
+    try { var ms = new System.IO.MemoryStream(); var buf = new byte[65536]; uint n;
+      while (ReadPrinter(h, buf, (uint)buf.Length, out n) && n > 0) ms.Write(buf, 0, (int)n);
+      return ms.ToArray(); } finally { ClosePrinter(h); }
+  }
+  // o spool dos drivers novos vem em OpenXPS; a impressora de PDF do Windows quer o XPS da Microsoft (mesma estrutura, outro namespace)
+  public static byte[] ParaMsXps(byte[] oxps) {
+    var saida = new System.IO.MemoryStream();
+    using (var ent = new System.IO.Compression.ZipArchive(new System.IO.MemoryStream(oxps), System.IO.Compression.ZipArchiveMode.Read))
+    using (var sai = new System.IO.Compression.ZipArchive(saida, System.IO.Compression.ZipArchiveMode.Create, true)) {
+      foreach (var e in ent.Entries) {
+        var ms = new System.IO.MemoryStream(); using (var s = e.Open()) s.CopyTo(ms); var b = ms.ToArray();
+        string n = e.FullName.ToLowerInvariant();
+        if (n.EndsWith(".fpage") || n.EndsWith(".fdoc") || n.EndsWith(".fdseq") || n.EndsWith(".rels") || n.EndsWith(".dict"))
+          b = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(b).Replace("http://schemas.openxps.org/oxps/v1.0", "http://schemas.microsoft.com/xps/2005/06"));
+        var novo = sai.CreateEntry(e.FullName, System.IO.Compression.CompressionLevel.Fastest); using (var s = novo.Open()) s.Write(b, 0, b.Length);
+      }
+    }
+    return saida.ToArray();
+  }
+  // XPS -> PDF pela impressora "Microsoft Print to PDF" do próprio Windows, gravando direto no arquivo (sem janela)
+  public static void Pdf(byte[] oxps, string saida, string nome) {
+    byte[] xps = ParaMsXps(oxps);
+    IntPtr h; if (!OpenPrinter("Microsoft Print to PDF", out h, IntPtr.Zero)) throw new Exception("impressora Microsoft Print to PDF não encontrada");
+    try { var di = new DOC_INFO_1 { pDocName = nome, pOutputFile = saida, pDatatype = "RAW" };
+      if (StartDocPrinter(h, 1, ref di) == 0) throw new Exception("não comecei o PDF (erro " + Marshal.GetLastWin32Error() + ")");
+      uint e; bool ok = WritePrinter(h, xps, (uint)xps.Length, out e); EndDocPrinter(h);
+      if (!ok) throw new Exception("não gravei o PDF (erro " + Marshal.GetLastWin32Error() + ")"); } finally { ClosePrinter(h); }
+  }
   // 1 = pausar, 2 = retomar, 5 = apagar
   public static bool Controlar(string impressora, uint id, uint cmd) {
     var d = new PRINTER_DEFAULTS { DesiredAccess = ADMINISTER | USE }; IntPtr h;
@@ -1177,7 +1267,7 @@ public static class AssisFila {
     try { return SetJob(h, id, 0, IntPtr.Zero, cmd); } finally { ClosePrinter(h); }
   }
 }
-"@
+"@ -ReferencedAssemblies System.IO.Compression
 }
 
 function Ler-Json($arq) { if (Test-Path $arq) { try { return Get-Content -Raw -Encoding UTF8 $arq | ConvertFrom-Json } catch { } }; return $null }
@@ -1197,6 +1287,40 @@ function Avisar([string]$maquina, [string]$usuario, [string]$texto) {
     if (-not $p.WaitForExit(8000)) { try { $p.Kill() } catch { }; return $false }
     return $p.ExitCode -eq 0
   } catch { return $false }
+}
+
+# ---- cópia dos documentos (ligada no AssisPrint para a empresa): fica SÓ neste servidor, na pasta das cópias ----
+# Cada documento liberado vira PDF (driver de nova geração, XPS) ou fica no formato original da impressora.
+$PREFIXO_COPIA = 'AssisPrint-Copia '          # trabalhos da própria conversão: não são segurados, contados nem auditados
+$ARQ_EST_COP = Join-Path $Pasta 'copias-estado.json'
+$pendentes = New-Object System.Collections.ArrayList   # PDFs em conversão: { pdf, xps, em }
+function Nome-Arquivo([string]$t) { $t = ($t -replace '[\\/:*?"<>|\x00-\x1f]', '_').Trim(' ', '.'); if ($t.Length -gt 110) { $t = $t.Substring(0, 110) }; if (-not $t) { $t = 'documento' }; return $t }
+function Estado-Copia([string]$erro) {
+  try { [IO.File]::WriteAllText($ARQ_EST_COP, (@{ ultima = (Get-Date).ToUniversalTime().ToString('o'); erro = $erro } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false)) } catch { }
+}
+function Copiar($j, $cfg) {
+  try {
+    if ($j.Tamanho -gt 300MB) { Log "Cópia: $($j.Documento) tem mais de 300 MB, não copiado"; return }
+    $dados = [AssisFila]::Ler($j.Impressora, $j.Id)
+    if (-not $dados -or $dados.Length -lt 4) { Log "Cópia: trabalho $($j.Id) vazio"; return }
+    $dia = Join-Path $cfg.pasta (Get-Date -Format 'yyyy-MM-dd')
+    if (-not (Test-Path $dia)) { New-Item -ItemType Directory -Path $dia -Force | Out-Null }
+    $base = Join-Path $dia ('{0:HH}h{0:mm}-{0:ss} {1} - {2}' -f (Get-Date), (Nome-Arquivo (Curto $j.Usuario)), (Nome-Arquivo $j.Documento))
+    if ($dados[0] -eq 0x50 -and $dados[1] -eq 0x4B) {
+      # XPS (zip): guarda o .xps e pede o PDF; quando o PDF fica pronto, o .xps sai
+      [IO.File]::WriteAllBytes("$base.xps", $dados)
+      try { [AssisFila]::Pdf($dados, "$base.pdf", $PREFIXO_COPIA + [IO.Path]::GetFileName($base)); [void]$pendentes.Add(@{ pdf = "$base.pdf"; xps = "$base.xps"; em = Get-Date }) }
+      catch { Log "Cópia: PDF não gerado ($($_.Exception.Message)); ficou o .xps" }
+    } else { [IO.File]::WriteAllBytes("$base.prn", $dados) }   # linguagem da impressora (PCL/PostScript), driver antigo
+    Estado-Copia $null
+  } catch { Log "Cópia: falhou em $($j.Documento) ($($_.Exception.Message))"; Estado-Copia $_.Exception.Message }
+}
+function Conferir-Pdfs {
+  foreach ($p in @($pendentes)) {
+    $ok = (Test-Path $p.pdf) -and (Get-Item $p.pdf).Length -gt 0
+    if ($ok) { try { Remove-Item $p.xps -Force } catch { }; $pendentes.Remove($p) }
+    elseif (((Get-Date) - $p.em).TotalMinutes -gt 3) { Log "Cópia: o PDF de $([IO.Path]::GetFileName($p.pdf)) não ficou pronto; ficou o .xps"; $pendentes.Remove($p) }
+  }
 }
 
 $cotas = $null; $cotasData = [datetime]::MinValue
@@ -1221,9 +1345,9 @@ try {
       $ate = [datetime]::MinValue; try { $ate = ([datetime]$cotas.contado_ate).ToUniversalTime() } catch { }
       foreach ($x in @($liberados)) { try { if (([datetime]$x.em).ToUniversalTime() -le $ate) { $liberados.Remove($x) } } catch { $liberados.Remove($x) } }
       [IO.File]::WriteAllText($ARQ_LIB, (ConvertTo-Json @($liberados.ToArray()) -Compress)) } } }
-    if ($cotas -and $cotas.ligadas -eq $false) {
+    if ($cotas -and $cotas.ligadas -eq $false -and -not ($cotas.copias -and $cotas.copias.ligadas)) {
       foreach ($k in @($segurados.Keys)) { $s = $segurados[$k]; [void][AssisFila]::Controlar($s.Impressora, $s.Id, 2) }
-      Log 'Cotas desligadas para a empresa: vigia encerrado (trabalhos segurados foram liberados)'; break
+      Log 'Cotas e cópias desligadas para a empresa: vigia encerrado (trabalhos segurados foram liberados)'; break
     }
     $agora = (Get-Date).ToUniversalTime()
     $offline = -not $cotas -or -not $cotas.gerado_local -or ($agora - ([datetime]$cotas.gerado_local).ToUniversalTime()).TotalHours -gt 2
@@ -1231,6 +1355,7 @@ try {
     foreach ($j in [AssisFila]::Trabalhos()) {
       $k = "$($j.Impressora)|$($j.Id)"; $vistos[$k] = $true
       if ($decididos.ContainsKey($k)) { continue }
+      if ($j.Documento -and $j.Documento.StartsWith($PREFIXO_COPIA)) { $decididos[$k] = $true; continue }   # conversão da própria cópia
       if (-not $segurados.ContainsKey($k)) {
         if (($j.Status -band 0x10) -or ($j.Status -band 0x80)) { $decididos[$k] = $true; continue }   # já imprimindo/impresso antes do vigia
         [void][AssisFila]::Controlar($j.Impressora, $j.Id, 1); $segurados[$k] = $j
@@ -1244,8 +1369,8 @@ try {
       $folhas = [Math]::Max(0, $j.Paginas) * [Math]::Max(1, $j.Copias)
       $tipo = if ($j.Cor) { 'cor' } else { 'pb' }
       # duas cotas podem valer ao mesmo tempo: a do setor e a do computador (a cota do setor dividida entre as máquinas)
-      $cota = $null; if ($setor -and $cotas.setores) { $cota = @($cotas.setores | Where-Object { $_.setor -eq $setor })[0] }
-      $cotaPc = $null; if ($cotas -and $cotas.maquinas) { $cotaPc = @($cotas.maquinas | Where-Object { $_.computador -eq $pc })[0] }
+      $cota = $null; if ($cotas.ligadas -and $setor -and $cotas.setores) { $cota = @($cotas.setores | Where-Object { $_.setor -eq $setor })[0] }
+      $cotaPc = $null; if ($cotas -and $cotas.ligadas -and $cotas.maquinas) { $cotaPc = @($cotas.maquinas | Where-Object { $_.computador -eq $pc })[0] }
       $limSetor = $cota -and $null -ne $cota.$tipo
       $limPc = $cotaPc -and $null -ne $cotaPc.$tipo
       $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = $pc; setor = $setor; impressora = $j.Impressora
@@ -1273,11 +1398,13 @@ try {
           Log "RECUSADO: $($j.Documento) de $usuario ($pc, cota $qual, $folhas folhas $tipo, saldo $saldo)"
         }
       }
+      if ($acao -eq 2 -and $cotas -and $cotas.copias -and $cotas.copias.ligadas -and $cotas.copias.pasta) { Copiar $j $cotas.copias }
       if (-not [AssisFila]::Controlar($j.Impressora, $j.Id, $acao)) { Log "Não consegui $(if ($acao -eq 5) { 'apagar' } else { 'liberar' }) o trabalho $($j.Id) em $($j.Impressora)" }
       $segurados.Remove($k); $decididos[$k] = $true
     }
     foreach ($k in @($decididos.Keys)) { if (-not $vistos.ContainsKey($k)) { $decididos.Remove($k) } }
     foreach ($k in @($segurados.Keys)) { if (-not $vistos.ContainsKey($k)) { $segurados.Remove($k) } }
+    if ($pendentes.Count) { Conferir-Pdfs }
   }
 } catch { Log "ERRO: $($_.Exception.Message)" }
 finally {

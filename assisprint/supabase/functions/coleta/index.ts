@@ -117,7 +117,13 @@ type Ev = { tipo?: string; em?: string; usuario?: string; computador?: string; s
 const TIPOS_EV = ["bloqueio", "offline", "sem_paginas"];
 const curto = (u: string | null) => (u ? u.split("\\").pop()!.trim().toLowerCase() : null);
 // deno-lint-ignore no-explicit-any
-async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown) {
+async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null) {
+  // resumo da pasta de cópias deste servidor (só números: o conteúdo dos documentos nunca sai do servidor)
+  if (maquinaId && copiasInfo && typeof copiasInfo === "object") {
+    const ci = copiasInfo as Record<string, unknown>;
+    await db.from("ativos").update({ copias_info: { arquivos: num(ci.arquivos), bytes: num(ci.bytes), ultima: txt(ci.ultima, 40), erro: txt(ci.erro, 300),
+      pasta: txt(ci.pasta, 200), pdf: num(ci.pdf), outros: num(ci.outros), em: new Date().toISOString() } }).eq("cliente_id", clienteId).eq("maquina_id", maquinaId);
+  }
   const evs = (Array.isArray(eventos) ? eventos : []).slice(0, 2000) as Ev[];
   const linhas = [];
   for (const e of evs) {
@@ -155,8 +161,10 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     }
   }
 
-  const { data: c } = await db.from("clientes").select("cotas_ligadas").eq("id", clienteId).single();
-  if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false };
+  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario").eq("id", clienteId).single();
+  // cópia dos documentos (agente 1.12+): guardada só no servidor, aberta só pelo usuário do Windows do gestor
+  const copias = { ligadas: c?.copias_ligadas === true, dias: c?.copias_dias ?? 15, usuario: c?.copias_usuario ?? null };
+  if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false, copias };
   const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }, { data: pcs, error: e2 }] = await Promise.all([
     db.rpc("cotas_saldo", { c: clienteId }),
     db.from("ativos").select("hostname, setor").eq("cliente_id", clienteId).not("hostname", "is", null).not("setor", "is", null),
@@ -168,7 +176,7 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
   const computadores: Record<string, string> = {};
   for (const a of ats ?? []) computadores[String(a.hostname).split(".")[0].toUpperCase()] = a.setor;
   return {
-    ok: true, gravados, ligadas: true, gerado_em: new Date().toISOString(),
+    ok: true, gravados, ligadas: true, gerado_em: new Date().toISOString(), copias,
     periodo_de: saldo?.[0]?.periodo_de ?? null,
     setores: (saldo ?? []).map((s: { setor: string; limite_pb: number | null; limite_cor: number | null; extra_pb: number; extra_cor: number; usado_pb: number; usado_cor: number }) =>
       ({ setor: s.setor, pb: resto(s.limite_pb, s.extra_pb, s.usado_pb), cor: resto(s.limite_cor, s.extra_cor, s.usado_cor) })),
@@ -187,7 +195,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[] };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[]; copias?: unknown };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -212,7 +220,7 @@ Deno.serve(async (req) => {
   // Auditech: impressões lidas do registro do Windows no servidor de impressão
   if (b.acao === "auditech") return json(await receberAuditech(db, cli.id, au.tokenId, txt(b.maquina, 80) ?? "?", txt(b.maquina_id, 80), b.trabalhos));
   // Cotas por setor: histórico de bloqueios e saldo atual de cada setor para o servidor de impressão
-  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos));
+  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos, txt(b.maquina_id, 80), b.copias));
 
   const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();

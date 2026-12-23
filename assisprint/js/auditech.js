@@ -80,14 +80,14 @@ const Auditech = {
   },
 
   // ---------------------------------------------------------------- aba Auditech
-  // título e as duas partes: Impressões (auditoria) e Cotas por setor (bloqueio no servidor de impressão)
+  // título e as três partes: Impressões (auditoria), Cotas (bloqueio no servidor de impressão) e Cópias (documentos guardados no servidor)
   async tela({ clienteId, alvo } = {}) {
     const cid = clienteId || Est.eu.cliente_id, raiz = alvo || vista();
     const q = new URLSearchParams(location.hash.split('?')[1] || '');
     if (!alvo && q.get('aba') === 'cotas') this.guardar({ sub: 'cotas' });   // link do aviso "cota esgotada"
-    const sub = this.estado().sub === 'cotas' ? 'cotas' : 'impressoes';
+    const sub = ['cotas', 'copias'].includes(this.estado().sub) ? this.estado().sub : 'impressoes';
     raiz.innerHTML = `${alvo ? '' : `<div class="ap-titulo"><div><h1>Auditech</h1><p class="muted">Auditoria de impressões: quem imprimiu, de qual computador e setor, em qual impressora, o nome do documento, as páginas e a data e hora exatas.</p></div></div>`}
-      <div class="au-subabas" id="au-sub"><button type="button" data-sub="impressoes" class="${sub === 'impressoes' ? 'ativo' : ''}">Impressões</button><button type="button" data-sub="cotas" class="${sub === 'cotas' ? 'ativo' : ''}">Cotas</button></div>
+      <div class="au-subabas" id="au-sub"><button type="button" data-sub="impressoes" class="${sub === 'impressoes' ? 'ativo' : ''}">Impressões</button><button type="button" data-sub="cotas" class="${sub === 'cotas' ? 'ativo' : ''}">Cotas</button><button type="button" data-sub="copias" class="${sub === 'copias' ? 'ativo' : ''}">Cópias</button></div>
       <div id="au-corpo"></div>`;
     $$('#au-sub button').forEach(b => b.onclick = () => {
       this.guardar({ sub: b.dataset.sub });
@@ -96,6 +96,7 @@ const Auditech = {
     const corpo = $('#au-corpo');
     try {
       if (sub === 'cotas') await Cotas.tela({ cid, el: corpo, recarregar: () => this.tela({ clienteId, alvo }) });
+      else if (sub === 'copias') await Copias.tela({ cid, el: corpo, recarregar: () => this.tela({ clienteId, alvo }) });
       else await this.impressoes({ clienteId, alvo, cid, el: corpo });
     } catch (e) {   // nunca deixa a aba em branco: mostra o motivo
       console.error(e);
