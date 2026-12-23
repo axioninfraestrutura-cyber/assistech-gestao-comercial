@@ -81,10 +81,9 @@ const Relatorios = {
     const permitido = t => t === 'geral' || tiposDoCliente(cli).includes(t);
     const motivo = t => t === 'impressao' ? 'Só para contratos sem franquia' : t === 'franquia' ? 'Só para contratos com franquia' : '';
 
-    let folha, csv, eqsVis = [], excl = new Set();
+    let folha, csv, eqsVis = [], excl = new Set(), res = {};
     if (tipo === 'geral') {
-      const r = await this.geral(clis, periodoDe, modo === 'mes' ? nomeMes(ano, mes) : null, perDatas);
-      folha = r.html; csv = r.csv;
+      res = await this.geral(clis, periodoDe, modo === 'mes' ? nomeMes(ano, mes) : null, perDatas);
     } else {
       const per = periodoDe(cli);
       const [eqs, porEq, ativosLoc] = await Promise.all([
@@ -96,36 +95,75 @@ const Relatorios = {
       eqsVis = eqs.filter(e => e.ativo || porEq[e.id]?.total);
       excl = new Set(((st.excl || {})[cli.id] || []).filter(id => eqsVis.some(e => e.id === id)));
       const incl = eqsVis.filter(e => !excl.has(e.id));
-      const r = this[tipo](cli, incl, porEq, per, doc, ativosLoc, ordem);
-      folha = r.html; csv = r.csv;
+      res = this[tipo](cli, incl, porEq, per, doc, ativosLoc, ordem);
     }
+    folha = res.html; csv = res.csv;
 
+    // Estúdio: painel de escolhas em etapas (esquerda) e a folha sobre a mesa, com resumo e zoom (direita).
+    // A folha (o modelo do relatório) é a mesma de sempre: só a moldura em volta mudou.
+    const perAtual = tipo === 'geral' ? (modo === 'mes' ? null : perDatas) : periodoDe(cli);
+    const rotuloPer = perAtual ? `${fmtData(perAtual.de)} a ${fmtData(perAtual.ate)}` : `${nomeMes(ano, mes)} · cada empresa no seu dia`;
+    const incluidas = eqsVis.length - excl.size;
+    const passo = (n, titulo, extra = '') => `<div class="rs-passo-tit"><span class="rs-n">${n}</span><b>${titulo}</b>${extra}</div>`;
+    const ICO = {
+      locacao: '<path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2M4 12h16"/>',
+      impressao: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+      franquia: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>',
+      geral: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    };
+    let n = 0;
     vista().innerHTML = `
-      <div class="ap-titulo no-print"><div><h1>Relatórios</h1><p class="muted">${equipe ? 'Escolha o relatório, a empresa, o período e as impressoras. Depois imprima ou salve em PDF.' : 'Escolha o relatório, o período e as impressoras. Depois imprima ou salve em PDF.'}</p></div>
-        <div class="ap-acoes">${exporta ? `<button class="btn" id="rel-csv">⇩ Exportar CSV</button><button class="btn btn-primario" id="rel-imprimir">🖨 Imprimir / Salvar PDF</button>` : ''}</div></div>
-      <div class="card card-pad rel-controles no-print">
-        <div class="ap-seg rel-tipos" id="rel-tipo">${tipos.map(t => `<button type="button" data-tipo="${t}" class="${t === tipo ? 'ativo' : ''}" ${permitido(t) ? '' : `disabled title="${motivo(t)}"`}>
-          <b>${TIPOS_REL[t].nome}</b><small>${permitido(t) ? TIPOS_REL[t].desc : motivo(t)}</small></button>`).join('')}</div>
-        <div class="ap-filtro-campos">
-          ${equipe && tipo !== 'geral' ? `<label class="campo">Empresa<select id="rel-cli">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}${c.modalidade === 'pagina' ? ' · sem franquia' : ' · com franquia'}</option>`).join('')}</select></label>` : ''}
-          <div class="ap-seg ap-seg-mini" id="rel-modo">
-            <button type="button" data-modo="mes" class="${modo === 'mes' ? 'ativo' : ''}"><b>Mês de faturamento</b><small>${tipo === 'geral' ? 'cada empresa no seu dia' : 'fecha todo dia ' + dia}</small></button>
-            <button type="button" data-modo="datas" class="${modo === 'datas' ? 'ativo' : ''}"><b>Escolher datas</b><small>de uma data até outra</small></button>
+      <div class="ap-titulo no-print"><div><h1>Relatórios</h1><p class="muted">${equipe ? 'Monte o relatório em poucos passos: tipo, empresa, período e impressoras. A folha ao lado atualiza na hora.' : 'Monte o relatório em poucos passos: tipo, período e impressoras. A folha ao lado atualiza na hora.'}</p></div></div>
+      <div class="rs-estudio">
+        <aside class="rs-painel no-print">
+          <section class="rs-passo">${passo(++n, 'Relatório')}
+            <div class="rs-tipos" id="rel-tipo">${tipos.map(t => `<button type="button" data-tipo="${t}" class="${t === tipo ? 'ativo' : ''}" ${permitido(t) ? '' : `disabled title="${motivo(t)}"`}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[t]}</svg>
+              <span><b>${TIPOS_REL[t].nome}</b><small>${permitido(t) ? TIPOS_REL[t].desc : motivo(t)}</small></span></button>`).join('')}</div>
+          </section>
+          ${equipe && tipo !== 'geral' ? `<section class="rs-passo">${passo(++n, 'Empresa')}
+            <select id="rel-cli" class="rs-campo">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}${c.modalidade === 'pagina' ? ' · sem franquia' : ' · com franquia'}</option>`).join('')}</select>
+          </section>` : ''}
+          <section class="rs-passo">${passo(++n, 'Período')}
+            <div class="rs-alterna" id="rel-modo">
+              <button type="button" data-modo="mes" class="${modo === 'mes' ? 'ativo' : ''}">Mês de faturamento</button>
+              <button type="button" data-modo="datas" class="${modo === 'datas' ? 'ativo' : ''}">Escolher datas</button>
+            </div>
+            ${modo === 'mes' ? `<label class="campo">Mês${seletorMes('rel-mes', mesSel)}</label>
+              <p class="rs-dica">${tipo === 'geral' ? 'Cada empresa no seu dia de fechamento.' : `Fecha todo dia ${dia}: <b>${rotuloPer}</b>`}</p>`
+              : `<div class="rs-datas"><label class="campo">De<input type="date" id="rel-de" value="${deTxt}" max="${isoDia(hoje)}"></label><label class="campo">Até<input type="date" id="rel-ate" value="${ateTxt}" max="${isoDia(hoje)}"></label></div>
+              <button class="btn btn-sm" id="rel-aplicar">Aplicar datas</button>`}
+          </section>
+          ${tipo !== 'geral' ? `<section class="rs-passo rel-imp">${passo(++n, 'Impressoras', `<span class="rs-cont">${incluidas} de ${eqsVis.length}</span>`)}
+            ${eqsVis.length > 8 ? `<input type="search" class="rs-campo rs-busca" id="rel-busca" placeholder="Procurar impressora, ativo ou setor">` : ''}
+            <div class="rs-lista">${eqsVis.length ? eqsVis.map(e => `<label class="rs-item ${excl.has(e.id) ? '' : 'ativo'}" data-busca="${esc([e.numero_ativo, nomeEquip(e), e.modelo, e.setor, e.serie].filter(Boolean).join(' ').toLowerCase())}">
+              <input type="checkbox" value="${e.id}" ${excl.has(e.id) ? '' : 'checked'}>
+              <span><b>${esc(nomeEquip(e))}</b><small>${[e.numero_ativo ? 'Ativo ' + esc(e.numero_ativo) : '', e.setor ? esc(e.setor) : '', e.serie ? 'Série ' + esc(e.serie) : ''].filter(Boolean).join(' · ') || 'Sem ativo nem setor'}</small></span></label>`).join('') : '<p class="rs-dica">Nenhuma impressora neste contrato.</p>'}</div>
+            ${excl.size ? `<button type="button" class="btn btn-sm" id="rel-todas">Marcar todas</button>` : ''}
+          </section>` : ''}
+          ${(equipe && tipo !== 'geral') || tipo === 'locacao' ? `<section class="rs-passo">${passo(++n, 'Detalhes')}
+            <div class="rs-datas">
+            ${equipe && tipo !== 'geral' ? `<label class="campo">Nº do documento<input id="rel-doc" value="${esc(doc.numero)}" placeholder="opcional"></label>` : ''}
+            ${equipe && tipo === 'locacao' ? `<label class="campo">Vencimento<input type="date" id="rel-venc" value="${esc(doc.venc)}"></label>` : ''}
+            </div>
+            ${tipo === 'locacao' ? `<label class="campo">Ordem dos itens<select id="rel-ordem"><option value="tipo" ${ordem === 'tipo' ? 'selected' : ''}>Por tipo (monitor, desktop, notebook…)</option><option value="ativo" ${ordem === 'ativo' ? 'selected' : ''}>Por nº do ativo</option></select></label>` : ''}
+          </section>` : ''}
+          ${exporta ? `<div class="rs-acoes"><button class="btn btn-primario" id="rel-imprimir">🖨 Imprimir / Salvar PDF</button><button class="btn" id="rel-csv">⇩ Exportar CSV</button></div>` : ''}
+        </aside>
+        <section class="rs-mesa">
+          <div class="rs-barra no-print">
+            <div class="rs-resumo">
+              <div><span>${TIPOS_REL[tipo].nome}</span><b>${rotuloPer}</b></div>
+              <div><span>${res.rotuloQtd === 'empresas' ? 'Empresas' : res.rotuloQtd === 'itens em locação' ? 'Itens em locação' : 'Impressoras'}</span><b>${fmtNum(res.qtd || 0)}</b></div>
+              <div class="rs-total"><span>Total do relatório</span><b>${moedaRel(res.total)}</b></div>
+            </div>
+            <div class="rs-zoom" id="rel-zoom" title="Tamanho da folha na tela (não muda a impressão)">
+              <button type="button" data-z="-" aria-label="Diminuir">−</button><span>100%</span><button type="button" data-z="+" aria-label="Aumentar">+</button><button type="button" data-z="auto" class="rs-ajustar" title="Caber a folha inteira na tela">Ajustar</button>
+            </div>
           </div>
-          ${modo === 'mes' ? `<label class="campo">Mês${seletorMes('rel-mes', mesSel)}</label>${tipo !== 'geral' ? `<span class="muted small">${fmtData(periodoDe(cli).de)} a ${fmtData(periodoDe(cli).ate)}</span>` : ''}`
-            : `<label class="campo">De<input type="date" id="rel-de" value="${deTxt}" max="${isoDia(hoje)}"></label><label class="campo">Até<input type="date" id="rel-ate" value="${ateTxt}" max="${isoDia(hoje)}"></label><button class="btn" id="rel-aplicar">Aplicar datas</button>`}
-          ${equipe && tipo !== 'geral' ? `<label class="campo">Nº do documento<input id="rel-doc" value="${esc(doc.numero)}" placeholder="opcional" size="10"></label>` : ''}
-          ${equipe && tipo === 'locacao' ? `<label class="campo">Vencimento<input type="date" id="rel-venc" value="${esc(doc.venc)}"></label>` : ''}
-          ${tipo === 'locacao' ? `<label class="campo">Ordem<select id="rel-ordem"><option value="tipo" ${ordem === 'tipo' ? 'selected' : ''}>Por tipo (monitor, desktop, notebook…)</option><option value="ativo" ${ordem === 'ativo' ? 'selected' : ''}>Por nº do ativo</option></select></label>` : ''}
-        </div>
-        ${tipo !== 'geral' ? `<div class="rel-imp">
-          <div class="ap-sel-topo"><b>Impressoras no relatório</b><span class="small muted">Desmarque para tirar uma impressora do relatório.</span></div>
-          <div class="ap-chips">${eqsVis.length ? eqsVis.map(e => `<label class="ap-chip ${excl.has(e.id) ? '' : 'ativo'}"><input type="checkbox" value="${e.id}" ${excl.has(e.id) ? '' : 'checked'}>
-            ${e.numero_ativo ? `<b>${esc(e.numero_ativo)}</b> · ` : ''}${esc(nomeEquip(e))}${e.setor ? ` <span class="muted">· ${esc(e.setor)}</span>` : ''}</label>`).join('') : '<span class="muted small">Nenhuma impressora neste contrato.</span>'}
-            ${excl.size ? `<button type="button" class="btn btn-sm" id="rel-todas">Marcar todas</button>` : ''}</div>
-        </div>` : ''}
-      </div>
-      <div class="rel-folha" id="rel-folha">${folha}</div>`;
+          <div class="rs-papel"><div class="rel-folha" id="rel-folha">${folha}</div></div>
+        </section>
+      </div>`;
 
     $$('#rel-tipo button').forEach(b => b.onclick = () => this.mudar({ tipo: b.dataset.tipo }));
     $$('#rel-modo button').forEach(b => b.onclick = () => this.mudar({ modo: b.dataset.modo }));
@@ -142,6 +180,26 @@ const Relatorios = {
       gravarExcl([...s]);
     });
     if ($('#rel-todas')) $('#rel-todas').onclick = () => gravarExcl([]);
+    if ($('#rel-busca')) $('#rel-busca').oninput = ev => { const q = ev.target.value.trim().toLowerCase(); $$('.rs-item').forEach(l => l.hidden = !!q && !l.dataset.busca.includes(q)); };
+    // zoom: "ajustar" (padrão) cabe a folha inteira na mesa, sempre com a largura do papel; − e + fixam um tamanho
+    const PASSOS = [50, 60, 75, 90, 100, 115, 130], folhaEl = $('#rel-folha'), papelEl = $('.rs-papel');
+    let zoomAtual = PASSOS.includes(st.zoom) ? st.zoom : null;
+    const aplicarZoom = () => {
+      if (!folhaEl.isConnected) { window.removeEventListener('resize', aplicarZoom); return; }
+      const z = zoomAtual ?? Math.max(30, Math.min(100, Math.floor((papelEl.clientWidth - 44) / 920 * 100)));
+      folhaEl.style.setProperty('--rs-zoom', z / 100);
+      $('#rel-zoom span').textContent = z + '%';
+      $('#rel-zoom [data-z="auto"]').classList.toggle('ativo', zoomAtual === null);
+    };
+    $$('#rel-zoom button').forEach(b => b.onclick = () => {
+      const atual = zoomAtual ?? parseInt($('#rel-zoom span').textContent, 10);
+      if (b.dataset.z === 'auto') zoomAtual = null;
+      else { const prox = b.dataset.z === '+' ? PASSOS.find(p => p > atual) : [...PASSOS].reverse().find(p => p < atual); if (!prox) return; zoomAtual = prox; }
+      sessionStorage.setItem('ap_rel', JSON.stringify({ ...this.estado(), zoom: zoomAtual }));
+      aplicarZoom();
+    });
+    window.addEventListener('resize', aplicarZoom);
+    aplicarZoom();
     if ($('#rel-imprimir')) $('#rel-imprimir').onclick = () => window.print();
     if ($('#rel-csv')) $('#rel-csv').onclick = () => baixarCSV(csv.nome, csv.linhas);
   },
@@ -238,7 +296,7 @@ const Relatorios = {
       <div class="rf-total-linha">VALOR TOTAL DA LOCAÇÃO: <b>${moedaRel(total)}</b></div>
       <div class="rf-total">Total: <b>${moedaRel(total)}</b></div>
       ${this.rodape(doc, 'Este recibo foi emitido com respaldo na Lei nº 1.008/2006 - Locação de Bens Móveis - Em virtude da não incidência de ISS/QN, conforme Decreto 0043 de 04.03.2009.')}`;
-    return { html, csv: { nome: `locacao-${slug(c.nome)}-${isoDia(per.de)}.csv`,
+    return { html, total, qtd: bens, rotuloQtd: 'itens em locação', csv: { nome: `locacao-${slug(c.nome)}-${isoDia(per.de)}.csv`,
       linhas: itens.map((i, n) => ({ Item: n + 1, Tipo: ROTULO[i.tipo] || '—', 'Descrição': i.desc, Qtde: i.qtd, Valor: i.valor.toFixed(2), SubTotal: (i.qtd * i.valor).toFixed(2) })) } };
   },
 
@@ -254,7 +312,7 @@ const Relatorios = {
       ${fixoContrato ? `<div class="rf-linha"><b>Valor fixo do contrato</b><span>${moedaRel(fixoContrato)}</span></div><div class="rf-total-linha">TOTAL DE CUSTOS FIXOS DO CONTRATO: <b>${moedaRel(fixoContrato)}</b></div>` : ''}
       <div class="rf-total">Total: <b>${moedaRel(total)}</b></div>
       ${this.rodape(doc, TEXTO_ISS)}`;
-    return { html, csv: { nome: `impressao-${slug(c.nome)}-${isoDia(per.de)}.csv`, linhas: blocos.map(b => linhaCSVImp(b, per)) } };
+    return { html, total, qtd: eqs.length, rotuloQtd: 'impressoras', csv: { nome: `impressao-${slug(c.nome)}-${isoDia(per.de)}.csv`, linhas: blocos.map(b => linhaCSVImp(b, per)) } };
   },
 
   // ---------- 3. Franquia ----------
@@ -286,7 +344,7 @@ const Relatorios = {
     linhas.push({ Ativo: '', Impressora: 'FRANQUIA P&B', 'Páginas P&B': fat.poolPb, 'Custo das páginas': (Number(c.franquia_pb || 0) * Number(c.valor_franquia_pb || 0) + fat.excPb * Number(c.valor_excedente_pb || 0)).toFixed(2) });
     if (temCor) linhas.push({ Ativo: '', Impressora: 'FRANQUIA COLORIDA', 'Páginas cor': fat.poolCor, 'Custo das páginas': (Number(c.franquia_cor || 0) * Number(c.valor_franquia_cor || 0) + fat.excCor * Number(c.valor_excedente_cor || 0)).toFixed(2) });
     linhas.push({ Ativo: '', Impressora: 'TOTAL', 'Custo total': fat.total.toFixed(2) });
-    return { html, csv: { nome: `franquia-${slug(c.nome)}-${isoDia(per.de)}.csv`, linhas } };
+    return { html, total: fat.total, qtd: eqs.length, rotuloQtd: 'impressoras', csv: { nome: `franquia-${slug(c.nome)}-${isoDia(per.de)}.csv`, linhas } };
   },
 
   // ---------- 4. Geral: todas as empresas (administrador) ----------
@@ -314,7 +372,7 @@ const Relatorios = {
     setTimeout(() => $$('#rel-folha [data-cli]').forEach(tr => tr.onclick = () => {
       const c = clis.find(x => x.id === +tr.dataset.cli); this.mudar({ cli: c.id, tipo: c.modalidade === 'pagina' ? 'impressao' : 'franquia', mes: null });
     }));
-    return { html, csv: { nome: `relatorio-geral-${isoDia(perDatas.de)}.csv`, linhas: linhas.map(l => ({ Empresa: l.c.nome, CNPJ: fmtCnpj(l.c.cnpj), 'Cobrança': l.c.modalidade === 'pagina' ? 'Por página' : 'Franquia',
+    return { html, total: t.total, qtd: linhas.length, rotuloQtd: 'empresas', csv: { nome: `relatorio-geral-${isoDia(perDatas.de)}.csv`, linhas: linhas.map(l => ({ Empresa: l.c.nome, CNPJ: fmtCnpj(l.c.cnpj), 'Cobrança': l.c.modalidade === 'pagina' ? 'Por página' : 'Franquia',
       'Início': fmtData(l.p.de), 'Fim': fmtData(l.p.ate), Impressoras: l.n, 'Páginas P&B': l.pb, 'Páginas cor': l.cor, 'Locação': l.locacao.toFixed(2), 'Impressão': l.impressao.toFixed(2), Total: l.total.toFixed(2) })) } };
   },
 };
