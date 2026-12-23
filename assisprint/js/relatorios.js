@@ -81,7 +81,7 @@ const Relatorios = {
     const permitido = t => t === 'geral' || tiposDoCliente(cli).includes(t);
     const motivo = t => t === 'impressao' ? 'Só para contratos sem franquia' : t === 'franquia' ? 'Só para contratos com franquia' : '';
 
-    let folha, csv, eqsVis = [], excl = new Set(), res = {};
+    let folha, csv, eqsVis = [], excl = new Set(), res = {}, semValor = 0;
     if (tipo === 'geral') {
       res = await this.geral(clis, periodoDe, modo === 'mes' ? nomeMes(ano, mes) : null, perDatas);
     } else {
@@ -95,6 +95,7 @@ const Relatorios = {
       eqsVis = eqs.filter(e => e.ativo || porEq[e.id]?.total);
       excl = new Set(((st.excl || {})[cli.id] || []).filter(id => eqsVis.some(e => e.id === id)));
       const incl = eqsVis.filter(e => !excl.has(e.id));
+      semValor = tipo === 'locacao' ? incl.filter(e => e.ativo !== false && !Number(e.valor_mensal)).length : 0;
       res = this[tipo](cli, incl, porEq, per, doc, ativosLoc, ordem);
     }
     folha = res.html; csv = res.csv;
@@ -140,6 +141,7 @@ const Relatorios = {
               <input type="checkbox" value="${e.id}" ${excl.has(e.id) ? '' : 'checked'}>
               <span><b>${esc(nomeEquip(e))}</b><small>${[e.numero_ativo ? 'Ativo ' + esc(e.numero_ativo) : '', e.setor ? esc(e.setor) : '', e.serie ? 'Série ' + esc(e.serie) : ''].filter(Boolean).join(' · ') || 'Sem ativo nem setor'}</small></span></label>`).join('') : '<p class="rs-dica">Nenhuma impressora neste contrato.</p>'}</div>
             ${excl.size ? `<button type="button" class="btn btn-sm" id="rel-todas">Marcar todas</button>` : ''}
+            ${semValor ? `<p class="rs-aviso">${semValor} impressora${semValor > 1 ? 's' : ''} sem valor de locação: entra${semValor > 1 ? 'm' : ''} na nota com R$ 0,00. ${equipe ? 'Informe o valor mensal em ✎ Editar impressora.' : 'Fale com a Assistech para conferir o valor.'}</p>` : ''}
           </section>` : ''}
           ${(equipe && tipo !== 'geral') || tipo === 'locacao' ? `<section class="rs-passo">${passo(++n, 'Detalhes')}
             <div class="rs-datas">
@@ -186,7 +188,7 @@ const Relatorios = {
     let zoomAtual = PASSOS.includes(st.zoom) ? st.zoom : null;
     const aplicarZoom = () => {
       if (!folhaEl.isConnected) { window.removeEventListener('resize', aplicarZoom); return; }
-      const z = zoomAtual ?? Math.max(30, Math.min(100, Math.floor((papelEl.clientWidth - 44) / 920 * 100)));
+      const z = zoomAtual ?? Math.max(30, Math.min(125, Math.floor((papelEl.clientWidth - 44) / 920 * 100)));
       folhaEl.style.setProperty('--rs-zoom', z / 100);
       $('#rel-zoom span').textContent = z + '%';
       $('#rel-zoom [data-z="auto"]').classList.toggle('ativo', zoomAtual === null);
@@ -272,10 +274,11 @@ const Relatorios = {
             (nums.length ? ` · Ativo${nums.length > 1 ? 's' : ''} ${nums.join(', ')}` : '') });
       }
     };
-    agrupar(eqs.filter(e => e.ativo !== false && Number(e.valor_mensal)),
-      () => 'impressora', e => e.modelo || nomeEquip(e), e => Number(e.valor_mensal), e => e.serie, e => e.numero_ativo);
-    agrupar(ativos.filter(a => a.vinculo === 'locacao' && Number(a.valor_locacao) && a.situacao !== 'devolvido'),
-      a => a.tipo, a => nomeAtivo(a), a => Number(a.valor_locacao), a => a.serie, a => a.patrimonio);
+    // todas as impressoras ativas entram (a nota de locação lista todos os equipamentos); sem valor mensal entram com R$ 0,00
+    agrupar(eqs.filter(e => e.ativo !== false),
+      () => 'impressora', e => e.modelo || nomeEquip(e), e => Number(e.valor_mensal || 0), e => e.serie, e => e.numero_ativo);
+    agrupar(ativos.filter(a => a.vinculo === 'locacao' && a.situacao !== 'devolvido'),
+      a => a.tipo, a => nomeAtivo(a), a => Number(a.valor_locacao || 0), a => a.serie, a => a.patrimonio);
 
     const chaveAtivo = s => { const m = String(s || '').match(/\d+/); return m ? +m[0] : Number.MAX_SAFE_INTEGER; };
     itens.sort((a, b) => ordem === 'ativo'

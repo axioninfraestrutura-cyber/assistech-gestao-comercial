@@ -161,7 +161,10 @@ tr.inativo { opacity: .5; }
 .ap-sel-resumo b { color: var(--texto); }
 
 /* ===== Relatórios: estúdio (painel em etapas + folha sobre a mesa). A folha (.rel-folha / .rf-*) é o modelo e não muda. ===== */
-.rs-estudio { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 18px; align-items: start; }
+/* a tela de relatórios usa a largura do monitor (até 1880px): painel proporcional e folha no maior tamanho que couber */
+.ap-vista:has(.rs-estudio) { max-width: 1880px; }
+.rs-estudio { display: grid; grid-template-columns: clamp(290px, 21vw, 380px) minmax(0, 1fr); gap: clamp(14px, 1.2vw, 24px); align-items: start; }
+.rs-aviso { margin: 0; font-size: 12px; line-height: 1.4; padding: 8px 10px; border-radius: 9px; background: var(--amarelo-claro, #FFF4D6); color: var(--texto); border: 1px solid color-mix(in srgb, var(--amarelo, #E8A100) 40%, transparent); }
 @media (max-width: 1000px) { .rs-estudio { grid-template-columns: 1fr; } }
 .rs-painel { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow-y: auto; display: flex; flex-direction: column;
   background: var(--superficie); border: 1px solid var(--borda); border-radius: 16px; box-shadow: var(--sombra); }
