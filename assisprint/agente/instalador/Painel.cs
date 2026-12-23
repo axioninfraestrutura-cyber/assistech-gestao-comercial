@@ -167,6 +167,9 @@ static class App
         try { return Process.Start(p); }
         catch (System.ComponentModel.Win32Exception e) { if (e.NativeErrorCode == 1223) return null; throw; }   // 1223: o usuário cancelou o UAC
     }
+    // a pasta do programa só abre para administradores: o Windows nem deixa o usuário comum pedir o .exe com "runas"
+    // (Acesso negado). O cmd elevado é quem abre o AssisPrint-Agente.exe, e o código de saída dele volta pelo cmd.
+    public static Process AdminAgente(string args) { return Admin("cmd.exe", "/d /s /c \"\"" + ExeAgente + "\" " + args + "\""); }
     public static bool ColetarAgora(IWin32Window dono, bool atualizar)
     {
         string cmd = (atualizar ? "del /q \"" + Path.Combine(PastaAgente, "atualizacao.json") + "\" & " : "") + "schtasks /Run /TN \"" + TAREFA + "\"";
@@ -558,7 +561,7 @@ class Painel : Form
         string args = "/configurar /computador " + (ckInv.Checked ? "sim" : "nao") + " /impressoras " + (ckImp.Checked ? "sim" : "nao") + " /auditech " + (ckAud.Checked ? "sim" : "nao");
         try
         {
-            Process p = App.Admin(App.ExeAgente, args);
+            Process p = App.AdminAgente(args);
             if (p == null) return;
             UseWaitCursor = true; p.WaitForExit(30000); UseWaitCursor = false;
             if (p.HasExited && p.ExitCode == 0) { aguardandoColeta = true; coletaPedida = DateTime.Now; Aviso("Opções salvas. O agente está coletando de novo com as novas opções (cerca de 1 minuto)."); }
@@ -716,7 +719,7 @@ class Painel : Form
     void PedidoImpressora(string args, string msg, Action<bool> fim)
     {
         Process p;
-        try { p = App.Admin(App.ExeAgente, args); }
+        try { p = App.AdminAgente(args); }
         catch (Exception e) { MessageBox.Show(this, "Não consegui pedir a instalação: " + e.Message, App.TITULO, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (p == null) return;
         ocupadoImp = true; UseWaitCursor = true; Aviso(msg); Mostrar(pagina);
