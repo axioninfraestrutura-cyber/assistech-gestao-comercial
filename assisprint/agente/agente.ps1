@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.15.1'
+$VERSAO = '1.16.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -920,29 +920,110 @@ function Abrir-Pacote([byte[]]$cifra) {
   $claro = $aes.CreateDecryptor().TransformFinalBlock($cifra, 16, $cifra.Length - 16)
   return [Text.Encoding]::UTF8.GetString($claro).TrimStart([char]0xFEFF)
 }
-function Verificar-Atualizacao {
-  if (-not $AP_CHAVE) { return }
+# ---- progresso da atualização (o app mostra numa barra quando o técnico clica em "Atualizar agora") ----
+$script:mostrarProgresso = $false; $script:versaoNova = $null
+function Progresso([int]$pct, [string]$texto, [string]$estado = 'andando') {
+  if (-not $script:mostrarProgresso) { return }
+  if ($script:progressoErro) { return }   # o erro fica na tela até o fim
+  if ($estado -eq 'erro') { $script:progressoErro = $true }
+  try {
+    $pp = Join-Path $env:ProgramData 'AssisPrint-Painel'
+    if (-not (Test-Path $pp)) { New-Item -ItemType Directory -Path $pp -Force | Out-Null }
+    $o = [ordered]@{ pct = $pct; texto = $texto; estado = $estado; de = $VERSAO; versao = $script:versaoNova; em = (Get-Date).ToString('o') }
+    [IO.File]::WriteAllText((Join-Path $pp 'atualizando.json'), ($o | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+  } catch { }
+}
+
+# ---- o app (AssisPrint.exe) e o programa (AssisPrint-Agente.exe) vêm dentro do pacote assinado ----
+# O publicar-atualizacao.ps1 junta os dois ao fim do código, num comentário "<# AP-ARQUIVOS nome|sha256|base64 #>".
+# Arquivo em uso: o Windows deixa renomear, então o antigo vira "*.antigo-N" (apagado na coleta seguinte) e o novo
+# entra no lugar. O app aberto percebe a versão nova e se reabre sozinho.
+function Arquivos-Do-Pacote([string]$codigo) {
+  $l = @{}
+  $i = $codigo.IndexOf('<# AP-ARQUIVOS'); if ($i -lt 0) { return $l }
+  $f = $codigo.IndexOf('#>', $i); if ($f -lt 0) { return $l }
+  foreach ($linha in ($codigo.Substring($i, $f - $i) -split "`n")) {
+    $p = $linha.Trim().Split('|'); if ($p.Count -eq 3 -and $p[0] -match '^[\w.-]+\.exe$') { $l[$p[0]] = @{ sha = $p[1]; dados = $p[2] } }
+  }
+  return $l
+}
+function Codigo-Instalado {
+  $p = Get-Content -Raw -Encoding UTF8 (Join-Path $PASTA 'agente.dat') | ConvertFrom-Json
+  return Abrir-Pacote ([Convert]::FromBase64String([string]$p.dados))
+}
+function Versao-Arquivo([string]$p) { try { return [version](Get-Item $p -ErrorAction Stop).VersionInfo.FileVersion } catch { return $null } }
+function Atualizar-Programas([string]$codigo, [string]$versao) {
+  if (-not $AP_CHAVE -or -not (Test-Path (Join-Path $PASTA 'AssisPrint-Agente.exe'))) { return }
+  foreach ($velho in @(Get-ChildItem $PASTA -Recurse -Filter '*.antigo-*' -ErrorAction SilentlyContinue)) { Remove-Item $velho.FullName -Force -ErrorAction SilentlyContinue }
+  $alvo = [version]"$versao.0"
+  $lista = @(
+    @{ nome = 'AssisPrint-Agente.exe'; destino = (Join-Path $PASTA 'AssisPrint-Agente.exe'); texto = 'o programa do agente' },
+    @{ nome = 'AssisPrint.exe'; destino = (Join-Path $PASTA 'Painel\AssisPrint.exe'); texto = 'o app AssisPrint Agente' })
+  $faltam = @($lista | Where-Object { $v = Versao-Arquivo $_.destino; -not $v -or $v -lt $alvo })
+  if (-not $faltam.Count) { return }
+  if (-not $codigo) { $codigo = Codigo-Instalado }
+  $arqs = Arquivos-Do-Pacote $codigo
+  $feitos = 0
+  foreach ($p in $faltam) {
+    $a = $arqs[$p.nome]; if (-not $a) { continue }   # pacote sem os programas (até a 1.15.1)
+    Progresso (60 + 15 * $feitos) "Atualizando $($p.texto)"
+    $b = [Convert]::FromBase64String($a.dados)
+    $sha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | ForEach-Object { $_.ToString('x2') })
+    if ($sha -ne $a.sha) { Escrever-Log "Atualização: $($p.nome) não confere no pacote; mantido o atual"; continue }
+    $dir = Split-Path $p.destino -Parent; $novoApp = -not (Test-Path $p.destino)
+    if (-not (Test-Path $dir)) {
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      # a pasta do programa é só de administradores; a do app abre para todos (ele só lê o resumo das coletas)
+      $ErrorActionPreference = 'Continue'; try { & icacls.exe $dir /grant '*S-1-5-32-545:(OI)(CI)RX' 2>$null | Out-Null } catch { } finally { $ErrorActionPreference = 'Stop' }
+    }
+    $tmp = "$($p.destino).novo"
+    [IO.File]::WriteAllBytes($tmp, $b)
+    $antigo = $null
+    if (Test-Path $p.destino) { $antigo = "$(Split-Path $p.destino -Leaf).antigo-$((Get-Date).Ticks)"; Rename-Item $p.destino $antigo -Force }
+    try { Move-Item $tmp $p.destino -Force }
+    catch { if ($antigo) { Rename-Item (Join-Path $dir $antigo) (Split-Path $p.destino -Leaf) -Force }; throw }
+    $feitos++
+    Escrever-Log "Atualização: $($p.nome) passou para a versão $versao"
+    if ($novoApp -and $p.nome -eq 'AssisPrint.exe') {
+      # instalação antiga, sem o app: cria o atalho no menu Iniciar (aparece na pesquisa do Windows)
+      try {
+        $sh = New-Object -ComObject WScript.Shell
+        $lnk = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'AssisPrint Agente.lnk'))
+        $lnk.TargetPath = $p.destino; $lnk.WorkingDirectory = $dir; $lnk.IconLocation = "$($p.destino),0"; $lnk.Description = 'Veja se o agente do AssisPrint está rodando e enviando'; $lnk.Save()
+      } catch { }
+    }
+  }
+  if ($feitos) { try { Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AssisPrintAgente' -Name DisplayVersion -Value $versao -ErrorAction Stop } catch { } }
+}
+
+function Verificar-Atualizacao([switch]$Agora) {
+  # devolve $true quando instalou uma versão nova
+  if (-not $AP_CHAVE) { Progresso 100 'Esta instalação não se atualiza sozinha: rode o instalador novo do agente.' 'erro'; return $false }
   $arqEst = Join-Path $DADOS 'atualizacao.json'
   $est = $null; if (Test-Path $arqEst) { try { $est = Get-Content -Raw $arqEst | ConvertFrom-Json } catch { } }
-  if ($est -and $est.conferido_em) { try { if (((Get-Date) - [datetime]$est.conferido_em).TotalMinutes -lt 55) { return } } catch { } }
+  if (-not $Agora -and $est -and $est.conferido_em) { try { if (((Get-Date) - [datetime]$est.conferido_em).TotalMinutes -lt 55) { return $false } } catch { } }
+  Progresso 10 'Perguntando ao AssisPrint se há versão nova'
   [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o') } | ConvertTo-Json))
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $corpo = @{ acao = 'consultar'; versao = $VERSAO; maquina_id = (Id-Maquina) } | ConvertTo-Json -Compress
   $r = Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/agente-pacote') -TimeoutSec 60 `
     -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
   [IO.File]::WriteAllText($arqEst, (@{ conferido_em = (Get-Date).ToString('o'); versao_publicada = $(if ($r.versao) { [string]$r.versao } else { $VERSAO }) } | ConvertTo-Json))
-  if ($r.nada -or -not $r.versao -or [version]$r.versao -le [version]$VERSAO) { return }
+  if ($r.nada -or -not $r.versao -or [version]$r.versao -le [version]$VERSAO) { return $false }
+  $script:versaoNova = [string]$r.versao
+  Progresso 30 "Versão $($r.versao) recebida: conferindo a assinatura da Assistech"
   $dados = [Convert]::FromBase64String($r.dados)
   $sha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($dados) | ForEach-Object { $_.ToString('x2') })
-  if ($sha -ne $r.sha256) { Escrever-Log "Atualização $($r.versao) recusada: pacote corrompido"; return }
+  if ($sha -ne $r.sha256) { Escrever-Log "Atualização $($r.versao) recusada: pacote corrompido"; Progresso 100 'O pacote veio corrompido. Tente de novo.' 'erro'; return $false }
   $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider; $rsa.FromXmlString($CHAVE_PUBLICA)
   $manifesto = [Text.Encoding]::UTF8.GetBytes("AssisPrint-Agente|$($r.versao)|$($r.percentual)|$($r.sha256)")
-  if (-not $rsa.VerifyData($manifesto, 'SHA256', [Convert]::FromBase64String($r.assinatura))) { Escrever-Log "Atualização $($r.versao) recusada: assinatura inválida"; return }
+  if (-not $rsa.VerifyData($manifesto, 'SHA256', [Convert]::FromBase64String($r.assinatura))) { Escrever-Log "Atualização $($r.versao) recusada: assinatura inválida"; Progresso 100 'A versão recebida não tem a assinatura da Assistech: recusada.' 'erro'; return $false }
   $codigo = Abrir-Pacote $dados
   # a versão escrita dentro do pacote assinado tem que ser a anunciada (impede voltar para uma versão antiga)
-  if ($codigo -notmatch ("\`$VERSAO = '" + [regex]::Escape([string]$r.versao) + "'")) { Escrever-Log "Atualização $($r.versao) recusada: versão não confere"; return }
+  if ($codigo -notmatch ("\`$VERSAO = '" + [regex]::Escape([string]$r.versao) + "'")) { Escrever-Log "Atualização $($r.versao) recusada: versão não confere"; Progresso 100 'A versão recebida não confere: recusada.' 'erro'; return $false }
   $erros = $null; [void][Management.Automation.Language.Parser]::ParseInput($codigo, [ref]$null, [ref]$erros)
-  if ($erros.Count) { Escrever-Log "Atualização $($r.versao) recusada: código com erro"; return }
+  if ($erros.Count) { Escrever-Log "Atualização $($r.versao) recusada: código com erro"; Progresso 100 'A versão recebida tem erro: recusada.' 'erro'; return $false }
+  Progresso 45 "Instalando o agente $($r.versao)"
   $atual = Join-Path $PASTA 'agente.dat'; $novo = Join-Path $PASTA 'agente.novo.dat'
   # guarda o pacote com a assinatura: o AssisPrint-Agente.exe confere tudo de novo a cada execução
   $pacote = [ordered]@{ versao = [string]$r.versao; percentual = [int]$r.percentual; sha256 = [string]$r.sha256; dados = [string]$r.dados; assinatura = [string]$r.assinatura }
@@ -950,6 +1031,9 @@ function Verificar-Atualizacao {
   if (Test-Path $atual) { Copy-Item $atual (Join-Path $PASTA 'agente.anterior.dat') -Force }
   Move-Item $novo $atual -Force
   Escrever-Log "Agente atualizado de $VERSAO para $($r.versao). A nova versão roda na próxima coleta."
+  # o app e o programa vêm no mesmo pacote: trocados agora
+  try { Atualizar-Programas $codigo ([string]$r.versao) } catch { Escrever-Log "Atualização: não consegui trocar o app ou o programa ($($_.Exception.Message)); tento na próxima coleta" }
+  return $true
 }
 
 # ============================== Auditech (auditoria de impressões) ==============================
@@ -1664,6 +1748,7 @@ function Gravar-Painel([string]$erroGeral) {
       formato = 1; gerado_em = (Iso $fim); versao = $VERSAO
       versao_publicada = $(if ($atu) { $atu.versao_publicada } else { $null }); atualizacao_conferida = $(if ($atu) { $atu.conferido_em } else { $null })
       programa_versao = $(try { (Get-Item (Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'AssisPrint\AssisPrint-Agente.exe') -ErrorAction Stop).VersionInfo.FileVersion } catch { $null })
+      painel_versao = $($pv = Versao-Arquivo (Join-Path $PASTA 'Painel\AssisPrint.exe'); if ($pv) { [string]$pv } else { $null })
       instalado_em = $(if ($reg -and $reg.InstallDate -match '^\d{8}$') { "$($reg.InstallDate.Substring(0,4))-$($reg.InstallDate.Substring(4,2))-$($reg.InstallDate.Substring(6,2))" } else { $null })
       cliente = $(if ($cfg) { $cfg.cliente } else { $null }); servidor = $(if ($cfg -and $cfg.url) { $cfg.url.TrimEnd('/') } else { $null })
       computador = [ordered]@{ nome = $env:COMPUTERNAME; usuario = $usuario; ips = $ips; windows = $(if ($os) { (("$($os.Caption) " + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion).Trim() -replace '^Microsoft ', '') } else { $null })
@@ -1694,6 +1779,22 @@ try {
   if (-not $script:cfg.comunidade) { $script:cfg | Add-Member comunidade 'public' -Force }
 } catch { Escrever-Log "ERRO: $($_.Exception.Message)"; if ($Testar) { throw }; Gravar-Painel $_.Exception.Message; exit 1 }
 $falhou = $false
+
+# 0) "Atualizar agora" pedido pelo app (com administrador): atualiza antes de coletar e mostra o progresso numa barra
+$PEDIDO = Join-Path $DADOS 'atualizar-agora'; $pedidoFeito = $false
+if (-not $Testar -and (Test-Path $PEDIDO)) {
+  Remove-Item $PEDIDO -Force -ErrorAction SilentlyContinue
+  $script:mostrarProgresso = $true; $pedidoFeito = $true
+  Iniciar-Etapa 'atualizacao' 'Atualização do agente'
+  try {
+    Progresso 5 'Começando a atualização'
+    $novo = Verificar-Atualizacao -Agora
+    if (-not $novo) { Progresso 60 'Conferindo o app e o programa'; Atualizar-Programas $null $VERSAO }
+    $msg = if ($novo) { "Versão $($script:versaoNova) instalada. Ela passa a coletar na próxima rodada (até 15 minutos)." } else { "Tudo em dia: versão $VERSAO, a mais nova." }
+    Progresso 100 $msg 'ok'
+    Fechar-Etapa $(if ($script:progressoErro) { 'aviso' } else { 'ok' }) $msg
+  } catch { Escrever-Log "Atualização: $($_.Exception.Message)"; Progresso 100 "Não deu certo: $($_.Exception.Message)" 'erro'; Fechar-Etapa 'aviso' "Não atualizou: $($_.Exception.Message)" }
+}
 
 # 1) Impressoras da rede (só no computador escolhido para isso; nos demais, "impressoras": false no config.json)
 if ($script:cfg.impressoras -ne $false) {
@@ -1780,14 +1881,14 @@ if (-not $Testar) {
 }
 
 # 4) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
-if (-not $Testar -and $script:cfg.atualizacao -ne $false) {
+if (-not $Testar -and -not $pedidoFeito -and $script:cfg.atualizacao -ne $false) {
   Iniciar-Etapa 'atualizacao' 'Atualização do agente'
   try {
-    Verificar-Atualizacao
+    if (-not (Verificar-Atualizacao)) { try { Atualizar-Programas $null $VERSAO } catch { Escrever-Log "Atualização: não consegui trocar o app ou o programa ($($_.Exception.Message))" } }
     $a = Ler-JsonSeguro (Join-Path $DADOS 'atualizacao.json')
     $pub = if ($a) { [string]$a.versao_publicada } else { '' }
     Fechar-Etapa 'ok' $(if (-not $script:etapa.linhas.Count) { if ($pub -and [version]$pub -gt [version]$VERSAO) { "Versão $pub disponível: instala na próxima conferência" } else { "Versão $VERSAO em dia (confere a cada hora)" } })
   } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))"; Fechar-Etapa 'aviso' "Não conferiu: $($_.Exception.Message)" }
-} elseif (-not $Testar) { Etapa-Desligada 'atualizacao' 'Atualização do agente' 'Atualização automática desligada' }
+} elseif (-not $Testar -and -not $pedidoFeito) { Etapa-Desligada 'atualizacao' 'Atualização do agente' 'Atualização automática desligada' }
 if (-not $Testar) { Gravar-Painel $null }
 if ($falhou) { exit 1 }

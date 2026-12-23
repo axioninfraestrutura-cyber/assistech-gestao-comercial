@@ -7,8 +7,9 @@
 # importado), o .exe sai assinado com ele e com carimbo de tempo. Sem certificado, compila e só avisa.
 #   -Certificado <impressão digital>   escolhe o certificado quando houver mais de um
 #   -SemAssinar                        não assina (testes)
+#   -PainelSaida <arquivo.exe>         guarda também uma cópia do app (AssisPrint.exe)
 param([string]$Demo, [string]$ChavePacote = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'assisprint\chave-pacote-agente.bin'),
-  [string]$Certificado, [switch]$SemAssinar, [string]$CarimboTempo = 'http://timestamp.digicert.com')
+  [string]$Certificado, [switch]$SemAssinar, [string]$PainelSaida, [string]$CarimboTempo = 'http://timestamp.digicert.com')
 $ErrorActionPreference = 'Stop'
 $aqui = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -56,6 +57,7 @@ try {
     /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /resource:"$aqui\icone-256.png,icone.png" /out:"$painelExe" "$aqui\Painel.cs" "$painelVer"
   if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o app do agente ($LASTEXITCODE)" }
+  if ($PainelSaida) { Copy-Item $painelExe $PainelSaida -Force }   # o publicar-atualizacao.ps1 põe o app no pacote
   & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 @opc `
     /win32icon:"$aqui\icone.ico" `
     /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:"$sma" `

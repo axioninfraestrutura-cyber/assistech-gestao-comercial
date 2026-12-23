@@ -18,12 +18,26 @@ $ErrorActionPreference = 'Stop'
 $aqui = $PSScriptRoot
 $ps1 = Join-Path $aqui 'agente.ps1'
 foreach ($k in @($Chave, $ChavePacote)) { if (-not (Test-Path $k)) { throw "Chave não encontrada: $k" } }
-$bytes = [IO.File]::ReadAllBytes($ps1)
-if ([Text.Encoding]::UTF8.GetString($bytes) -notmatch "\`$VERSAO = '(\d+\.\d+\.\d+)'") { throw 'Não achei $VERSAO no agente.ps1' }
+$texto = [IO.File]::ReadAllText($ps1)
+if ($texto -notmatch "\`$VERSAO = '(\d+\.\d+\.\d+)'") { throw 'Não achei $VERSAO no agente.ps1' }
 $versao = $Matches[1]
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$null, [ref]$e)
 if ($e.Count) { throw "O agente.ps1 tem erro de sintaxe: $($e[0].Message)" }
 $Percentual = [Math]::Max(0, [Math]::Min(100, $Percentual))
+
+# o instalador (.exe) e o app são recompilados ANTES: os dois vão dentro do pacote, e cada computador troca sozinho
+# (o agente confere o sha256 de cada um; o pacote inteiro já é assinado)
+$tmpPainel = Join-Path $env:TEMP ('assisprint-painel-' + [guid]::NewGuid().ToString('N') + '.exe')
+& (Join-Path $aqui 'instalador\compilar.ps1') -PainelSaida $tmpPainel | Out-Null
+$bloco = "`r`n<# AP-ARQUIVOS`r`n"
+foreach ($a in @(@{ n = 'AssisPrint-Agente.exe'; p = (Join-Path $aqui 'AssisPrint-Agente.exe') }, @{ n = 'AssisPrint.exe'; p = $tmpPainel })) {
+  $b = [IO.File]::ReadAllBytes($a.p)
+  $h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | ForEach-Object { $_.ToString('x2') })
+  $bloco += "$($a.n)|$h|$([Convert]::ToBase64String($b))`r`n"
+}
+$bloco += "#>`r`n"
+Remove-Item $tmpPainel -Force -ErrorAction SilentlyContinue
+$bytes = [Text.Encoding]::UTF8.GetBytes($texto.TrimEnd() + "`r`n" + $bloco)
 
 # criptografa: IV (16 bytes) + AES-256-CBC
 $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = [IO.File]::ReadAllBytes($ChavePacote); $aes.Mode = 'CBC'; $aes.Padding = 'PKCS7'; $aes.GenerateIV()
@@ -43,6 +57,4 @@ try {
   $msg = $_.ErrorDetails.Message; if (-not $msg) { $msg = $_.Exception.Message }
   throw "O AssisPrint recusou a publicação: $msg"
 }
-# o instalador (.exe) é recompilado junto (ele não leva o agente, só a versão e a chave do pacote)
-& (Join-Path $aqui 'instalador\compilar.ps1') | Out-Null
-"Versão $($r.versao) publicada para $($r.percentual)% dos computadores. Instalador recompilado: faça o commit e publique o site."
+"Versão $($r.versao) publicada para $($r.percentual)% dos computadores, com o app e o programa ($([Math]::Round($pacote.Length / 1KB)) KB). Instalador recompilado: faça o commit e publique o site."

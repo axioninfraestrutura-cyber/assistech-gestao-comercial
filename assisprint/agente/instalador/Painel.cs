@@ -58,21 +58,20 @@ static class App
         if (fotos != null) { var f = new Painel(); f.Fotografar(fotos); return 0; }
         if (bandeja)
         {
-            bool novo; using (var m = new Mutex(true, @"Local\AssisPrintBandeja", out novo)) { if (!novo) return 0; Application.Run(new Bandeja()); }
+            bool novo; Trava = new Mutex(true, @"Local\AssisPrintBandeja", out novo);
+            if (!novo) return 0;
+            Application.Run(new Bandeja());
             return 0;
         }
-        bool primeiro;
-        using (var m = new Mutex(true, @"Local\AssisPrintPainel", out primeiro))
+        bool primeiro; Trava = new Mutex(true, @"Local\AssisPrintPainel", out primeiro);
+        if (!primeiro)
         {
-            if (!primeiro)
-            {
-                IntPtr h = FindWindow(null, TITULO);
-                if (h != IntPtr.Zero) { if (IsIconic(h)) ShowWindow(h, 9); SetForegroundWindow(h); }
-                return 0;
-            }
-            IniciarBandejaSeLigada();
-            Application.Run(new Painel());
+            IntPtr h = FindWindow(null, TITULO);
+            if (h != IntPtr.Zero) { if (IsIconic(h)) ShowWindow(h, 9); SetForegroundWindow(h); }
+            return 0;
         }
+        IniciarBandejaSeLigada();
+        Application.Run(new Painel());
         return 0;
     }
 
@@ -85,7 +84,7 @@ static class App
     {
         if (!BandejaLigada()) return;
         bool livre; using (var m = new Mutex(false, @"Local\AssisPrintBandeja")) { livre = m.WaitOne(0); if (livre) m.ReleaseMutex(); }
-        if (livre) try { Process.Start(Application.ExecutablePath, "/bandeja"); } catch { }
+        if (livre) try { Process.Start(Caminho, "/bandeja"); } catch { }
     }
 
     // ------------------------------------------------------------------ dados (status.json)
@@ -161,6 +160,20 @@ static class App
     }
 
     // ------------------------------------------------------------------ ações com administrador
+    // caminho do app guardado ao abrir: numa atualização o arquivo em uso é renomeado e o novo entra neste mesmo caminho
+    public static string Caminho = Application.ExecutablePath;
+    public static Mutex Trava;
+    public static bool TemVersaoNova()
+    {
+        try { return new Version(FileVersionInfo.GetVersionInfo(Caminho).FileVersion) > Assembly.GetExecutingAssembly().GetName().Version; } catch { return false; }
+    }
+    public static void Reiniciar(string args)
+    {
+        try { if (Trava != null) { Trava.ReleaseMutex(); Trava.Close(); Trava = null; } } catch { }
+        try { Process.Start(Caminho, args); } catch { }
+        Application.Exit();
+    }
+
     public static Process Admin(string exe, string args)
     {
         var p = new ProcessStartInfo(exe, args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
@@ -172,7 +185,8 @@ static class App
     public static Process AdminAgente(string args) { return Admin("cmd.exe", "/d /s /c \"\"" + ExeAgente + "\" " + args + "\""); }
     public static bool ColetarAgora(IWin32Window dono, bool atualizar)
     {
-        string cmd = (atualizar ? "del /q \"" + Path.Combine(PastaAgente, "atualizacao.json") + "\" & " : "") + "schtasks /Run /TN \"" + TAREFA + "\"";
+        // atualizar: o arquivo "atualizar-agora" faz o agente atualizar antes de coletar, gravando o progresso para a barra
+        string cmd = (atualizar ? "del /q \"" + Path.Combine(PastaAgente, "atualizacao.json") + "\" & del /q \"" + Path.Combine(PastaDados, "atualizando.json") + "\" & type nul > \"" + Path.Combine(PastaAgente, "atualizar-agora") + "\" & " : "") + "schtasks /Run /TN \"" + TAREFA + "\"";
         try
         {
             Process p = Admin("cmd.exe", "/c " + cmd);
@@ -271,6 +285,7 @@ class Painel : Form
 
         relogio.Tick += delegate
         {
+            if (!ocupadoImp && OwnedForms.Length == 0 && App.TemVersaoNova()) { relogio.Stop(); App.Reiniciar(""); return; }
             if (App.ArquivoAlterado() != lido) { Carregar(false); if (aguardandoColeta) { aguardandoColeta = false; Aviso("Coleta concluída: as informações foram atualizadas."); } }
             else if (aguardandoColeta && (DateTime.Now - coletaPedida).TotalMinutes > 4) aguardandoColeta = false;
             topo.Invalidate();
@@ -347,6 +362,18 @@ class Painel : Form
         hero.Controls.Add(btCol);
         y += 124 + 14;
 
+        // versão nova publicada (ou o programa e o app atrás do agente): atualizar com um clique
+        string falta = Desatualizado();
+        if (falta != null)
+        {
+            var av = Cartao(M, y, Largura, 62); av.BackColor = Color.FromArgb(0xFF, 0xF8, 0xE6);
+            Rot(av, "Atualização disponível", 18, 10, Largura - 220, 22, 10f, FontStyle.Bold, Color.FromArgb(0x9A, 0x5B, 0x00));
+            Rot(av, falta, 18, 33, Largura - 220, 20, 8.75f, FontStyle.Regular, Titulo).AutoEllipsis = true;
+            var bt = Botao("Atualizar agora", true); bt.Bounds = new Rectangle(Largura - 18 - 160, 13, 160, 36); av.Controls.Add(bt);
+            bt.Click += delegate { PedirColeta(true); };
+            y += 62 + 14;
+        }
+
         // cartões de informação (2 x 2)
         int cw = (Largura - 12) / 2;
         string[][] info = {
@@ -394,6 +421,108 @@ class Painel : Form
             lista.Controls.Add(linha);
             ly += 64;
         }
+    }
+
+    // ------------------------------------------------------------------ atualização com barra de progresso
+    // o agente (como sistema) grava em atualizando.json cada passo: perguntar, conferir a assinatura, instalar o agente,
+    // trocar o programa e o app. Esta janela lê o arquivo e anda a barra.
+    class JanelaAtualizacao : Form
+    {
+        readonly Label lbTit, lbTxt, lbPct; readonly Panel barra; readonly Button btFechar;
+        readonly System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 120 };
+        readonly DateTime inicio = DateTime.Now;
+        float mostrado, alvo; string estado = "esperando"; int marcha; DateTime fimEm = DateTime.MaxValue;
+        public bool ReabrirApp;
+
+        public JanelaAtualizacao(Image logo)
+        {
+            AutoScaleMode = AutoScaleMode.None; Text = App.TITULO; Icon = App.Icone(); BackColor = Color.White;
+            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size((int)(480 * K), (int)(250 * K)); Font = F(9.75f);
+            var pl = new Panel { Bounds = R(24, 24, 44, 44), BackColor = Color.Transparent };
+            pl.Paint += delegate(object o, PaintEventArgs e) { e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic; if (logo != null) e.Graphics.DrawImage(logo, 0, 0, pl.Width, pl.Height); };
+            lbTit = new Label { Bounds = R(80, 22, 380, 28), Font = F(13f, FontStyle.Bold), ForeColor = Titulo, Text = "Atualizando o AssisPrint Agente" };
+            var lbSub = new Label { Bounds = R(81, 50, 380, 20), Font = F(8.75f), ForeColor = Cinza, Text = "Agente, programa e este app, direto da Assistech" };
+            lbTxt = new Label { Bounds = R(24, 90, 432, 46), Font = F(9.75f), ForeColor = Titulo, Text = "Pedindo ao agente para começar…" };
+            barra = new Panel { Bounds = R(24, 144, 432, 14), BackColor = Color.White };
+            Duplo(barra); barra.Paint += PintarBarra;
+            lbPct = new Label { Bounds = R(24, 164, 432, 20), Font = F(8.75f), ForeColor = Cinza, TextAlign = ContentAlignment.TopRight };
+            btFechar = Botao("Fechar", false); btFechar.Bounds = R(336, 196, 120, 36); btFechar.Click += delegate { Close(); };
+            Controls.AddRange(new Control[] { pl, lbTit, lbSub, lbTxt, barra, lbPct, btFechar });
+            tm.Tick += delegate { Passo(); };
+            Shown += delegate { tm.Start(); };
+            FormClosed += delegate { tm.Stop(); };
+        }
+
+        void PintarBarra(object o, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, barra.Width - 1, barra.Height - 1); int raio = barra.Height / 2;
+            using (var b = new SolidBrush(Color.FromArgb(0xEE, 0xEC, 0xF6))) using (var p = Arredondado(r, raio)) g.FillPath(b, p);
+            Color cor = estado == "erro" ? Vermelho : estado == "ok" ? Verde : Roxo;
+            if (estado == "esperando")
+            {
+                // ainda sem notícia do agente: um trecho correndo pela barra
+                int w = r.Width / 4, x = (int)((marcha % 60) / 60f * (r.Width + w)) - w;
+                g.SetClip(r); using (var b = new SolidBrush(Color.FromArgb(150, cor))) using (var p = Arredondado(new Rectangle(x, 0, w, r.Height), raio)) g.FillPath(b, p); g.ResetClip();
+                return;
+            }
+            int largura = Math.Max(r.Height, (int)(r.Width * mostrado / 100f));
+            using (var b = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, largura), r.Height + 1), Color.FromArgb(0x6A, 0x3F, 0xF5), cor, 0f))
+            using (var p = Arredondado(new Rectangle(0, 0, largura, r.Height), raio)) g.FillPath(estado == "andando" ? (Brush)b : new SolidBrush(cor), p);
+        }
+
+        public void Simular() { Passo(); }
+        void Passo()
+        {
+            marcha++;
+            if (estado == "andando" || estado == "esperando") Ler();
+            mostrado += (alvo - mostrado) * 0.18f; if (Math.Abs(alvo - mostrado) < 0.3f) mostrado = alvo;
+            if (estado != "esperando") lbPct.Text = (int)Math.Round(mostrado) + "%";
+            barra.Invalidate();
+            if (ReabrirApp && DateTime.Now >= fimEm) { tm.Stop(); Close(); }
+        }
+
+        void Ler()
+        {
+            Dictionary<string, object> d = null;
+            try
+            {
+                string arq = Path.Combine(App.PastaDados, "atualizando.json");
+                if (File.Exists(arq)) d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(arq, Encoding.UTF8)) as Dictionary<string, object>;
+            }
+            catch { }
+            DateTime? em = App.D(d, "em");
+            if (d == null || em == null || em.Value < inicio.AddSeconds(-10))
+            {
+                double s = (DateTime.Now - inicio).TotalSeconds;
+                lbTxt.Text = s < 60 ? "Pedindo ao agente para começar…" : "O agente está terminando uma coleta. A atualização começa logo depois (alguns minutos). Pode fechar esta janela: ela continua sozinha.";
+                return;
+            }
+            estado = App.S(d, "estado") ?? "andando";
+            alvo = (float)Math.Max(alvo, Math.Min(100, App.N(d, "pct")));
+            lbTxt.Text = App.S(d, "texto") ?? "";
+            if (estado == "ok")
+            {
+                lbTit.Text = "Atualização concluída"; lbTit.ForeColor = Verde;
+                if (App.TemVersaoNova()) { lbTxt.Text += "\nEste app foi atualizado e vai abrir de novo agora."; ReabrirApp = true; fimEm = DateTime.Now.AddSeconds(3); }
+            }
+            else if (estado == "erro") { lbTit.Text = "A atualização não deu certo"; lbTit.ForeColor = Vermelho; }
+        }
+    }
+
+    // o agente, o programa ou este app estão atrás da versão publicada?
+    static Version V3(string s) { Version v; if (s == null || !Version.TryParse(s, out v)) return null; return new Version(v.Major, v.Minor, Math.Max(0, v.Build)); }
+    string Desatualizado()
+    {
+        if (st == null) return null;
+        Version ag = V3(App.S(st, "versao")), pub = V3(App.S(st, "versao_publicada")), prog = V3(App.S(st, "programa_versao")), eu = V3(Application.ProductVersion);
+        if (ag == null) return null;
+        if (pub != null && pub > ag) return "Versão " + pub + " disponível (este computador está na " + ag + ").";
+        Version alvo = pub != null && pub > ag ? pub : ag;
+        if (prog != null && prog < alvo) return "O programa do agente está na versão " + prog + ": falta atualizar para a " + alvo + ".";
+        if (eu != null && eu < alvo) return "Este app está na versão " + eu + ": falta atualizar para a " + alvo + ".";
+        return null;
     }
 
     string VersaoTexto()
@@ -755,8 +884,8 @@ class Painel : Form
         if (st != null)
         {
             Version a, b; string v = App.S(st, "versao"), pub = App.S(st, "versao_publicada");
-            bool velha = pub != null && Version.TryParse(pub, out b) && Version.TryParse(v ?? "", out a) && b > a;
-            testes.Add(new object[] { App.B(st, "opcoes", "atualizacao") == false ? 2 : velha ? 2 : 1, "Versão do agente", "Instalada: " + v + (pub != null ? " · publicada: " + pub : "") + (velha ? ". A nova versão instala sozinha na próxima conferência (a cada hora)." : "") });
+            string falta = Desatualizado(); bool velha = falta != null;
+            testes.Add(new object[] { App.B(st, "opcoes", "atualizacao") == false ? 2 : velha ? 2 : 1, "Versão do agente", velha ? falta + " Clique em Atualizar agora (abaixo) ou espere: instala sozinha em até 1 hora." : "Instalada: " + v + (pub != null ? " · publicada: " + pub : "") + " · em dia." });
         }
         var c = Cartao(M, y, Largura, testes.Count * 66 + 8);
         int cy = 4;
@@ -777,7 +906,7 @@ class Painel : Form
         y += 30;
         var acoes = new[] {
             new { T = "Coletar agora", D = "Roda o agente agora (pede administrador)" },
-            new { T = "Procurar atualização", D = "Instala a versão nova, se houver" },
+            new { T = Desatualizado() != null ? "Atualizar agora" : "Procurar atualização", D = Desatualizado() != null ? "Instala a versão nova com barra de progresso" : "Instala a versão nova, se houver" },
             new { T = "Testar conexão de novo", D = "Testa o acesso ao AssisPrint" },
             new { T = "Copiar diagnóstico", D = "Para colar no chamado da Assistech" },
             new { T = "Ver registro completo", D = "Registro do agente (pede administrador)" },
@@ -788,7 +917,7 @@ class Painel : Form
         {
             int col = i % 3, lin = i / 3;
             var cc = Cartao(M + col * (bw + 12), y + lin * 92, bw, 80);
-            var b = Botao(acoes[i].T, i == 0); b.Bounds = new Rectangle(14, 12, bw - 28, 34); cc.Controls.Add(b);
+            var b = Botao(acoes[i].T, i == 0 || (i == 1 && Desatualizado() != null)); b.Bounds = new Rectangle(14, 12, bw - 28, 34); cc.Controls.Add(b);
             Rot(cc, acoes[i].D, 14, 50, bw - 28, 22, 8.5f, FontStyle.Regular, Cinza).AutoEllipsis = true;
             int k = i;
             b.Click += delegate { Acao(k); };
@@ -816,6 +945,12 @@ class Painel : Form
 
     void PedirColeta(bool atualizar)
     {
+        if (atualizar)
+        {
+            if (!App.ColetarAgora(this, true)) return;
+            using (var j = new JanelaAtualizacao(logo)) { j.ShowDialog(this); if (j.ReabrirApp) { App.Reiniciar(""); return; } }
+            Carregar(true); return;
+        }
         if (App.ColetarAgora(this, atualizar))
         {
             aguardandoColeta = true; coletaPedida = DateTime.Now;
@@ -970,6 +1105,9 @@ class Painel : Form
             Mostrar(i); Application.DoEvents();
             using (var bmp = new Bitmap(Width, Height)) { DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height)); bmp.Save(Path.Combine(pasta, (i + 1) + "-" + NOMES[i].Replace(" ", "-").ToLowerInvariant() + ".png")); }
         }
+        // janela da atualização, se houver um atualizando.json de teste na pasta dos dados
+        if (File.Exists(Path.Combine(App.PastaDados, "atualizando.json")))
+            using (var j = new JanelaAtualizacao(logo)) { j.StartPosition = FormStartPosition.Manual; j.Location = new Point(-4000, 0); j.Show(); for (int n = 0; n < 60; n++) j.Simular(); Application.DoEvents(); using (var bmp = new Bitmap(j.Width, j.Height)) { j.DrawToBitmap(bmp, new Rectangle(0, 0, j.Width, j.Height)); bmp.Save(Path.Combine(pasta, "9-atualizacao.png")); } j.Close(); }
         Close();
     }
 }
@@ -990,10 +1128,10 @@ class Bandeja : ApplicationContext
         ni = new NotifyIcon { Icon = App.Icone(), ContextMenuStrip = menu, Visible = true, Text = App.TITULO };
         ni.DoubleClick += delegate { AbrirPainel(); };
         ni.BalloonTipClicked += delegate { AbrirPainel(); };
-        tm.Tick += delegate { Atualizar(); };
+        tm.Tick += delegate { if (App.TemVersaoNova()) { ni.Visible = false; App.Reiniciar("/bandeja"); return; } Atualizar(); };
         Atualizar(); tm.Start();
     }
-    void AbrirPainel() { try { Process.Start(Application.ExecutablePath); } catch { } }
+    void AbrirPainel() { try { Process.Start(App.Caminho); } catch { } }
     void Atualizar()
     {
         string erro, t, x; var st = App.LerStatus(out erro);
