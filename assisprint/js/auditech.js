@@ -92,7 +92,13 @@ const Auditech = {
       if (!alvo && q.get('aba')) location.hash = '#/auditech'; else this.tela({ clienteId, alvo });
     });
     const corpo = $('#au-corpo');
-    return sub === 'cotas' ? Cotas.tela({ cid, el: corpo, recarregar: () => this.tela({ clienteId, alvo }) }) : this.impressoes({ clienteId, alvo, cid, el: corpo });
+    try {
+      if (sub === 'cotas') await Cotas.tela({ cid, el: corpo, recarregar: () => this.tela({ clienteId, alvo }) });
+      else await this.impressoes({ clienteId, alvo, cid, el: corpo });
+    } catch (e) {   // nunca deixa a aba em branco: mostra o motivo
+      console.error(e);
+      corpo.innerHTML = `<div class="card card-pad"><h3>Não foi possível abrir esta parte</h3><p class="muted">${esc(e?.message || String(e))}</p><p class="muted small">Atualize a página (Ctrl+Shift+R). Se continuar, envie esta mensagem para o suporte.</p></div>`;
+    }
   },
 
   async impressoes({ clienteId, alvo, cid, el }) {
