@@ -19,7 +19,7 @@ declare equipe boolean := eh_equipe() and pode('auditech.cotas');
 begin
   if not (equipe or gestor) then raise exception 'Sem permissão para configurar as cópias'; end if;
   if ligar is not null and not equipe then raise exception 'Só a Assistech liga ou desliga as cópias'; end if;
-  if usuario is not null and usuario !~ '^[A-Za-z0-9._\\ -]{0,80}$' then raise exception 'Usuário do Windows inválido'; end if;
+  if usuario is not null and usuario !~ '^[[:alnum:]._\\ -]{0,80}$' then raise exception 'Usuário do Windows inválido'; end if;
   update clientes set copias_ligadas = coalesce(ligar, copias_ligadas), copias_dias = coalesce(dias, copias_dias),
     copias_usuario = case when usuario is null then copias_usuario else nullif(trim(usuario), '') end
   where id = c;

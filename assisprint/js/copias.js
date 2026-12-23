@@ -9,6 +9,9 @@
 const fmtBytes = b => { b = +b || 0; return b >= 1073741824 ? (b / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB'
   : b >= 1048576 ? (b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.ceil(b / 1024).toLocaleString('pt-BR') + ' KB'; };
 
+// usuário do Windows: "nome" ou "DOMINIO\nome" (letras com acento valem)
+const USUARIO_WIN = /^[\p{L}\p{N}._\\ -]{1,80}$/u;
+
 const Copias = {
   pode() {
     const equipe = ehEquipe();
@@ -72,19 +75,44 @@ const Copias = {
         ${lgpd}
       </div>`;
 
-    const configurar = (ligarDepois) => abrirModal(ligarDepois ? 'Ligar a cópia dos documentos' : 'Cópia dos documentos', `<div class="grid-form">
+    // usuários do Windows já vistos nesta empresa: quem estava logado nos computadores (com o domínio) e quem imprimiu
+    const usuariosWindows = async () => {
+      const desde = new Date(Date.now() - 90 * 864e5).toISOString();
+      const [ats, imps] = await Promise.all([
+        sb.from('ativos').select('usuario_logado').eq('cliente_id', cid).not('usuario_logado', 'is', null).then(r => r.data || []),
+        sb.from('impressoes').select('usuario').eq('cliente_id', cid).gte('impresso_em', desde).not('usuario', 'is', null).order('impresso_em', { ascending: false }).limit(AUD_LIMITE).then(r => r.data || []),
+      ]);
+      const m = new Map();   // chave: nome curto em minúsculas (o mesmo usuário com e sem domínio aparece uma vez, com o domínio)
+      for (const u of ats.map(a => a.usuario_logado)) m.set(audPessoa(u).toLowerCase(), u);
+      for (const u of imps.map(i => i.usuario)) { const k = audPessoa(u).toLowerCase(); if (!m.has(k)) m.set(k, u); }
+      return [...m.values()].filter(u => USUARIO_WIN.test(u)).sort((a, b) => audPessoa(a).localeCompare(audPessoa(b), 'pt-BR'));
+    };
+    const configurar = async (ligarDepois) => {
+      let lista = []; try { lista = await usuariosWindows(); } catch (e) { console.error(e); }
+      const atual = cli.copias_usuario || '';
+      if (atual && !lista.some(u => u.toLowerCase() === atual.toLowerCase())) lista.unshift(atual);
+      abrirModal(ligarDepois ? 'Ligar a cópia dos documentos' : 'Cópia dos documentos', `<div class="grid-form">
         <label class="campo">Guardar por (dias)<input type="number" id="cp-dias" min="1" max="90" step="1" value="${cli.copias_dias || 15}"></label>
-        <label class="campo">Usuário do Windows do gestor<input type="text" id="cp-usuario" maxlength="80" value="${esc(cli.copias_usuario || '')}" placeholder="ex.: EMPRESA\\maria.silva"></label>
-        <p class="muted small campo-largo">O usuário precisa existir no servidor de impressão (conta do domínio, como EMPRESA\\maria.silva, ou local do servidor). Só ele abre a pasta das cópias.</p></div>`, {
-      onSalvar: async () => {
-        const dias = Math.round(+$('#cp-dias').value), usuario = $('#cp-usuario').value.trim();
-        if (!Number.isFinite(dias) || dias < 1 || dias > 90) throw new Error('Informe de 1 a 90 dias');
-        if (usuario && !/^[A-Za-z0-9._\\ -]{1,80}$/.test(usuario)) throw new Error('Usuário do Windows inválido: use só letras, números, ponto, hífen e a barra do domínio (EMPRESA\\nome)');
-        chk(await sb.rpc('configurar_copias', { c: cid, ligar: ligarDepois ? true : null, dias, usuario }));
-        toast(ligarDepois ? 'Cópia ligada: o servidor de impressão começa a guardar na próxima coleta (até 15 minutos)' : 'Configuração salva: vale no servidor em até 15 minutos'); recarregar();
-      } });
-    if ($('#cp-ligar')) $('#cp-ligar').onclick = () => configurar(true);
-    if ($('#cp-config')) $('#cp-config').onclick = () => configurar(false);
+        <label class="campo">Usuário do Windows do gestor<select id="cp-sel">
+          <option value="">Escolha…</option>
+          ${lista.map(u => `<option value="${esc(u)}" ${u.toLowerCase() === atual.toLowerCase() ? 'selected' : ''}>${esc(audPessoa(u))}${u.includes('\\') ? ` (${esc(u.split('\\')[0])})` : ''}</option>`).join('')}
+          <option value="__outro" ${!lista.length ? 'selected' : ''}>Outro: digitar o usuário</option></select></label>
+        <label class="campo campo-largo" id="cp-outro" ${lista.length ? 'hidden' : ''}>Digite o usuário<input type="text" id="cp-usuario" maxlength="80" placeholder="ex.: EMPRESA\\maria.silva"></label>
+        <p class="muted small campo-largo">A lista mostra quem já entrou nos computadores ou imprimiu nesta empresa. O usuário precisa existir no servidor de impressão
+          (conta do domínio, como EMPRESA\\maria.silva, ou local do servidor). Só ele abre a pasta das cópias.</p></div>`, {
+        onSalvar: async () => {
+          const sel = $('#cp-sel').value, dias = Math.round(+$('#cp-dias').value);
+          const usuario = sel === '__outro' ? $('#cp-usuario').value.trim() : sel;
+          if (!Number.isFinite(dias) || dias < 1 || dias > 90) throw new Error('Informe de 1 a 90 dias');
+          if (!usuario) throw new Error('Escolha o usuário do Windows do gestor');
+          if (!USUARIO_WIN.test(usuario)) throw new Error('Usuário do Windows inválido: use só letras, números, ponto, hífen e a barra do domínio (EMPRESA\\nome)');
+          chk(await sb.rpc('configurar_copias', { c: cid, ligar: ligarDepois ? true : null, dias, usuario }));
+          toast(ligarDepois ? 'Cópia ligada: o servidor de impressão começa a guardar na próxima coleta (até 15 minutos)' : 'Configuração salva: vale no servidor em até 15 minutos'); recarregar();
+        } });
+      $('#cp-sel').onchange = () => { $('#cp-outro').hidden = $('#cp-sel').value !== '__outro'; if (!$('#cp-outro').hidden) $('#cp-usuario').focus(); };
+    };
+    if ($('#cp-ligar')) $('#cp-ligar').onclick = () => configurar(true).catch(erro);
+    if ($('#cp-config')) $('#cp-config').onclick = () => configurar(false).catch(erro);
     if ($('#cp-desligar')) $('#cp-desligar').onclick = async () => {
       if (!await confirmar(`Desligar a cópia dos documentos? Os novos documentos deixam de ser guardados. As cópias que já estão no servidor continuam lá até completarem ${cli.copias_dias} dias.`)) return;
       try { chk(await sb.rpc('configurar_copias', { c: cid, ligar: false })); toast('Cópia dos documentos desligada'); recarregar(); } catch (e) { erro(e); }

@@ -35,7 +35,7 @@ const Cotas = {
       sb.from('clientes').select('id, nome, cotas_ligadas, franquia_pb, franquia_cor, dia_fechamento, modalidade').eq('id', cid).single().then(chk),
       sb.rpc('cotas_saldo', { c: cid }).then(chk),
       sb.rpc('cotas_saldo_computador', { c: cid }).then(chk),
-      sb.from('ativos').select('hostname, setor').eq('cliente_id', cid).not('hostname', 'is', null).then(r => r.data || []),
+      sb.from('ativos').select('hostname, setor, auditech_em').eq('cliente_id', cid).then(r => r.data || []),
       sb.from('cotas_excecoes').select('*').eq('cliente_id', cid).order('usuario').then(chk),
       sb.from('cota_eventos').select('*').eq('cliente_id', cid).order('em', { ascending: false }).limit(200).then(chk),
       sb.from('cotas_extras').select('*').eq('cliente_id', cid).order('criado_em', { ascending: false }).limit(100).then(chk),
@@ -44,6 +44,8 @@ const Cotas = {
     const fim = new Date(ini.getFullYear(), ini.getMonth() + 1, ini.getDate() - 1);
     const periodoDe = isoDataCota(ini), diaZera = Math.min(Math.max(+cli.dia_fechamento || 1, 1), 28);
     const extrasMes = (extras || []).filter(x => x.periodo_de === periodoDe);
+    // as cotas só funcionam no servidor de impressão com o agente e a opção Auditech marcada
+    const servAud = ats.some(a => a.auditech_em && Date.now() - new Date(a.auditech_em) < 2 * 3600e3);
     const vazio = { limite_pb: null, limite_cor: null, extra_pb: 0, extra_cor: 0, usado_pb: 0, usado_cor: 0 };
 
     // computadores: os cadastrados (com o setor) e os que têm cota ou impressões no mês
@@ -105,6 +107,8 @@ const Cotas = {
         </div>
         ${p.ligar ? '<button class="btn btn-sm" id="ct-desligar">Desligar cotas</button>' : ''}
       </div>
+      ${!servAud ? `<p class="au-aviso">Nenhum servidor de impressão com o Auditech deu notícias nas últimas 2 horas: as cotas não estão sendo conferidas.
+        O limite só funciona no computador que tem o agente com a opção <b>Auditech</b> marcada e por onde todos imprimem (o servidor de impressão).</p>` : ''}
       ${cli.franquia_pb && somaPb > cli.franquia_pb ? `<p class="au-aviso">As cotas P&B somam ${fmtNum(somaPb)} páginas, acima da franquia de ${fmtNum(cli.franquia_pb)}: o que passar da franquia é cobrado como excedente.</p>` : ''}
       ${cli.franquia_cor && somaCor > cli.franquia_cor ? `<p class="au-aviso">As cotas coloridas somam ${fmtNum(somaCor)} páginas, acima da franquia de ${fmtNum(cli.franquia_cor)}: o que passar da franquia é cobrado como excedente.</p>` : ''}
       ${semSetor.length ? `<p class="au-aviso">${semSetor.length} computador${semSetor.length > 1 ? 'es' : ''} sem setor (${semSetor.map(c => esc(c.computador)).join(', ')}): só vale a cota do próprio computador, se houver. Defina o setor no cadastro do computador.</p>` : ''}
