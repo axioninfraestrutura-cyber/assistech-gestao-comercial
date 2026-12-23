@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.8.3'
+$VERSAO = '1.9.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -950,6 +950,65 @@ function Verificar-Atualizacao {
   Escrever-Log "Agente atualizado de $VERSAO para $($r.versao). A nova versão roda na próxima coleta."
 }
 
+# ============================== Auditech (auditoria de impressões) ==============================
+# Só no computador marcado no instalador ("auditech": true no config.json), normalmente o servidor de impressão.
+# Lê o registro de impressão do Windows (PrintService/Operational): evento 307 = documento impresso (usuário, computador,
+# impressora, porta, páginas) e 805 = cópias do trabalho. NÃO lê nem copia o conteúdo dos documentos.
+$LOG_IMPRESSAO = 'Microsoft-Windows-PrintService/Operational'
+function Numero-Ou-Nulo($v) { $n = 0L; if ([long]::TryParse([string]$v, [ref]$n)) { return $n }; return $null }
+function Ligar-Log-Impressao {
+  # o Windows vem com este registro desligado; 50 MB guardam semanas de impressões de um servidor movimentado
+  $l = Get-WinEvent -ListLog $LOG_IMPRESSAO -ErrorAction Stop
+  if (-not $l.IsEnabled -or $l.MaximumSizeInBytes -lt 50MB) {
+    $l.IsEnabled = $true; if ($l.MaximumSizeInBytes -lt 50MB) { $l.MaximumSizeInBytes = 50MB }; $l.SaveChanges()
+    Escrever-Log 'Auditech: registro de impressão do Windows ligado (as impressões passam a ser registradas a partir de agora)'
+  }
+}
+function Campos-Evento($e) {
+  # campos do evento pelo nome (UserData/DocumentPrinted: Param1..Param8; UserData/RenderJobDiag: JobId, Copies...)
+  $x = [xml]$e.ToXml(); $d = @{}
+  $no = $x.Event.UserData
+  if ($no -and $no.FirstChild) { foreach ($c in $no.FirstChild.ChildNodes) { $d[$c.LocalName] = $c.InnerText } }
+  return $d
+}
+function Postar-Auditech($lista) {
+  $corpo = [ordered]@{ acao = 'auditech'; maquina = $env:COMPUTERNAME; maquina_id = (Id-Maquina); versao = $VERSAO; trabalhos = @($lista) } | ConvertTo-Json -Depth 5 -Compress
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  return Invoke-RestMethod -Method Post -Uri ($script:cfg.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 120 `
+    -Headers @{ 'x-agente-token' = $script:cfg.token } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+}
+function Enviar-Auditech {
+  Ligar-Log-Impressao
+  $arq = Join-Path $DADOS 'auditech.json'
+  $ultimo = 0L
+  if (Test-Path $arq) { try { $ultimo = [long](Get-Content -Raw $arq | ConvertFrom-Json).ultimo } catch { $ultimo = 0L } }
+  $recente = Get-WinEvent -LogName $LOG_IMPRESSAO -MaxEvents 1 -ErrorAction SilentlyContinue
+  if (-not $recente) { [void](Postar-Auditech @()); return }   # nada impresso ainda: só avisa que o Auditech está ativo
+  if ($recente.RecordId -lt $ultimo) { $ultimo = 0L; Escrever-Log 'Auditech: o registro de impressão foi apagado; lendo de novo desde o início' }
+  $evs = @(Get-WinEvent -LogName $LOG_IMPRESSAO -FilterXPath "*[System[(EventID=307 or EventID=805) and EventRecordID>$ultimo]]" -ErrorAction SilentlyContinue | Sort-Object RecordId)
+  $lista = New-Object System.Collections.ArrayList; $copias = @{}; $ate = $ultimo
+  foreach ($e in $evs) {
+    $d = Campos-Evento $e
+    if ($e.Id -eq 805) {
+      # cópias: o 805 (preparo do trabalho) vem antes do 307 (impresso) do mesmo trabalho
+      $c = Numero-Ou-Nulo $d['Copies']; if ($d['JobId'] -and $c) { $copias[[string]$d['JobId']] = $c }
+      $ate = $e.RecordId; continue
+    }
+    if ($lista.Count -ge 2000) { break }   # o resto vai na próxima coleta
+    $job = [string]$d['Param1']; $cop = 1
+    if ($copias.ContainsKey($job)) { $cop = $copias[$job]; $copias.Remove($job) }
+    [void]$lista.Add([ordered]@{
+      registro = $e.RecordId; trabalho = (Numero-Ou-Nulo $job); em = $e.TimeCreated.ToUniversalTime().ToString('o')
+      documento = $d['Param2']; usuario = $d['Param3']; computador = $d['Param4']; impressora = $d['Param5']; porta = $d['Param6']
+      bytes = (Numero-Ou-Nulo $d['Param7']); paginas = (Numero-Ou-Nulo $d['Param8']); copias = $cop })
+    $ate = $e.RecordId
+  }
+  $r = Postar-Auditech $lista.ToArray()
+  if (-not $r.ok) { throw "o AssisPrint recusou as impressões: $($r.erro)" }
+  [IO.File]::WriteAllText($arq, (@{ ultimo = $ate; em = (Get-Date).ToString('o') } | ConvertTo-Json -Compress))
+  if ($lista.Count) { Escrever-Log "Auditech: $($lista.Count) impressão(ões) enviada(s), $($r.gravadas) nova(s)" }
+}
+
 # ============================== Execução ==============================
 try {
   if (-not (Test-Path $Config)) { throw "Arquivo de configuração não encontrado: $Config" }
@@ -1006,6 +1065,11 @@ if (-not $Testar) { try { $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersio
   $exe = Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'AssisPrint\AssisPrint-Agente.exe'; $desinst = "`"$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -WindowStyle Hidden -Command `"Start-Process -Verb RunAs -FilePath '$exe' -ArgumentList '/remover'`""
   if ((Test-Path $reg) -and (Test-Path $exe) -and (Get-ItemProperty $reg).UninstallString -ne $desinst) { Set-ItemProperty $reg UninstallString $desinst } } catch { } }
 
-# 3) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
+# 3) Auditech: impressões feitas por este computador (servidor de impressão), se marcado na instalação
+if (-not $Testar -and $script:cfg.auditech -eq $true) {
+  try { Enviar-Auditech } catch { Escrever-Log "ERRO (Auditech): $($_.Exception.Message)"; $falhou = $true }
+}
+
+# 4) Versão nova publicada pela Assistech? (no máximo uma vez por hora)
 if (-not $Testar -and $script:cfg.atualizacao -ne $false) { try { Verificar-Atualizacao } catch { Escrever-Log "Atualização: não consegui conferir ($($_.Exception.Message))" } }
 if ($falhou) { exit 1 }

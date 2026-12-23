@@ -57,6 +57,57 @@ async function autenticar(db: any, token: string, maquinaId: string | null) {
   return { erro: "Token do agente ausente ou inválido.", status: 401 };
 }
 
+// Auditech (agente 1.9+): { acao: "auditech", maquina, maquina_id, trabalhos: [{ registro, trabalho, em, usuario, computador,
+//   impressora, porta, documento, paginas, copias, bytes }] } — um item por evento 307 do PrintService
+type Trab = { registro?: number; trabalho?: number; em?: string; usuario?: string; computador?: string; impressora?: string;
+  porta?: string; documento?: string; paginas?: number; copias?: number; bytes?: number };
+const IP_PORTA = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/;
+// deno-lint-ignore no-explicit-any
+async function receberAuditech(db: any, clienteId: number, tokenId: number | null, servidor: string, maquinaId: string | null, trabalhos: unknown) {
+  const lista = (Array.isArray(trabalhos) ? trabalhos : []).slice(0, 2000) as Trab[];
+  const agora = new Date().toISOString();
+  if (tokenId) await db.from("agente_tokens").update({ auditech_em: agora }).eq("id", tokenId);
+  if (maquinaId) await db.from("ativos").update({ auditech_em: agora }).eq("cliente_id", clienteId).eq("maquina_id", maquinaId);
+  if (!lista.length) return { ok: true, recebidas: 0, gravadas: 0 };
+
+  // computadores (setor, filial) e impressoras (pelo IP da porta) do cliente, para ligar cada impressão
+  const [{ data: ats }, { data: eqs }] = await Promise.all([
+    db.from("ativos").select("id, hostname, setor, filial_id").eq("cliente_id", clienteId).not("hostname", "is", null),
+    db.from("equipamentos").select("id, ip, setor, filial_id, apelido").eq("cliente_id", clienteId),
+  ]);
+  const porHost = new Map<string, { id: number; setor: string | null; filial_id: number | null }>();
+  for (const a of ats ?? []) porHost.set(String(a.hostname).toUpperCase(), a);
+  const porIp = new Map<string, { id: number; setor: string | null; filial_id: number | null }>();
+  for (const e of eqs ?? []) if (e.ip) porIp.set(e.ip, e);
+
+  const linhas = [];
+  for (const t of lista) {
+    const registro = num(t.registro), em = typeof t.em === "string" ? new Date(t.em) : null;
+    if (registro === null || !em || isNaN(+em) || +em > Date.now() + 864e5) continue;
+    // "\\PC-01" ou "PC-01.empresa.local" -> PC-01
+    const comp = txt(t.computador, 120)?.replace(/^\\+/, "") ?? null;
+    const host = comp ? comp.split(".")[0].toUpperCase() : null;
+    const at = host ? porHost.get(host) : undefined;
+    const porta = txt(t.porta, 120), ipm = porta ? IP_PORTA.exec(porta) : null, eq = ipm ? porIp.get(ipm[1]) : undefined;
+    const pag = num(t.paginas), cop = num(t.copias);
+    linhas.push({
+      cliente_id: clienteId, token_id: tokenId, servidor, registro, trabalho: num(t.trabalho), impresso_em: em.toISOString(),
+      usuario: txt(t.usuario, 120), computador: comp ? comp.split(".")[0] : null, ativo_id: at?.id ?? null,
+      setor: at?.setor ?? eq?.setor ?? null, filial_id: at?.filial_id ?? eq?.filial_id ?? null,
+      impressora: txt(t.impressora, 200), porta, equipamento_id: eq?.id ?? null,
+      documento: txt(t.documento, 400), paginas: pag !== null && pag < 1e6 ? pag : null,
+      copias: cop !== null && cop >= 1 && cop < 10000 ? cop : 1, bytes: num(t.bytes),
+    });
+  }
+  let gravadas = 0;
+  for (let i = 0; i < linhas.length; i += 500) {
+    const { data, error } = await db.from("impressoes").upsert(linhas.slice(i, i + 500), { onConflict: "cliente_id,servidor,registro,impresso_em", ignoreDuplicates: true }).select("id");
+    if (error) return { ok: false, erro: "Falha ao gravar as impressões: " + error.message, recebidas: lista.length, gravadas };
+    gravadas += data?.length ?? 0;
+  }
+  return { ok: true, recebidas: lista.length, gravadas };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "Método não permitido" }, 405);
@@ -64,7 +115,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[] };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[] };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -85,6 +136,9 @@ Deno.serve(async (req) => {
     if (au.tokenId) await db.from("agente_tokens").update({ redes }).eq("id", au.tokenId);
     return json({ ok: true, usar_principal: au.tk ? au.tk.usar_principal !== false : true, faixas: au.tk ? (au.tk.faixas ?? []).filter((f: string) => FAIXA.test(f)) : [] });
   }
+
+  // Auditech: impressões lidas do registro do Windows no servidor de impressão
+  if (b.acao === "auditech") return json(await receberAuditech(db, cli.id, au.tokenId, txt(b.maquina, 80) ?? "?", txt(b.maquina_id, 80), b.trabalhos));
 
   const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();

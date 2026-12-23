@@ -284,7 +284,7 @@ const App = {
           ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
           ['relatorios', 'Relatórios', pode('relatorios.ver') && veValores()], ['acessos', 'Acessos', podeAlgum('acessos.ver', 'acessos.editar', 'perfis.editar')]]
       : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos', podeAlgum('portal.equipamentos', 'portal.parque')], ['consumo', 'Consumo e fatura', pode('portal.consumo')],
-          ['relatorios', 'Relatórios', pode('portal.relatorios') && veValores()], ['chamados', 'Chamados'], ['agente', 'Agente coletor', pode('portal.agente')], ['acessos', 'Acessos', pode('portal.acessos')]]).filter(m => m[2] !== false);
+          ['relatorios', 'Relatórios', pode('portal.relatorios') && veValores()], ['chamados', 'Chamados'], ['auditech', 'Auditech', pode('portal.auditech')], ['agente', 'Agente coletor', pode('portal.agente')], ['acessos', 'Acessos', pode('portal.acessos')]]).filter(m => m[2] !== false);
     Est.menu = menu.map(m => m[0]);
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
@@ -313,14 +313,14 @@ const App = {
           equipamentos: () => Equipe.equipamentos(), toner: () => Toner.tela(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => p.get('aba') === 'perfis' || !podeAlgum('acessos.ver', 'acessos.editar') ? Permissoes.perfis() : Equipe.acessos(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
-      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
+      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), auditech: () => Auditech.tela(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
     // Telas liberadas por permissão (o servidor também barra: isto só evita abrir uma tela vazia)
     const exige = window.AP_APP || ehTecnico() ? {}
       : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'], toner: ['toner.ver'],
           chamados: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], chamado: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], faturamento: ['faturamento.ver', 'fornecedores.ver'],
           acessos: ['acessos.ver', 'acessos.editar', 'perfis.editar'], relatorios: ['relatorios.ver'], 'chamados-relatorio': ['relatorios.ver'], parque: ['ti.ver'], ativo: ['ti.ver'], documentos: ['documentos.ver'] }
       : { equipamentos: ['portal.equipamentos', 'portal.parque'], equip: ['portal.equipamentos'], parque: ['portal.parque'], ativo: ['portal.parque'], consumo: ['portal.consumo'],
-          relatorios: ['portal.relatorios'], 'chamados-relatorio': ['portal.relatorios'], acessos: ['portal.acessos'], documentos: ['portal.documentos'], agente: ['portal.agente'] };
+          relatorios: ['portal.relatorios'], 'chamados-relatorio': ['portal.relatorios'], acessos: ['portal.acessos'], documentos: ['portal.documentos'], agente: ['portal.agente'], auditech: ['portal.auditech'] };
     const liberado = r => (!exige[r] || podeAlgum(...exige[r])) && (r !== 'relatorios' || ehTecnico() || veValores());   // relatórios de cobrança mostram valores
     rotas.semacesso = () => { vista().innerHTML = `<div class="card card-pad pm-sem"><h2>Sem acesso a esta tela</h2><p class="muted">O seu perfil (${esc(nomePapel(Est.eu.papel))}) não tem permissão para esta área. Fale com o administrador do AssisPrint.</p></div>`; };
     const inicial = window.AP_APP || ehTecnico() ? 'chamados' : (Est.menu || []).find(r => rotas[r] && liberado(r)) || 'semacesso';
@@ -1157,7 +1157,7 @@ const Equipe = {
     const fat = calcularFatura(c, cons, eqs);
     const filMap = Object.fromEntries(filiais.map(f => [f.id, f])), nomeFil = e => e.filial_id ? filMap[e.filial_id]?.nome || 'Filial' : 'Matriz';
     const abas = [['info', 'Informações', true], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['consumo', 'Consumo e faturamento', veValores()],
-      ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner')], ['agente', 'Agente coletor', podeAlgum('agente.gerenciar', 'equipamentos.ver')], ['portal', 'Acesso do cliente', podeAlgum('acessos.ver', 'acessos.editar')]].filter(a => a[2]);
+      ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner')], ['agente', 'Agente coletor', podeAlgum('agente.gerenciar', 'equipamentos.ver')], ['auditech', 'Auditech', pode('auditech.ver')], ['portal', 'Acesso do cliente', podeAlgum('acessos.ver', 'acessos.editar')]].filter(a => a[2]);
     if (!abas.some(a => a[0] === aba)) aba = 'info';
     vista().innerHTML = `
       <a class="voltar" href="#/clientes">← Clientes</a>
@@ -1167,6 +1167,7 @@ const Equipe = {
       <div class="ap-abas">${abas.map(([k, t]) => `<a href="#/cliente?id=${id}&aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="cd-aba"></div>`;
     const corpo = $('#cd-aba');
+    if (aba === 'auditech') { if ($('#cd-editar')) $('#cd-editar').onclick = () => this.modalCliente(c); return Auditech.tela({ clienteId: id, alvo: corpo }); }
     if (aba === 'info') {
       const contatoFil = f => f.contato_proprio ? [f.contato, f.telefone, f.email].filter(Boolean).map(esc).join('<br>') || '—' : '<span class="muted">Mesmo da matriz</span>';
       corpo.innerHTML = `<div class="grid-2 ci-info">

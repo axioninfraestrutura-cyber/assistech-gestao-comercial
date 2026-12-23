@@ -51,6 +51,8 @@ static class Instalador
     public static string Log { get { return Path.Combine(Pasta, "agente.log"); } }
     static readonly JavaScriptSerializer Ser = new JavaScriptSerializer();
     static bool limparPastaAoSair;
+    // /auditech sim|nao: auditoria de impressões (Auditech) neste computador, normalmente o servidor de impressão
+    public static string AuditechArg;
 
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 
@@ -75,6 +77,7 @@ static class Instalador
             else if (a == "chave" && i + 1 < args.Length) chave = args[++i];
             else if (a == "impressoras" && i + 1 < args.Length) impressoras = args[++i].ToLowerInvariant();
             else if (a == "computador" && i + 1 < args.Length) computador = args[++i].ToLowerInvariant();
+            else if (a == "auditech" && i + 1 < args.Length) AuditechArg = args[++i].ToLowerInvariant();
         }
         int r;
 #if DEMO
@@ -132,7 +135,7 @@ static class Instalador
             if (st != 200) { rel(st == 0 ? "Sem conexão com o AssisPrint." : (Texto(resp, "erro") ?? "Chave recusada."), 3); return 1; }
             bool buscar = impressoras != null ? (impressoras.StartsWith("s") || impressoras == "1" || impressoras.StartsWith("y")) : Texto(resp, "coletor_impressoras") == null;
             bool inventario = computador == null || Sim(computador);
-            return InstalarCom(resp, n, buscar, inventario, faixas, rel);
+            return InstalarCom(resp, n, buscar, inventario, AuditechArg != null && Sim(AuditechArg), faixas, rel);
         }
         catch (Exception e) { rel(e.Message, 3); return 1; }
     }
@@ -178,11 +181,12 @@ static class Instalador
         return File.Exists(Path.Combine(Pasta, "config.json")) || Rodar("schtasks.exe", "/Query /TN \"" + TAREFA + "\"", true) == 0;
     }
     public static string ClienteInstalado() { return Texto(LerJson(Path.Combine(Pasta, "config.json")), "cliente"); }
+    public static bool AuditechInstalado() { object v; return LerJson(Path.Combine(Pasta, "config.json")).TryGetValue("auditech", out v) && v is bool && (bool)v; }
 
     // ------------------------------------------------------------------ instalar (depois da chave aceita)
-    public static int InstalarCom(Dictionary<string, object> resp, string chaveOk, bool buscar, bool inventario, string faixas, Relato rel)
+    public static int InstalarCom(Dictionary<string, object> resp, string chaveOk, bool buscar, bool inventario, bool auditech, string faixas, Relato rel)
     {
-        if (!buscar && !inventario) throw new Exception("Escolha ao menos uma coleta: as impressoras da rede ou este computador.");
+        if (!buscar && !inventario && !auditech) throw new Exception("Escolha ao menos uma coleta: as impressoras da rede, este computador ou a auditoria de impressões.");
         string url = Texto(LerConfigEmbutida(), "url") ?? URL_PADRAO;
         string cliente = Texto(resp, "cliente"), token = Texto(resp, "token");
         string cfgArq = Path.Combine(Pasta, "config.json");
@@ -220,6 +224,7 @@ static class Instalador
         cfg["chave_hash"] = Sha256(chaveOk);
         cfg["impressoras"] = buscar;
         cfg["inventario"] = inventario;
+        cfg["auditech"] = auditech;
         cfg["termo_versao"] = Termo.VERSAO;
         if (faixas != null) cfg["faixas"] = faixas.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
         if (!cfg.ContainsKey("faixas")) cfg["faixas"] = new string[0];

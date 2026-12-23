@@ -2,11 +2,20 @@
 //   Locação · Impressão por impressora (contratos sem franquia) · Franquia (contratos com franquia) · Geral de todas as empresas (administrador).
 // "Imprimir / Salvar PDF" usa a impressão do navegador: só a folha do relatório sai no papel.
 
+// ícones dos tipos (botões da tela Relatórios)
+const ICO_REL = {
+  locacao: '<path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2M4 12h16"/>',
+  impressao: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  franquia: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>',
+  geral: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  auditech: '<path d="M9 4h6l3 3v13H6V4z"/><path d="M9 11h6M9 15h4"/><circle cx="17.5" cy="17.5" r="3"/><path d="M19.6 19.6 22 22"/>',
+};
 const TIPOS_REL = {
   locacao: { nome: 'Locação', desc: 'total de locação das impressoras' },
   impressao: { nome: 'Impressão', desc: 'páginas e custo por impressora' },
   franquia: { nome: 'Franquia', desc: 'páginas da franquia e excedente' },
   geral: { nome: 'Geral', desc: 'todas as empresas: locação e impressão' },
+  auditech: { nome: 'Auditech', desc: 'quem imprimiu, documento e páginas' },
 };
 // Empresas com franquia não emitem o relatório de impressão por impressora (ele mostra o preço de cada página).
 const tiposDoCliente = c => c?.modalidade === 'pagina' ? ['locacao', 'impressao'] : ['locacao', 'franquia'];
@@ -63,6 +72,15 @@ const Relatorios = {
     const clis = chk(await (equipe ? sb.from('clientes').select(CLI_REL).eq('ativo', true).order('nome') : sb.from('clientes').select(CLI_REL).eq('id', Est.eu.cliente_id)));
     if (!clis.length) { vista().innerHTML = '<div class="vazio">Nenhum contrato ativo.</div>'; return; }
     const cli = clis.find(c => c.id === st.cli) || clis[0];
+    // Auditech (auditoria de impressões): relatório próprio, com período e filtros de pessoa, setor, computador e impressora
+    const podeAud = equipe ? pode('auditech.ver') : pode('portal.auditech');
+    const tiposAud = [...(equipe ? ['locacao', 'impressao', 'franquia', ...(admin ? ['geral'] : [])] : tiposDoCliente(cli)), ...(podeAud ? ['auditech'] : [])];
+    const botoesTipo = atual => `<div class="rs-tipos" id="rel-tipo">${tiposAud.map(t => {
+      const ok = t === 'geral' || t === 'auditech' || tiposDoCliente(cli).includes(t), mot = t === 'impressao' ? 'Só para contratos sem franquia' : t === 'franquia' ? 'Só para contratos com franquia' : '';
+      return `<button type="button" data-tipo="${t}" class="${t === atual ? 'ativo' : ''}" ${ok ? '' : `disabled title="${mot}"`}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO_REL[t]}</svg>
+        <span><b>${TIPOS_REL[t].nome}</b><small>${ok ? TIPOS_REL[t].desc : mot}</small></span></button>`; }).join('')}</div>`;
+    if (st.tipo === 'auditech' && podeAud) return Auditech.relatorio({ clis, cli, equipe, exporta, botoesTipo: botoesTipo('auditech'), mudarRel: alt => this.mudar(alt) });
     let tipo = st.tipo || 'locacao';
     if (tipo === 'geral' && !admin) tipo = 'locacao';
     if (tipo !== 'geral' && !tiposDoCliente(cli).includes(tipo)) tipo = 'locacao';
@@ -106,21 +124,13 @@ const Relatorios = {
     const rotuloPer = perAtual ? `${fmtData(perAtual.de)} a ${fmtData(perAtual.ate)}` : `${nomeMes(ano, mes)} · cada empresa no seu dia`;
     const incluidas = eqsVis.length - excl.size;
     const passo = (n, titulo, extra = '') => `<div class="rs-passo-tit"><span class="rs-n">${n}</span><b>${titulo}</b>${extra}</div>`;
-    const ICO = {
-      locacao: '<path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2M4 12h16"/>',
-      impressao: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
-      franquia: '<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>',
-      geral: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-    };
     let n = 0;
     vista().innerHTML = `
       <div class="ap-titulo no-print"><div><h1>Relatórios</h1><p class="muted">${equipe ? 'Monte o relatório em poucos passos: tipo, empresa, período e impressoras. A folha ao lado atualiza na hora.' : 'Monte o relatório em poucos passos: tipo, período e impressoras. A folha ao lado atualiza na hora.'}</p></div></div>
       <div class="rs-estudio">
         <aside class="rs-painel no-print">
           <section class="rs-passo">${passo(++n, 'Relatório')}
-            <div class="rs-tipos" id="rel-tipo">${tipos.map(t => `<button type="button" data-tipo="${t}" class="${t === tipo ? 'ativo' : ''}" ${permitido(t) ? '' : `disabled title="${motivo(t)}"`}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[t]}</svg>
-              <span><b>${TIPOS_REL[t].nome}</b><small>${permitido(t) ? TIPOS_REL[t].desc : motivo(t)}</small></span></button>`).join('')}</div>
+            ${botoesTipo(tipo)}
           </section>
           ${equipe && tipo !== 'geral' ? `<section class="rs-passo">${passo(++n, 'Empresa')}
             <select id="rel-cli" class="rs-campo">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}${c.modalidade === 'pagina' ? ' · sem franquia' : ' · com franquia'}</option>`).join('')}</select>
@@ -183,9 +193,15 @@ const Relatorios = {
     });
     if ($('#rel-todas')) $('#rel-todas').onclick = () => gravarExcl([]);
     if ($('#rel-busca')) $('#rel-busca').oninput = ev => { const q = ev.target.value.trim().toLowerCase(); $$('.rs-item').forEach(l => l.hidden = !!q && !l.dataset.busca.includes(q)); };
-    // zoom: "ajustar" (padrão) cabe a folha inteira na mesa, sempre com a largura do papel; − e + fixam um tamanho
+    this.ligarZoom();
+    if ($('#rel-imprimir')) $('#rel-imprimir').onclick = () => window.print();
+    if ($('#rel-csv')) $('#rel-csv').onclick = () => baixarCSV(csv.nome, csv.linhas);
+  },
+
+  // zoom: "ajustar" (padrão) cabe a folha inteira na mesa, sempre com a largura do papel; − e + fixam um tamanho
+  ligarZoom() {
     const PASSOS = [50, 60, 75, 90, 100, 115, 130], folhaEl = $('#rel-folha'), papelEl = $('.rs-papel');
-    let zoomAtual = PASSOS.includes(st.zoom) ? st.zoom : null;
+    let zoomAtual = PASSOS.includes(this.estado().zoom) ? this.estado().zoom : null;
     const aplicarZoom = () => {
       if (!folhaEl.isConnected) { window.removeEventListener('resize', aplicarZoom); return; }
       const z = zoomAtual ?? Math.max(30, Math.min(125, Math.floor((papelEl.clientWidth - 44) / 920 * 100)));
@@ -202,8 +218,6 @@ const Relatorios = {
     });
     window.addEventListener('resize', aplicarZoom);
     aplicarZoom();
-    if ($('#rel-imprimir')) $('#rel-imprimir').onclick = () => window.print();
-    if ($('#rel-csv')) $('#rel-csv').onclick = () => baixarCSV(csv.nome, csv.linhas);
   },
 
   // ---------- partes da folha ----------

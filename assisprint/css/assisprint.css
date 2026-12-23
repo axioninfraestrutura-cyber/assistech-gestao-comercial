@@ -1915,3 +1915,36 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .tn-menor b { font-size: 15px; }
 .tn-atencao { color: #b54708; }
 .tn-mais { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0; }
+
+/* ---------- Auditech (auditoria de impressões) ---------- */
+.au-filtros { margin-bottom: 14px; }
+.au-campos, .au-rel-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; }
+.au-rel-campos { grid-template-columns: 1fr; margin-bottom: 8px; }
+.rf-tabela.au-rf td.rf-esq:first-child { text-align: left; }
+.au-campos .campo, .au-rel-campos .campo { margin: 0; }
+.au-botoes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.au-botoes .ap-atalhos { padding: 0; }
+.au-acoes-aba { display: flex; justify-content: flex-end; gap: 8px; margin: 0 0 10px; }
+.au-aviso { background: var(--amarelo-claro, #fff7e0); color: #8a5a00; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin: 0 0 12px; }
+.au-vazio h3 { margin: 0 0 6px; }
+.au-grade { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .au-grade { grid-template-columns: 1fr; } }
+.au-cab { display: grid; grid-template-columns: 1fr;  align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.au-cab h3 { margin: 0; }
+.au-seg { grid-template-columns: repeat(4, 1fr); margin-bottom: 6px; }
+.au-lista, .au-ranking { min-width: 0; }
+.au-barras { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.au-bt { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.au-bt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-bt span { color: var(--muted); white-space: nowrap; font-size: 12px; }
+.au-barra { height: 7px; border-radius: 99px; background: var(--fundo); margin-top: 4px; overflow: hidden; }
+.au-barra i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--roxo), #22c3e6); }
+.au-lista .au-cab { margin: 0; padding-bottom: 0; }
+.au-tabela td.au-hora { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.au-tabela td.au-doc { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-tabela .num { text-align: right; }
+.rel-folha .au-rf-tit { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #333; }
+.rel-folha .au-rf-filtros { font-size: 12px; margin: 4px 0 8px; }
+.rel-folha .au-rf-total td { border-top: 2px solid #999; }
+.rel-folha .au-rf-det td { font-size: 11px; }
+.rel-folha .au-rf-det td.au-doc { max-width: 240px; word-break: break-word; }

@@ -33,7 +33,7 @@ class Assistente : Form
 
     // páginas e controles
     Panel pgBoas, pgTermo, pgChave, pgOpcoes, pgProgresso, pgFim;
-    CheckBox ckLi, ckAut, ckMostrar, ckImpressoras, ckComputador;
+    CheckBox ckLi, ckAut, ckMostrar, ckImpressoras, ckComputador, ckAuditech;
     TextBox txChave, txLog; Label lbChaveSt, lbCliente, lbOutro, lbEtapa, lbFimTit, lbFimTxt; LinkLabel lkLog;
     RichTextBox rtTermo; ProgressBar barra; int fimTipo;   // 1 ok, 2 aviso, 3 erro
 
@@ -201,7 +201,10 @@ class Assistente : Form
         Rotulo(pgOpcoes, "Hardware, programas, rede, uso e os monitores ligados nele.", M + 20, 278, LARG - 20, 22, 9.25f, FontStyle.Regular, Cinza);
         ckImpressoras = new CheckBox { Text = "Impressoras da rede (contadores e níveis de toner)", Bounds = new Rectangle(M, 308, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo };
         pgOpcoes.Controls.Add(ckImpressoras);
-        lbOutro = Rotulo(pgOpcoes, "", M + 20, 334, LARG - 20, 60, 9.25f, FontStyle.Regular, Cinza);
+        lbOutro = Rotulo(pgOpcoes, "", M + 20, 334, LARG - 20, 46, 9.25f, FontStyle.Regular, Cinza);
+        ckAuditech = new CheckBox { Text = "Auditar impressões (Auditech)", Bounds = new Rectangle(M, 382, LARG, 26), Font = new Font(FONTE, 10f, FontStyle.Bold), ForeColor = Titulo };
+        pgOpcoes.Controls.Add(ckAuditech);
+        Rotulo(pgOpcoes, "Só no servidor de impressão: registra quem imprimiu, de qual computador, o nome do documento, as páginas, a data e a hora.", M + 20, 408, LARG - 20, 40, 9.25f, FontStyle.Regular, Cinza);
     }
 
     void MontarProgresso(string titulo, string sub)
@@ -330,6 +333,7 @@ class Assistente : Form
         if (impressorasArg != null) padrao = impressorasArg.StartsWith("s") || impressorasArg == "1" || impressorasArg.StartsWith("y");
         ckImpressoras.Checked = padrao;
         if (computadorArg != null) ckComputador.Checked = Instalador.Sim(computadorArg);
+        ckAuditech.Checked = Instalador.AuditechArg != null ? Instalador.Sim(Instalador.AuditechArg) : Instalador.AuditechInstalado();
         lbOutro.Text = outro != null && !string.Equals(outro, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
             ? "O computador " + outro + " já procura as impressoras desta empresa. Só marque se este computador for fazer isso no lugar dele."
             : "Marque em apenas um computador por rede, de preferência um que fique ligado o dia todo. As impressoras precisam estar com o SNMP ativo (comunidade \"public\").";
@@ -337,10 +341,10 @@ class Assistente : Form
 
     void Instalar()
     {
-        bool buscar = ckImpressoras.Checked, inventario = ckComputador.Checked;
-        if (!buscar && !inventario) { MessageBox.Show(this, "Marque ao menos uma opção: as informações deste computador ou as impressoras da rede.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        bool buscar = ckImpressoras.Checked, inventario = ckComputador.Checked, auditech = ckAuditech.Checked;
+        if (!buscar && !inventario && !auditech) { MessageBox.Show(this, "Marque ao menos uma opção: as informações deste computador, as impressoras da rede ou a auditoria de impressões.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         Ir(paginas.IndexOf(pgProgresso));
-        Executar(delegate { return Instalador.InstalarCom(resp, chaveOk, buscar, inventario, faixas, Relatar); });
+        Executar(delegate { return Instalador.InstalarCom(resp, chaveOk, buscar, inventario, auditech, faixas, Relatar); });
     }
 
     delegate int Trabalho();
