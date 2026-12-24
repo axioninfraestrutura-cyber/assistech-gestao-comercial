@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.16.2'
+$VERSAO = '1.17.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1391,7 +1391,8 @@ $VIGIA_COTAS = @'
 # AssisPrint - vigia das cotas (servidor de impressão)
 # Criado pelo agente coletor quando as cotas do Auditech estão ligadas para a empresa. Roda como SISTEMA o tempo todo.
 # Segura cada trabalho que chega na fila, confere a cota do setor do computador que imprimiu e libera ou recusa o trabalho inteiro.
-# Saldo: cotas.json (gravado pelo agente a cada 15 minutos) menos o que este vigia liberou depois disso.
+# Saldo: cotas.json (gravado pelo agente a cada 15 minutos e conferido por este vigia no AssisPrint a cada minuto) menos o que
+# este vigia liberou depois da última impressão já contada lá.
 # Sem saldo atualizado há mais de 2 horas (sem internet): libera tudo e registra no histórico.
 param([string]$Pasta = $PSScriptRoot, [int]$MaxSegundos = 0, [switch]$Teste)
 $ErrorActionPreference = 'Stop'
@@ -1576,6 +1577,43 @@ function Conferir-Pdfs {
   }
 }
 
+# saldo direto do AssisPrint a cada minuto (em segundo plano): mudanças do portal (cota, extras, "nunca bloquear", setor) valem
+# em até 1 minuto, sem esperar a coleta de 15 minutos. As impressões só entram no saldo do AssisPrint quando a coleta as envia
+# (contado_ate, do auditech.json): o que o vigia liberou depois disso continua descontado aqui.
+$DADOS_AG = Split-Path $Pasta -Parent
+$busca = $null; $proxBusca = (Get-Date).AddSeconds(20); $limitesAntes = $null
+function Contado-Ate { try { return [string](Get-Content -Raw (Join-Path $DADOS_AG 'auditech.json') | ConvertFrom-Json).contado_ate } catch { return $null } }
+function Iniciar-Busca {
+  $cf = Ler-Json (Join-Path $DADOS_AG 'config.json'); if (-not $cf -or -not $cf.url -or -not $cf.token) { return $null }
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript({ param($url, $token, $pc)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $corpo = [ordered]@{ acao = 'cotas'; maquina = $pc; eventos = @() } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ($url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 20 -Headers @{ 'x-agente-token' = $token } `
+      -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo)) | ConvertTo-Json -Depth 6 -Compress
+  }).AddArgument([string]$cf.url).AddArgument([string]$cf.token).AddArgument($env:COMPUTERNAME)
+  return @{ ps = $ps; h = $ps.BeginInvoke(); antes = (Contado-Ate); em = Get-Date }
+}
+function Concluir-Busca($b) {
+  try {
+    $txt = $b.ps.EndInvoke($b.h)
+    if ($b.ps.HadErrors -or -not $txt) { return }
+    $r = [string]$txt[0] | ConvertFrom-Json
+    if (-not $r.ok -or $r.ligadas -ne $true -or -not $cotas -or $cotas.ligadas -ne $true) { return }   # ligar/desligar: fica com o agente
+    # a coleta mandou impressões no meio da busca: o saldo pode já ter descontado algo que ainda está na conta local; tenta de novo
+    $depois = Contado-Ate; if ($depois -ne $b.antes) { return }
+    $novo = [ordered]@{ ligadas = $true; copias = $cotas.copias; gerado_local = (Get-Date).ToUniversalTime().ToString('o')
+      contado_ate = $(if ($b.antes) { $b.antes } else { $cotas.contado_ate }); periodo_de = $r.periodo_de
+      setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes) }
+    $lim = ConvertTo-Json @($novo.setores, $novo.maquinas, $novo.computadores, $novo.excecoes) -Depth 6 -Compress
+    if ($null -ne $limitesAntes -and $lim -ne $limitesAntes) { Log 'Saldo das cotas atualizado pelo AssisPrint (mudança no portal)' }
+    $script:limitesAntes = $lim
+    $tmp = "$ARQ_COTAS.tmp"
+    [IO.File]::WriteAllText($tmp, ($novo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
+    Move-Item $tmp $ARQ_COTAS -Force
+  } catch { } finally { try { $b.ps.Dispose() } catch { } }
+}
+
 $cotas = $null; $cotasData = [datetime]::MinValue
 $liberados = New-Object System.Collections.ArrayList   # { setor, cor, folhas, em } liberados depois do último saldo
 $l = Ler-Json $ARQ_LIB; if ($l) { foreach ($x in @($l)) { [void]$liberados.Add($x) } }
@@ -1590,6 +1628,11 @@ try {
   while ($true) {
     if ($MaxSegundos -and ((Get-Date) - $inicio).TotalSeconds -gt $MaxSegundos) { break }
     [void][AssisFila]::Esperar(1000)
+    if (-not $Teste) {
+      if (-not $busca) { if ((Get-Date) -ge $proxBusca) { $busca = Iniciar-Busca; $proxBusca = (Get-Date).AddSeconds(60) } }
+      elseif ($busca.h.IsCompleted) { Concluir-Busca $busca; $busca = $null }
+      elseif (((Get-Date) - $busca.em).TotalSeconds -gt 40) { try { $busca.ps.Stop(); $busca.ps.Dispose() } catch { }; $busca = $null }
+    }
     # versão nova gravada pelo agente: encerra (a tarefa agendada abre a nova em até 5 minutos)
     if ($euData -and (Test-Path $eu) -and (Get-Item $eu).LastWriteTimeUtc -ne $euData) { Log 'Vigia atualizado: reiniciando'; break }
     # saldo novo do agente?
