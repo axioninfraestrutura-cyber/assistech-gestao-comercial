@@ -695,8 +695,23 @@ const Casca = {
       window.addEventListener('hashchange', () => this.marcarTela());
       window.addEventListener('popstate', () => { if (this.aberta && !history.state?.apGaveta) this.fechar(true); });
     }
+    // app antigo (sem localização): aviso no meio da tela com o botão de atualizar, uma vez por abertura do app
+    if (typeof Gps !== 'undefined' && Gps.appAntigo() && !sessionStorage.getItem('ap_atualizar_visto')) setTimeout(() => this.atualizar(), 300);
     // termo de uso: aceite no primeiro acesso (por pessoa, neste aparelho)
     if (localStorage.getItem('ap_termo_' + eu.user_id) !== TERMO_VERSAO) setTimeout(() => this.termo(true), 500);
+  },
+  atualizar() {
+    if (document.getElementById('ap-atualizar')) return;
+    const link = 'https://github.com/axioninfraestrutura-cyber/assistech-gestao-comercial/releases/latest/download/AssisPrint-Tecnicos.apk';
+    document.body.insertAdjacentHTML('beforeend', `<div id="ap-atualizar" class="ap-atualizar" role="dialog" aria-label="Atualizar o aplicativo"><div class="ap-atualizar-caixa">
+      <div class="ap-atualizar-ico">⬇</div><h2>Atualize o aplicativo</h2>
+      <p>Esta versão do AssisPrint Técnicos está desatualizada e não manda a sua localização. A Logística e o cliente não conseguem ver você no mapa.</p>
+      <ol><li>Toque em <b>Atualizar agora</b> e baixe o aplicativo.</li><li>Abra o arquivo baixado e toque em <b>Instalar</b> (por cima do app atual).</li><li>Abra o app e toque em <b>Permitir</b> quando ele pedir a localização.</li></ol>
+      <a class="btn btn-primario" id="ap-atualizar-ir" href="${link}">Atualizar agora</a>
+      <button type="button" class="btn" id="ap-atualizar-depois">Depois</button></div></div>`);
+    const fechar = () => { sessionStorage.setItem('ap_atualizar_visto', '1'); document.getElementById('ap-atualizar')?.remove(); };
+    document.getElementById('ap-atualizar-depois').onclick = fechar;
+    document.getElementById('ap-atualizar-ir').addEventListener('click', () => setTimeout(fechar, 500));
   },
   marcarTela() { document.body.dataset.tela = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'chamados'; },
 

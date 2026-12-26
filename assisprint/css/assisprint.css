@@ -2144,3 +2144,10 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .en-mapa { min-height: 60vh; }
 .en-aviso { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; border-left: 4px solid #d97706; }
 .en-aviso .btn { justify-content: center; text-decoration: none; }
+.ap-atualizar { box-sizing: border-box; position: fixed; inset: 0; z-index: 90; background: rgba(20,18,90,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ap-atualizar-caixa { box-sizing: border-box; max-height: calc(100vh - 40px); overflow-y: auto; background: var(--superficie); color: var(--texto); border-radius: 18px; padding: 22px 20px; width: min(420px, 100%); box-shadow: 0 20px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.ap-atualizar-caixa h2 { margin: 0; color: var(--titulo); font-size: 21px; }
+.ap-atualizar-caixa p { margin: 0; font-size: 14.5px; }
+.ap-atualizar-caixa ol { text-align: left; margin: 4px 0; padding-left: 20px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.ap-atualizar-caixa .btn { justify-content: center; min-height: 48px; font-size: 16px; text-decoration: none; }
+.ap-atualizar-ico { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; background: var(--roxo); color: #fff; display: grid; place-items: center; font-size: 26px; }
