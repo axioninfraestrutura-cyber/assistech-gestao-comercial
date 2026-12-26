@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.17.0'
+$VERSAO = '1.17.1'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -940,7 +940,8 @@ function Progresso([int]$pct, [string]$texto, [string]$estado = 'andando') {
 # entra no lugar. O app aberto percebe a versão nova e se reabre sozinho.
 function Arquivos-Do-Pacote([string]$codigo) {
   $l = @{}
-  $i = $codigo.IndexOf('<# AP-ARQUIVOS'); if ($i -lt 0) { return $l }
+  # LastIndexOf: o bloco fica no fim do pacote (o texto do agente também cita a marca, nos comentários)
+  $i = $codigo.LastIndexOf("`n<# AP-ARQUIVOS"); if ($i -lt 0) { return $l }
   $f = $codigo.IndexOf('#>', $i); if ($f -lt 0) { return $l }
   foreach ($linha in ($codigo.Substring($i, $f - $i) -split "`n")) {
     $p = $linha.Trim().Split('|'); if ($p.Count -eq 3 -and $p[0] -match '^[\w.-]+\.exe$') { $l[$p[0]] = @{ sha = $p[1]; dados = $p[2] } }
@@ -963,6 +964,7 @@ function Atualizar-Programas([string]$codigo, [string]$versao) {
   if (-not $faltam.Count) { return }
   if (-not $codigo) { $codigo = Codigo-Instalado }
   $arqs = Arquivos-Do-Pacote $codigo
+  if (-not $arqs.Count) { Escrever-Log "Atualização: o pacote $versao não traz o app e o programa; ficam os atuais"; return }
   $feitos = 0
   foreach ($p in $faltam) {
     $a = $arqs[$p.nome]; if (-not $a) { continue }   # pacote sem os programas (até a 1.15.1)
