@@ -1978,6 +1978,23 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .ct-alerta-erro { background: var(--vermelho-claro, #fde8e8); color: var(--vermelho, #c0392b); }
 .ct-extra-acoes { display: inline-flex; gap: 2px; margin-left: auto; }
 .ct-lista li .ct-extra-acoes .btn-icone { margin-left: 0; }
+/* painel que abre embaixo do botão (cota e extras), com barras deslizantes */
+.ct-tabela tr.ct-painel-tr > td { padding: 2px 10px 14px; border-top: 0; background: transparent; }
+.ct-lista li.ct-painel-li { display: block; padding: 0; border: 0; }
+.ct-painel { margin-left: auto; max-width: 680px; padding: 12px 14px; border: 1px solid var(--roxo-claro, var(--borda)); border-radius: 12px; background: var(--superficie, #fff); box-shadow: var(--sombra, 0 6px 18px rgba(0,0,0,.08)); font-size: 13px; }
+.ct-painel-tit { display: block; margin-bottom: 8px; color: var(--titulo); }
+.ct-painel-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 22px; }
+.ct-faixa-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ct-faixa-val { display: inline-flex; align-items: center; gap: 2px; }
+.ct-faixa-val b { min-width: 70px; text-align: center; color: var(--titulo); }
+.ct-faixa input[type=range] { width: 100%; margin: 6px 0 2px; accent-color: var(--roxo); cursor: pointer; }
+.ct-faixa-pe { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.ct-faixa-off input[type=range] { opacity: .35; cursor: default; }
+.ct-livre-ck { display: inline-flex; white-space: nowrap; flex: none; align-items: center; gap: 4px; cursor: pointer; color: var(--texto); }
+.ct-painel-motivo { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.ct-painel-motivo input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 8px; background: transparent; color: var(--texto); font: inherit; }
+.ct-painel-nota { margin: 10px 0 0; }
+.ct-painel-pe { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .ct-desc h3 { margin: 0; }
 .ct-desc-estado { display: flex; gap: 10px; align-items: baseline; margin: 10px 0 6px; }
 .ct-desc-estado .selo { flex: none; }

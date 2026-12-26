@@ -178,53 +178,84 @@ const Cotas = {
       if (tipo === 'pc') { const c = pcs.get(chave); return { tipo, nome: `computador ${c.computador}`, x: c, setor: c.setor }; }
       const s = porSetor.get(chave); return { tipo, nome: `setor ${s.setor}`, x: s, setor: s.setor };
     };
+    // painel pequeno que abre embaixo do botão (no lugar da janela): uma barra deslizante por campo, do mínimo permitido em diante
+    const arred = n => Math.ceil(n / 10) * 10;
+    const fecharPainel = () => { $$('.ct-painel-tr, .ct-painel-li', el).forEach(n => n.remove()); $$('[data-aberto]', el).forEach(b => delete b.dataset.aberto); };
+    const painel = (botao, { titulo, campos, extra = '', nota = '', salvar = 'Salvar', onSalvar }) => {
+      const jaAberto = botao.dataset.aberto === '1';
+      fecharPainel(); if (jaAberto) return;
+      botao.dataset.aberto = '1';
+      const corpo = `<div class="ct-painel"><b class="ct-painel-tit">${titulo}</b>
+        <div class="ct-painel-campos">${campos.map(c => `<div class="ct-faixa" data-campo="${c.id}">
+          <div class="ct-faixa-cab"><span>${c.nome}</span><span class="ct-faixa-val"><button type="button" class="btn-icone" data-passo="-1" title="Uma página a menos">−</button><b data-val></b><button type="button" class="btn-icone" data-passo="1" title="Uma página a mais">+</button></span></div>
+          <input type="range" min="${c.min}" max="${Math.max(c.max, c.valor || 0)}" step="1" value="${c.valor ?? c.min}" aria-label="${c.nome}">
+          <div class="ct-faixa-pe"><small>${c.dicaMin ?? `mínimo ${fmtNum(c.min)}`}</small>${c.livre ? `<label class="ct-livre-ck"><input type="checkbox" data-livre ${c.valor === null ? 'checked' : ''}> sem limite</label>` : ''}</div></div>`).join('')}</div>
+        ${extra}${nota ? `<p class="muted small ct-painel-nota">${nota}</p>` : ''}
+        <div class="ct-painel-pe"><button type="button" class="btn btn-sm" data-cancelar>Cancelar</button><button type="button" class="btn btn-sm btn-primario" data-salvar>${salvar}</button></div></div>`;
+      const tr = botao.closest('tr'), no = document.createElement(tr ? 'tr' : 'li');
+      if (tr) { no.className = 'ct-painel-tr'; no.innerHTML = `<td colspan="4">${corpo}</td>`; tr.after(no); }
+      else { no.className = 'ct-painel-li'; no.innerHTML = corpo; botao.closest('li').after(no); }
+      const parte = c => { const f = no.querySelector(`[data-campo="${c.id}"]`); return { f, r: f.querySelector('input[type=range]'), lv: f.querySelector('[data-livre]') }; };
+      // campo que a pessoa não mexeu fica como estava (ex.: cota já abaixo do impresso, salva só o outro campo)
+      const valor = c => { const { f, r, lv } = parte(c); if (c.travado) return null; if (!f.dataset.mexeu) return c.valor; return lv && lv.checked ? null : +r.value; };
+      const mostrar = () => campos.forEach(c => {
+        const { f, r, lv } = parte(c), livre = !!(lv && lv.checked), v = valor(c);
+        r.disabled = livre || !!c.travado; f.classList.toggle('ct-faixa-off', r.disabled);
+        f.querySelectorAll('[data-passo]').forEach(b => b.disabled = r.disabled);
+        f.querySelector('[data-val]').textContent = c.travado ? (c.textoTravado || '—') : v === null ? 'sem limite' : fmtNum(v) + (v < c.min ? ' (abaixo do impresso)' : '');
+      });
+      campos.forEach(c => {
+        const { f, r, lv } = parte(c), mexeu = () => { f.dataset.mexeu = '1'; mostrar(); };
+        r.addEventListener('input', mexeu); if (lv) lv.addEventListener('change', mexeu);
+        f.querySelectorAll('[data-passo]').forEach(b => b.onclick = () => { const n = +r.value + +b.dataset.passo; if (n > +r.max) r.max = n; if (n >= +r.min) r.value = n; mexeu(); });
+      });
+      mostrar();
+      no.querySelector('[data-cancelar]').onclick = fecharPainel;
+      const bs = no.querySelector('[data-salvar]');
+      bs.onclick = async () => {
+        bs.disabled = true;
+        try { await onSalvar(Object.fromEntries(campos.map(c => [c.id, valor(c)])), no); } catch (e) { erro(e); } finally { bs.disabled = false; }
+      };
+      no.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
     $$('[data-editar]', el).forEach(b => b.onclick = () => {
-      const a = alvo(b.dataset.editar), x = a.x;
+      const a = alvo(b.dataset.editar), x = a.x, s = a.tipo === 'pc' && a.setor ? porSetor.get(a.setor) : null;
       const dica = a.tipo === 'pc'
-        ? `Parte da cota do setor que este computador pode usar. ${a.setor && porSetor.get(a.setor) ? `O setor ${esc(a.setor)} tem ${porSetor.get(a.setor).limite_pb ?? 'sem limite de'} P&B e ${porSetor.get(a.setor).limite_cor ?? 'sem limite de'} coloridas.` : ''}`
-        : `Total do setor no mês. Depois você pode dividir entre os computadores (✎ Cota em cada um).${cli.franquia_pb ? ` A franquia do contrato é de ${fmtNum(cli.franquia_pb)} P&B${cli.franquia_cor ? ` e ${fmtNum(cli.franquia_cor)} coloridas` : ''}.` : ''}`;
-      // mínimo: o que já foi impresso no mês (descontadas as extras). Cota igual ao mínimo = para de imprimir até o mês zerar
+        ? `Parte da cota do setor que este computador pode usar.${s ? ` O setor ${esc(a.setor)} tem ${s.limite_pb ?? 'sem limite de'} P&B e ${s.limite_cor ?? 'sem limite de'} coloridas.` : ''}`
+        : `Total do setor no mês: depois dá para dividir entre os computadores (✎ Cota em cada um).${cli.franquia_pb ? ` A franquia do contrato é de ${fmtNum(cli.franquia_pb)} P&B${cli.franquia_cor ? ` e ${fmtNum(cli.franquia_cor)} coloridas` : ''}.` : ''}`;
+      // mínimo: o que já foi impresso no mês (descontadas as extras). Cota no mínimo = para de imprimir até o mês zerar
       const quem = a.tipo === 'pc' ? 'este computador' : 'este setor';
-      const minPb = Math.max(0, (x.usado_pb || 0) - (x.extra_pb || 0)), minCor = Math.max(0, (x.usado_cor || 0) - (x.extra_cor || 0));
-      const txtMin = (m, extra, usado, nome) => `${fmtNum(m)} ${nome}${extra && usado > m ? ` (imprimiu ${fmtNum(usado)}, ${fmtNum(usado - m)} pelas extras)` : ''}`;
-      abrirModal(`Cota do ${a.nome}`, `<div class="grid-form">
-        <label class="campo">Páginas preto e branco por mês<input type="number" id="ct-pb" min="${minPb}" step="1" value="${x.limite_pb ?? ''}" placeholder="sem limite"></label>
-        <label class="campo">Páginas coloridas por mês<input type="number" id="ct-cor" min="${minCor}" step="1" value="${x.limite_cor ?? ''}" placeholder="sem limite"></label>
-        <p class="muted small campo-largo">Em branco: sem limite. Mínimo neste mês: <b>${txtMin(minPb, x.extra_pb, x.usado_pb, 'P&B')}</b> e <b>${txtMin(minCor, x.extra_cor, x.usado_cor, 'coloridas')}</b>, o que já foi impresso. Com a cota igual ao mínimo, ${quem} para de imprimir até o mês zerar, depois de ${fmtData(fim)}. ${dica}</p>
-        <p class="ct-alerta ct-alerta-erro campo-largo" id="ct-alerta" hidden></p></div>`, {
-        onSalvar: async () => {
-          const ler = (id, min, nome) => { const v = $(id).value.trim(); if (v === '') return null; const n = Math.round(+v); if (!Number.isFinite(n) || n < 0) throw new Error('Informe um número de páginas (0 ou mais) ou deixe em branco');
-            if (n < min) throw new Error(`A cota ${nome} não pode ficar abaixo de ${fmtNum(min)}: é o que já foi impresso neste mês`); return n; };
-          const limite_pb = ler('#ct-pb', minPb, 'preto e branco'), limite_cor = ler('#ct-cor', minCor, 'colorida'), base = { cliente_id: cid, limite_pb, limite_cor, atualizado_em: new Date().toISOString(), atualizado_por: Est.eu.nome };
+      const min = t => Math.max(0, (x['usado_' + t] || 0) - (x['extra_' + t] || 0));
+      const teto = t => arred(Math.max(a.tipo === 'pc' && s && s['limite_' + t] !== null ? s['limite_' + t] : cli['franquia_' + t] || 0, (x['limite_' + t] || 0) * 2, min(t) + 100, 100));
+      const campo = (t, nome) => ({ id: t, nome, min: min(t), max: teto(t), valor: x['limite_' + t], livre: true,
+        dicaMin: `mínimo ${fmtNum(min(t))} (já impresso${x['extra_' + t] && x['usado_' + t] > min(t) ? `; ${fmtNum(x['usado_' + t] - min(t))} pelas extras` : ''})` });
+      painel(b, { titulo: `Cota do ${esc(a.nome)} por mês`, campos: [campo('pb', 'Preto e branco'), campo('cor', 'Coloridas')],
+        nota: `Com a cota no mínimo, ${quem} para de imprimir até o mês zerar, depois de ${fmtData(fim)}. ${dica}`,
+        onSalvar: async v => {
+          [['pb', 'preto e branco'], ['cor', 'colorida']].forEach(([t, nome]) => { if (v[t] !== null && v[t] !== x['limite_' + t] && v[t] < min(t)) throw new Error(`A cota ${nome} não pode ficar abaixo de ${fmtNum(min(t))}: é o que já foi impresso neste mês`); });
+          const base = { cliente_id: cid, limite_pb: v.pb, limite_cor: v.cor, atualizado_em: new Date().toISOString(), atualizado_por: Est.eu.nome };
           if (a.tipo === 'pc') {
-            if (limite_pb === null && limite_cor === null) chk(await sb.from('cotas_computador').delete().eq('cliente_id', cid).eq('computador', x.computador));
+            if (v.pb === null && v.cor === null) chk(await sb.from('cotas_computador').delete().eq('cliente_id', cid).eq('computador', x.computador));
             else chk(await sb.from('cotas_computador').upsert({ ...base, computador: x.computador }, { onConflict: 'cliente_id,computador' }));
           } else chk(await sb.from('cotas_setor').upsert({ ...base, setor: x.setor }, { onConflict: 'cliente_id,setor' }));
           toast('Cota salva: vale no servidor de impressão na hora'); recarregar();
         } });
-      const conferir = () => {
-        const partes = [['#ct-pb', minPb, 'preto e branco'], ['#ct-cor', minCor, 'coloridas']].map(([id, min, nome]) => {
-          const v = $(id).value.trim(); if (v === '') return null; const n = Math.round(+v);
-          return Number.isFinite(n) && n < min ? `${nome} no mínimo <b>${fmtNum(min)}</b>` : null;
-        }).filter(Boolean);
-        const al = $('#ct-alerta'); al.hidden = !partes.length;
-        if (partes.length) al.innerHTML = `⚠ Abaixo do que já foi impresso neste mês: ${partes.join(' e ')}. Com o mínimo, ${quem} já para de imprimir.`;
-      };
-      ['#ct-pb', '#ct-cor'].forEach(id => $(id).addEventListener('input', conferir)); conferir();
     });
     $$('[data-extra]', el).forEach(b => b.onclick = () => {
       const a = alvo(b.dataset.extra), x = a.x;
-      abrirModal(`Liberar páginas extras: ${a.nome}`, `<div class="grid-form">
-        <label class="campo">Páginas preto e branco<input type="number" id="ct-xpb" min="0" step="1" value="${x.limite_pb !== null ? 0 : ''}" ${x.limite_pb === null ? 'disabled placeholder="sem limite"' : ''}></label>
-        <label class="campo">Páginas coloridas<input type="number" id="ct-xcor" min="0" step="1" value="${x.limite_cor !== null ? 0 : ''}" ${x.limite_cor === null ? 'disabled placeholder="sem limite"' : ''}></label>
-        <label class="campo campo-largo">Motivo<input id="ct-xmot" maxlength="200" placeholder="ex.: fechamento do mês, pedido da Maria"></label>
-        <p class="muted small campo-largo">Vale só até ${fmtData(fim)} (fim deste mês de faturamento).${a.tipo === 'pc' ? ' As páginas extras do computador também somam na cota do setor dele.' : ''}</p></div>`, {
-        salvar: 'Liberar',
-        onSalvar: async () => {
-          const pb = Math.max(0, Math.round(+$('#ct-xpb').value || 0)), cor = Math.max(0, Math.round(+$('#ct-xcor').value || 0));
-          if (!pb && !cor) { toast('Informe quantas páginas liberar', 'erro'); return false; }
+      // já tem extra neste mês: abre a mesma, com a barra no que já foi liberado (ex.: 100 → arrasta para 200)
+      const ja = extrasMes.filter(e => a.tipo === 'pc' ? e.computador === x.computador : !e.computador && e.setor === x.setor).sort((p, q) => String(q.criado_em).localeCompare(String(p.criado_em)))[0];
+      if (ja) return editarExtra(b, ja);
+      const campo = (t, nome) => ({ id: t, nome, min: 0, max: arred(Math.max(100, x['limite_' + t] || 0)), valor: 0, travado: x['limite_' + t] === null, textoTravado: 'sem limite',
+        dicaMin: x['limite_' + t] === null ? 'não tem cota, não precisa de extra' : 'arraste para liberar' });
+      painel(b, { titulo: `Páginas extras para o ${esc(a.nome)}`, salvar: 'Liberar', campos: [campo('pb', 'Preto e branco'), campo('cor', 'Coloridas')],
+        extra: `<label class="ct-painel-motivo">Motivo <input data-motivo maxlength="200" placeholder="ex.: fechamento do mês, pedido da Maria"></label>`,
+        nota: `Vale só até ${fmtData(fim)} (fim deste mês de faturamento).${a.tipo === 'pc' ? ' As extras do computador também somam na cota do setor dele.' : ''}`,
+        onSalvar: async (v, no) => {
+          const pb = v.pb || 0, cor = v.cor || 0;
+          if (!pb && !cor) throw new Error('Arraste a barra para escolher quantas páginas liberar');
           chk(await sb.from('cotas_extras').insert({ cliente_id: cid, setor: a.setor || 'Sem setor', computador: a.tipo === 'pc' ? x.computador : null, pb, cor,
-            motivo: $('#ct-xmot').value.trim() || null, periodo_de: periodoDe, criado_por_nome: Est.eu.nome }));
+            motivo: no.querySelector('[data-motivo]').value.trim() || null, periodo_de: periodoDe, criado_por_nome: Est.eu.nome }));
           toast('Páginas extras liberadas: valem no servidor de impressão na hora'); recarregar();
         } });
     });
@@ -242,23 +273,19 @@ const Cotas = {
       if (!await confirmar('Remover esta pessoa da lista? Ela volta a seguir as cotas.')) return;
       try { chk(await sb.from('cotas_excecoes').delete().eq('id', +b.dataset.excApagar)); recarregar(); } catch (e) { erro(e); }
     });
-    $$('[data-extra-editar]', el).forEach(b => b.onclick = () => {
-      const r = extrasMes.find(e => e.id === +b.dataset.extraEditar); if (!r) return;
+    $$('[data-extra-editar]', el).forEach(b => b.onclick = () => { const r = extrasMes.find(e => e.id === +b.dataset.extraEditar); if (r) editarExtra(b, r); });
+    function editarExtra(b, r) {
       const m = usoExtra(r);
-      abrirModal(`Páginas extras: ${r.computador ? 'computador ' : 'setor '}${r.computador || r.setor}`, `<div class="grid-form">
-        <label class="campo">Páginas preto e branco<input type="number" id="ct-epb" min="${m.pb}" step="1" value="${r.pb}"></label>
-        <label class="campo">Páginas coloridas<input type="number" id="ct-ecor" min="${m.cor}" step="1" value="${r.cor}"></label>
-        <p class="muted small campo-largo">Já usadas desta extra: <b>${fmtNum(m.pb)} P&B</b> e <b>${fmtNum(m.cor)} coloridas</b>. A quantidade não pode ficar abaixo disso.
-          ${m.pb || m.cor ? 'Como já foi usada, esta extra não pode ser apagada: só ajustada.' : 'Ela ainda não foi usada: você também pode cancelar (✕ na lista).'}</p></div>`, {
-        onSalvar: async () => {
-          const ler = (id, min, nome) => { const v = $(id).value.trim(); const n = v === '' ? 0 : Math.round(+v); if (!Number.isFinite(n) || n < 0) throw new Error('Informe um número de páginas (0 ou mais)');
-            if (n < min) throw new Error(`${nome}: no mínimo ${fmtNum(min)}, que já foram usadas`); return n; };
-          const pb = ler('#ct-epb', m.pb, 'Preto e branco'), cor = ler('#ct-ecor', m.cor, 'Coloridas');
-          if (!pb && !cor) throw new Error('Para tirar todas as páginas, cancele a extra (✕ na lista)');
-          chk(await sb.from('cotas_extras').update({ pb, cor }).eq('id', r.id));
+      const campo = (t, nome) => ({ id: t, nome, min: m[t], max: arred(Math.max(200, r[t] * 3)), valor: r[t], dicaMin: m[t] ? `mínimo ${fmtNum(m[t])} (já usadas)` : 'nenhuma usada ainda' });
+      painel(b, { titulo: `Páginas extras do ${r.computador ? 'computador ' + esc(r.computador) : 'setor ' + esc(r.setor)}`, campos: [campo('pb', 'Preto e branco'), campo('cor', 'Coloridas')],
+        nota: `Já liberadas neste mês: ${[r.pb ? fmtNum(r.pb) + ' P&B' : '', r.cor ? fmtNum(r.cor) + ' coloridas' : ''].filter(Boolean).join(' e ') || 'nenhuma'}. Arraste para mais (liberar mais páginas) ou para menos. ` + (m.pb || m.cor ? 'Como já foi usada, esta extra não pode ser apagada: só ajustada, até o que já foi usado.' : 'Ainda não foi usada: dá para mudar à vontade ou cancelar (✕).'),
+        onSalvar: async v => {
+          if (v.pb < m.pb || v.cor < m.cor) throw new Error('A extra não pode ficar abaixo do que já foi usado');
+          if (!v.pb && !v.cor) throw new Error('Para tirar todas as páginas, cancele a extra (✕)');
+          chk(await sb.from('cotas_extras').update({ pb: v.pb, cor: v.cor }).eq('id', r.id));
           toast('Páginas extras ajustadas: vale no servidor de impressão na hora'); recarregar();
         } });
-    });
+    }
     $$('[data-extra-apagar]', el).forEach(b => b.onclick = async () => {
       if (!await confirmar('Cancelar estas páginas extras? O saldo diminui.')) return;
       try { chk(await sb.from('cotas_extras').delete().eq('id', +b.dataset.extraApagar)); recarregar(); } catch (e) { erro(e); }
