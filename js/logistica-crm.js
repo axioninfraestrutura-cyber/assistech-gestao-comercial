@@ -11,7 +11,7 @@ const lgPode = k => { const e = LogCRM.eu; if (!e) return false; if (e.papel ===
 
 window.LG_CTX = {
   db: () => apCliente(),
-  alvo: () => feVista(),
+  alvo: () => { const v = feVista(); v.classList.add('lg-largo'); return v; },
   pode: lgPode,
   eu: () => LogCRM.eu,
   topo: LG_TOPO,

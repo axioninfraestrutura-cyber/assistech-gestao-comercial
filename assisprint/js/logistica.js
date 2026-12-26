@@ -104,12 +104,12 @@ const Logistica = {
   // ---------- Colocar em rota: pontos no mapa, as duas opções de rota, motorista e salvar ----------
   async planejar(pedidos, depois) {
     const motoristas = chk(await LG.db().rpc('logistica_motoristas')) || [];
-    if (!motoristas.length) return toast('Nenhum motorista cadastrado. Em Acessos, crie a pessoa com o perfil "Motorista".', 'erro');
+    if (!motoristas.length) return toast('Ninguém pode levar entregas ainda. Em Acessos, crie a pessoa com o perfil "Motorista" ou "Técnico Assistech".', 'erro');
     const locs = chk(await LG.db().rpc('logistica_localizacoes')) || [];
     abrirModal(`Colocar ${pedidos.length} pedido(s) em rota`, `
       <div class="lg-plan">
         <div class="lg-plan-lado">
-          <label class="campo">Motorista<select id="lp-mot">${opcoes(motoristas.map(m => ({ v: m.user_id, t: m.nome })), '', 'Escolha o motorista')}</select></label>
+          <label class="campo">Quem vai levar<select id="lp-mot"><option value="">Escolha o motorista ou o técnico</option>${[['Motoristas', motoristas.filter(m => m.papel === 'motorista')], ['Técnicos da Assistech', motoristas.filter(m => m.papel !== 'motorista')]].filter(g => g[1].length).map(([g, l]) => `<optgroup label="${g}">${l.map(m => `<option value="${esc(m.user_id)}">${esc(m.nome)}</option>`).join('')}</optgroup>`).join('')}</select></label>
           <p class="small muted" id="lp-partida">A rota sai de onde o motorista estiver. Escolha o motorista para usar a localização dele agora.</p>
           <div id="lp-opcoes" class="lg-opcoes"><div class="muted small">Calculando os pontos no mapa…</div></div>
           <ol class="lg-ordem" id="lp-ordem"></ol>
@@ -119,7 +119,7 @@ const Logistica = {
       salvar: 'Salvar rota',
       onSalvar: async () => {
         const mot = motoristas.find(m => m.user_id === $('#lp-mot').value);
-        if (!mot) { $('#lp-mot').focus(); throw new Error('Escolha o motorista.'); }
+        if (!mot) { $('#lp-mot').focus(); throw new Error('Escolha quem vai levar: um motorista ou um técnico da Assistech.'); }
         const plano = planos[escolhido];
         if (!plano) throw new Error('Espere o cálculo da rota terminar.');
         const r = chk(await LG.db().from('rotas').insert({ motorista_id: mot.user_id, motorista_nome: mot.nome, modo: escolhido, distancia_m: plano.distancia, duracao_s: plano.duracao,
@@ -243,7 +243,7 @@ const Logistica = {
     try { mapa = await Mapa.criar($('#lg-vmapa')); } catch (e) { $('#lg-vmapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const desenhar = async () => {
       const locs = chk(await LG.db().rpc('logistica_localizacoes')) || [];
-      const tipo = l => LG.motorista(l.papel) ? 'Motorista' : 'Técnico';
+      const tipo = l => l.papel === 'motorista' ? 'Motorista' : 'Técnico';
       $('#lg-vl').innerHTML = `<h3>Agora</h3>${locs.length ? locs.map(l => `<button type="button" class="lg-pessoa" data-lat="${l.lat}" data-lng="${l.lng}">
         <span class="lg-ico-p ${tipo(l) === 'Motorista' ? 'mot' : 'tec'}">${tipo(l) === 'Motorista' ? '🚚' : '🔧'}</span><div><b>${esc(l.nome)}</b>
         <small>${tipo(l)}${l.rota_status === 'em_andamento' ? ' · em entrega' : ''} · ${relativo(l.atualizado_em)}</small></div></button>`).join('')

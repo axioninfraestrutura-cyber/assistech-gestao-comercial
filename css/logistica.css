@@ -130,3 +130,10 @@
 .en-prev img { max-width: 100%; max-height: 200px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--borda); background: #fff; }
 .en-mapa { min-height: 60vh; }
 .ap-titulo .btn-link { background: none; border: 0; padding: 0; color: var(--roxo); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+/* tela larga: usa a largura do monitor */
+.portal-vista.lg-largo { max-width: none; padding: 26px 32px 60px; }
+.ap-abas { overflow-y: hidden; scrollbar-width: none; }
+.ap-abas::-webkit-scrollbar { display: none; }
+@media (max-width: 700px) { .portal-vista.lg-largo { padding: 20px 14px 50px; } }
+.modal.modal-largo { width: min(1500px, 96vw); max-height: 96vh; }
+@media (min-width: 1400px) { .lg-plan { min-height: 62vh; } }

@@ -270,7 +270,7 @@ const App = {
     if (Portal.temModulo('quadros')) { portal.quadros = () => Quadros.inicio(); portal.quadro = p => Quadros.rota(p); }
     if (Portal.temModulo('fechamentos')) portal.fechamentos = p => Fechamentos.tela(p);
     if (Portal.temModulo('logistica')) { portal.logistica = p => LogisticaCRM.tela(p); portal['entrega-comprovante'] = p => LogisticaCRM.comprovante(p); }
-    if (nome !== 'logistica' && typeof Logistica !== 'undefined') Logistica.parar();
+    if (!['logistica', 'entrega-comprovante'].includes(nome)) { if (typeof Logistica !== 'undefined') Logistica.parar(); document.getElementById('portal-vista')?.classList.remove('lg-largo'); }
     if (Portal.ehAdmin()) portal.seguranca = p => Seguranca.tela(p);
     if (nome !== 'quadro') { Quadros.fecharCartao(false); Quadros.sairDoQuadro(); Quadros.vista(); }
     if (portal[nome] || !Portal.temModulo('comercial')) {
