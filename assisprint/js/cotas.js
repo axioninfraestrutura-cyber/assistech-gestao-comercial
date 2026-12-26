@@ -82,6 +82,15 @@ const Cotas = {
       const passa = (s.limite_pb !== null && dPb > s.limite_pb) || (s.limite_cor !== null && dCor > s.limite_cor);
       return `<small class="${passa ? 'ct-passou' : 'muted'}">dividido: ${fmtNum(dPb)} P&B · ${fmtNum(dCor)} cor${passa ? ' (passa da cota do setor)' : ''}</small>`;
     };
+    // páginas já usadas de uma extra: o que passou da cota (do computador e do setor dela) e as outras extras não cobrem
+    const usoExtra = r => {
+      const alvos = [r.computador ? pcs.get(r.computador) : null, porSetor.get(r.setor)].filter(Boolean);
+      const uso = t => Math.min(r[t] || 0, Math.max(0, ...alvos.map(s => {
+        const lim = s['limite_' + t]; if (lim === null || lim === undefined) return 0;
+        return (s['usado_' + t] || 0) - lim - ((s['extra_' + t] || 0) - (r[t] || 0));
+      })));
+      return { pb: uso('pb'), cor: uso('cor') };
+    };
     const acoes = (tipo, chave, x) => `${p.editar ? `<button class="btn btn-sm" data-editar="${tipo}|${esc(chave)}">✎ Cota</button>` : ''}${p.liberar && temLimite(x) ? `<button class="btn btn-sm" data-extra="${tipo}|${esc(chave)}">+ Extra</button>` : ''}`;
     const linhaPc = c => `<tr class="ct-pc"><td><span class="ct-pc-nome">↳ ${esc(c.computador)}</span></td><td>${barra(c.usado_pb, c.limite_pb, c.extra_pb)}</td><td>${barra(c.usado_cor, c.limite_cor, c.extra_cor)}</td><td class="ct-acoes">${acoes('pc', c.computador, c)}</td></tr>`;
 
@@ -136,7 +145,7 @@ const Cotas = {
         <div class="card card-pad">
           <h3>Extras deste mês</h3>
           ${extrasMes.length ? `<ul class="ct-lista">${extrasMes.map(x => `<li><b>${esc(x.computador || x.setor)}</b> ${[x.pb ? `+${fmtNum(x.pb)} P&B` : '', x.cor ? `+${fmtNum(x.cor)} cor` : ''].filter(Boolean).join(' · ')}
-            <small>${x.computador ? `computador do setor ${esc(x.setor)} · ` : ''}${esc(x.criado_por_nome || '')} em ${fmtDataHora(x.criado_em)}${x.motivo ? ' · ' + esc(x.motivo) : ''}</small>${p.editar ? `<button class="btn-icone" data-extra-apagar="${x.id}" title="Cancelar extra">✕</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted small">Nenhuma página extra liberada neste mês.</p>'}
+            <small>${x.computador ? (x.setor && x.setor !== 'Sem setor' ? `computador do setor ${esc(x.setor)} · ` : 'computador sem setor · ') : ''}${esc(x.criado_por_nome || '')} em ${fmtDataHora(x.criado_em)}${x.motivo ? ' · ' + esc(x.motivo) : ''}${(() => { const u = usoExtra(x); return u.pb || u.cor ? ` · já usadas: ${[u.pb ? `${fmtNum(u.pb)} P&B` : '', u.cor ? `${fmtNum(u.cor)} cor` : ''].filter(Boolean).join(' e ')}` : ''; })()}</small>${p.editar ? `<span class="ct-extra-acoes"><button class="btn-icone" data-extra-editar="${x.id}" title="Mudar a quantidade">✎</button>${usoExtra(x).pb || usoExtra(x).cor ? '' : `<button class="btn-icone" data-extra-apagar="${x.id}" title="Cancelar extra (ainda não foi usada)">✕</button>`}</span>` : ''}</li>`).join('')}</ul>` : '<p class="muted small">Nenhuma página extra liberada neste mês.</p>'}
         </div>
       </div>
       <div class="card ct-historico">
@@ -174,19 +183,34 @@ const Cotas = {
       const dica = a.tipo === 'pc'
         ? `Parte da cota do setor que este computador pode usar. ${a.setor && porSetor.get(a.setor) ? `O setor ${esc(a.setor)} tem ${porSetor.get(a.setor).limite_pb ?? 'sem limite de'} P&B e ${porSetor.get(a.setor).limite_cor ?? 'sem limite de'} coloridas.` : ''}`
         : `Total do setor no mês. Depois você pode dividir entre os computadores (✎ Cota em cada um).${cli.franquia_pb ? ` A franquia do contrato é de ${fmtNum(cli.franquia_pb)} P&B${cli.franquia_cor ? ` e ${fmtNum(cli.franquia_cor)} coloridas` : ''}.` : ''}`;
+      // mínimo: o que já foi impresso no mês (descontadas as extras). Cota igual ao mínimo = para de imprimir até o mês zerar
+      const quem = a.tipo === 'pc' ? 'este computador' : 'este setor';
+      const minPb = Math.max(0, (x.usado_pb || 0) - (x.extra_pb || 0)), minCor = Math.max(0, (x.usado_cor || 0) - (x.extra_cor || 0));
+      const txtMin = (m, extra, usado, nome) => `${fmtNum(m)} ${nome}${extra && usado > m ? ` (imprimiu ${fmtNum(usado)}, ${fmtNum(usado - m)} pelas extras)` : ''}`;
       abrirModal(`Cota do ${a.nome}`, `<div class="grid-form">
-        <label class="campo">Páginas preto e branco por mês<input type="number" id="ct-pb" min="0" step="1" value="${x.limite_pb ?? ''}" placeholder="sem limite"></label>
-        <label class="campo">Páginas coloridas por mês<input type="number" id="ct-cor" min="0" step="1" value="${x.limite_cor ?? ''}" placeholder="sem limite"></label>
-        <p class="muted small campo-largo">Em branco: sem limite. Neste mês já usou ${fmtNum(x.usado_pb)} P&B e ${fmtNum(x.usado_cor)} coloridas. ${dica}</p></div>`, {
+        <label class="campo">Páginas preto e branco por mês<input type="number" id="ct-pb" min="${minPb}" step="1" value="${x.limite_pb ?? ''}" placeholder="sem limite"></label>
+        <label class="campo">Páginas coloridas por mês<input type="number" id="ct-cor" min="${minCor}" step="1" value="${x.limite_cor ?? ''}" placeholder="sem limite"></label>
+        <p class="muted small campo-largo">Em branco: sem limite. Mínimo neste mês: <b>${txtMin(minPb, x.extra_pb, x.usado_pb, 'P&B')}</b> e <b>${txtMin(minCor, x.extra_cor, x.usado_cor, 'coloridas')}</b>, o que já foi impresso. Com a cota igual ao mínimo, ${quem} para de imprimir até o mês zerar, depois de ${fmtData(fim)}. ${dica}</p>
+        <p class="ct-alerta ct-alerta-erro campo-largo" id="ct-alerta" hidden></p></div>`, {
         onSalvar: async () => {
-          const ler = id => { const v = $(id).value.trim(); if (v === '') return null; const n = Math.round(+v); if (!Number.isFinite(n) || n < 0) throw new Error('Informe um número de páginas (0 ou mais) ou deixe em branco'); return n; };
-          const limite_pb = ler('#ct-pb'), limite_cor = ler('#ct-cor'), base = { cliente_id: cid, limite_pb, limite_cor, atualizado_em: new Date().toISOString(), atualizado_por: Est.eu.nome };
+          const ler = (id, min, nome) => { const v = $(id).value.trim(); if (v === '') return null; const n = Math.round(+v); if (!Number.isFinite(n) || n < 0) throw new Error('Informe um número de páginas (0 ou mais) ou deixe em branco');
+            if (n < min) throw new Error(`A cota ${nome} não pode ficar abaixo de ${fmtNum(min)}: é o que já foi impresso neste mês`); return n; };
+          const limite_pb = ler('#ct-pb', minPb, 'preto e branco'), limite_cor = ler('#ct-cor', minCor, 'colorida'), base = { cliente_id: cid, limite_pb, limite_cor, atualizado_em: new Date().toISOString(), atualizado_por: Est.eu.nome };
           if (a.tipo === 'pc') {
             if (limite_pb === null && limite_cor === null) chk(await sb.from('cotas_computador').delete().eq('cliente_id', cid).eq('computador', x.computador));
             else chk(await sb.from('cotas_computador').upsert({ ...base, computador: x.computador }, { onConflict: 'cliente_id,computador' }));
           } else chk(await sb.from('cotas_setor').upsert({ ...base, setor: x.setor }, { onConflict: 'cliente_id,setor' }));
           toast('Cota salva: vale no servidor de impressão na hora'); recarregar();
         } });
+      const conferir = () => {
+        const partes = [['#ct-pb', minPb, 'preto e branco'], ['#ct-cor', minCor, 'coloridas']].map(([id, min, nome]) => {
+          const v = $(id).value.trim(); if (v === '') return null; const n = Math.round(+v);
+          return Number.isFinite(n) && n < min ? `${nome} no mínimo <b>${fmtNum(min)}</b>` : null;
+        }).filter(Boolean);
+        const al = $('#ct-alerta'); al.hidden = !partes.length;
+        if (partes.length) al.innerHTML = `⚠ Abaixo do que já foi impresso neste mês: ${partes.join(' e ')}. Com o mínimo, ${quem} já para de imprimir.`;
+      };
+      ['#ct-pb', '#ct-cor'].forEach(id => $(id).addEventListener('input', conferir)); conferir();
     });
     $$('[data-extra]', el).forEach(b => b.onclick = () => {
       const a = alvo(b.dataset.extra), x = a.x;
@@ -217,6 +241,23 @@ const Cotas = {
     $$('[data-exc-apagar]', el).forEach(b => b.onclick = async () => {
       if (!await confirmar('Remover esta pessoa da lista? Ela volta a seguir as cotas.')) return;
       try { chk(await sb.from('cotas_excecoes').delete().eq('id', +b.dataset.excApagar)); recarregar(); } catch (e) { erro(e); }
+    });
+    $$('[data-extra-editar]', el).forEach(b => b.onclick = () => {
+      const r = extrasMes.find(e => e.id === +b.dataset.extraEditar); if (!r) return;
+      const m = usoExtra(r);
+      abrirModal(`Páginas extras: ${r.computador ? 'computador ' : 'setor '}${r.computador || r.setor}`, `<div class="grid-form">
+        <label class="campo">Páginas preto e branco<input type="number" id="ct-epb" min="${m.pb}" step="1" value="${r.pb}"></label>
+        <label class="campo">Páginas coloridas<input type="number" id="ct-ecor" min="${m.cor}" step="1" value="${r.cor}"></label>
+        <p class="muted small campo-largo">Já usadas desta extra: <b>${fmtNum(m.pb)} P&B</b> e <b>${fmtNum(m.cor)} coloridas</b>. A quantidade não pode ficar abaixo disso.
+          ${m.pb || m.cor ? 'Como já foi usada, esta extra não pode ser apagada: só ajustada.' : 'Ela ainda não foi usada: você também pode cancelar (✕ na lista).'}</p></div>`, {
+        onSalvar: async () => {
+          const ler = (id, min, nome) => { const v = $(id).value.trim(); const n = v === '' ? 0 : Math.round(+v); if (!Number.isFinite(n) || n < 0) throw new Error('Informe um número de páginas (0 ou mais)');
+            if (n < min) throw new Error(`${nome}: no mínimo ${fmtNum(min)}, que já foram usadas`); return n; };
+          const pb = ler('#ct-epb', m.pb, 'Preto e branco'), cor = ler('#ct-ecor', m.cor, 'Coloridas');
+          if (!pb && !cor) throw new Error('Para tirar todas as páginas, cancele a extra (✕ na lista)');
+          chk(await sb.from('cotas_extras').update({ pb, cor }).eq('id', r.id));
+          toast('Páginas extras ajustadas: vale no servidor de impressão na hora'); recarregar();
+        } });
     });
     $$('[data-extra-apagar]', el).forEach(b => b.onclick = async () => {
       if (!await confirmar('Cancelar estas páginas extras? O saldo diminui.')) return;

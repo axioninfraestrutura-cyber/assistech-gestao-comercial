@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.19.0'
+$VERSAO = '1.19.1'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1273,20 +1273,50 @@ function Resumo-Copias($erro) {
 # IP da impressora pela porta: TCP/IP padrão (endereço na porta) ou WSD (o Windows guarda o UUID da impressora; o endereço
 # está no dispositivo WSD com esse UUID, ex.: http://192.168.0.46:3911/)
 $script:wsdIps = $null
+# IPv4 de um endereço físico (MAC) pela tabela de vizinhos da rede; ignora 169.254 (sem DHCP)
+function Ipv4-Do-Mac([string]$mac) {
+  if (-not $mac -or $mac -match '^(00-){5}00$') { return $null }
+  $v = @(Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.LinkLayerAddress -eq $mac -and $_.IPAddress -notlike '169.254.*' } |
+    Sort-Object { if ($_.State -eq 'Reachable') { 0 } else { 1 } })
+  if ($v.Count) { return $v[0].IPAddress } else { return $null }
+}
+# impressora WSD que o Windows achou só pelo IPv6 (fe80::...): MAC pela tabela de vizinhos ou pelo próprio endereço (EUI-64), depois o IPv4 desse MAC
+function Ipv4-Do-Ipv6([string]$v6) {
+  $macs = @(Get-NetNeighbor -IPAddress $v6 -ErrorAction SilentlyContinue | ForEach-Object { $_.LinkLayerAddress } | Where-Object { $_ -and $_ -notmatch '^(00-){5}00$' })
+  $g = @(($v6 -replace '%.*$', '') -split ':' | Where-Object { $_ -ne '' })
+  if ($g.Count -ge 4) {
+    $h = (@($g[-4..-1] | ForEach-Object { $_.PadLeft(4, '0') }) -join '')
+    if ($h.Length -eq 16 -and $h.Substring(6, 4) -eq 'fffe') {
+      $b0 = [Convert]::ToInt32($h.Substring(0, 2), 16) -bxor 2
+      $macs += (('{0:X2}' -f $b0) + '-' + (@($h.Substring(2, 4), $h.Substring(10, 6)) -join '' -replace '(..)(?!$)', '$1-')).ToUpperInvariant()
+    }
+  }
+  foreach ($m in $macs) { $ip = Ipv4-Do-Mac $m; if ($ip) { return $ip } }
+  return $null
+}
 function Ip-Da-Porta([string]$porta) {
   $ip = $null; try { $ip = (Get-PrinterPort -Name $porta -ErrorAction Stop).PrinterHostAddress } catch { }
   if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') { return $ip }
   if ($porta -notlike 'WSD-*') { return $null }
   try { $uuid = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\$porta" -ErrorAction Stop).'Printer UUID' } catch { return $null }
   if (-not $uuid) { return $null }
+  $uuid = $uuid.ToLowerInvariant()
   if ($null -eq $script:wsdIps) {
     $script:wsdIps = @{}
     foreach ($d in @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\DAFWSDPROVIDER\URN:UUID:*' })) {
+      if ($d.InstanceId -notmatch 'URN:UUID:([0-9A-F-]{36})') { continue }
+      $u = $matches[1].ToLowerInvariant(); if ($script:wsdIps[$u]) { continue }
       $l = $null; try { $l = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_LocationInfo' -ErrorAction Stop).Data } catch { }
-      if ($l -match '//(\d{1,3}(\.\d{1,3}){3})[:/]' -and $d.InstanceId -match 'URN:UUID:([0-9A-F-]{36})') { $script:wsdIps[$matches[1].ToLowerInvariant()] = ($l -replace '^.*?//(\d{1,3}(\.\d{1,3}){3}).*$', '$1') }
+      if ($l -match '//(\d{1,3}(\.\d{1,3}){3})[:/]') { $script:wsdIps[$u] = $matches[1] }
+      elseif ($l -match '//\[([0-9a-fA-F:]+(%\d+)?)\]') { $v4 = Ipv4-Do-Ipv6 $matches[1]; if ($v4) { $script:wsdIps[$u] = $v4 } }
     }
   }
-  return $script:wsdIps[$uuid.ToLowerInvariant()]
+  # último IP achado de cada impressora WSD: vale quando a tabela de vizinhos ainda não tem o IPv4 dela
+  $arq = Join-Path $DADOS 'wsd-ips.json'; $memo = @{}
+  try { $j = Get-Content $arq -Raw -ErrorAction Stop | ConvertFrom-Json; foreach ($k in $j.PSObject.Properties) { $memo[$k.Name] = [string]$k.Value } } catch { }
+  $ip = $script:wsdIps[$uuid]
+  if ($ip) { if ($memo[$uuid] -ne $ip) { $memo[$uuid] = $ip; try { [IO.File]::WriteAllText($arq, ($memo | ConvertTo-Json -Compress)) } catch { } }; return $ip }
+  return $memo[$uuid]
 }
 function Filas-Do-Servidor {
   # impressoras deste computador ligadas a um IP (porta TCP/IP padrão); as virtuais (PDF, OneNote, fax...) ficam de fora

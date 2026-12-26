@@ -1974,6 +1974,10 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 @media (max-width: 900px) { .ct-grade { grid-template-columns: 1fr; } }
 .ct-grade h3 { margin: 0; }
 .ct-desc { margin-bottom: 14px; }
+.ct-alerta { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--amarelo-claro, #fff4d6); color: #8a5a00; font-size: 13px; line-height: 1.45; }
+.ct-alerta-erro { background: var(--vermelho-claro, #fde8e8); color: var(--vermelho, #c0392b); }
+.ct-extra-acoes { display: inline-flex; gap: 2px; margin-left: auto; }
+.ct-lista li .ct-extra-acoes .btn-icone { margin-left: 0; }
 .ct-desc h3 { margin: 0; }
 .ct-desc-estado { display: flex; gap: 10px; align-items: baseline; margin: 10px 0 6px; }
 .ct-desc-estado .selo { flex: none; }
