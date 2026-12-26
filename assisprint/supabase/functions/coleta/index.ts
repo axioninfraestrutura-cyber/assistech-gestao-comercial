@@ -150,7 +150,11 @@ async function receberFila(db: any, clienteId: number, maquina: string, maquinaI
   return { ok: true, aplicar: true, servidor: srv, filas, aviso: c.fila_aviso !== false, disponiveis };
 }
 // deno-lint-ignore no-explicit-any
-async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null, filas: unknown = null) {
+async function receberCotas(db: any, clienteId: number, servidor: string, eventos: unknown, maquinaId: string | null = null, copiasInfo: unknown = null, filas: unknown = null, avisos: unknown = null) {
+  // recusas que o servidor não conseguiu avisar direto na tela (agente 1.20+): o agente do computador de quem imprimiu mostra
+  const avs = (Array.isArray(avisos) ? avisos : []).slice(0, 50).map((a: Record<string, unknown>) => ({ cliente_id: clienteId, computador: hostDe(txt(a.computador, 120)), texto: txt(a.texto, 600) }))
+    .filter((a) => a.computador && a.texto);
+  if (avs.length) await db.from("cota_avisos").insert(avs);
   // impressoras de rede do servidor e como estão compartilhadas (agente 1.13+): base da fila central
   if (maquinaId && Array.isArray(filas)) {
     const fl = filas.slice(0, 50).map((f: Record<string, unknown>) => ({ nome: txt(f.nome, 200), share: txt(f.share, 80), ip: txt(f.ip, 45), driver: txt(f.driver, 200) }))
@@ -243,7 +247,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("x-agente-token") ?? "").trim();
   if (!token) return json({ erro: "Token do agente ausente ou inválido." }, 401);
 
-  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[]; copias?: unknown; filas?: unknown; estado?: unknown };
+  let b: { acao?: string; maquina?: string; maquina_id?: string; versao?: string; redes?: string[]; impressoras?: Imp[]; trabalhos?: Trab[]; eventos?: Ev[]; copias?: unknown; filas?: unknown; estado?: unknown; avisos?: unknown };
   try { b = await req.json(); } catch { return json({ erro: "JSON inválido" }, 400); }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -268,9 +272,22 @@ Deno.serve(async (req) => {
   // Auditech: impressões lidas do registro do Windows no servidor de impressão
   if (b.acao === "auditech") return json(await receberAuditech(db, cli.id, au.tokenId, txt(b.maquina, 80) ?? "?", txt(b.maquina_id, 80), b.trabalhos));
   // Cotas por setor: histórico de bloqueios e saldo atual de cada setor para o servidor de impressão
-  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos, txt(b.maquina_id, 80), b.copias, b.filas));
+  if (b.acao === "cotas") return json(await receberCotas(db, cli.id, txt(b.maquina, 80) ?? "?", b.eventos, txt(b.maquina_id, 80), b.copias, b.filas, b.avisos));
   // Fila central: o computador pergunta se deve imprimir pela fila do servidor de impressão
-  if (b.acao === "fila") return json(await receberFila(db, cli.id, txt(b.maquina, 80) ?? "", txt(b.maquina_id, 80), b.estado));
+  if (b.acao === "fila") {
+    const r = await receberFila(db, cli.id, txt(b.maquina, 80) ?? "", txt(b.maquina_id, 80), b.estado);
+    // canal de avisos (agente 1.20+): o agente deste computador ouve e mostra na tela os documentos recusados pelo servidor
+    const { data: cc } = await db.from("clientes").select("cotas_ligadas, canal_aviso").eq("id", cli.id).single();
+    return json({ ...r, recusas: cc?.cotas_ligadas === true && cc.canal_aviso ? { topico: `ap-${cc.canal_aviso}`, chave: Deno.env.get("SUPABASE_ANON_KEY") ?? null } : null });
+  }
+  // avisos de documento recusado para este computador (agente 1.20+): entrega uma vez, só os dos últimos 15 minutos
+  if (b.acao === "avisos") {
+    const host = hostDe(txt(b.maquina, 80));
+    const { data } = await db.from("cota_avisos").update({ entregue_em: new Date().toISOString() }).eq("cliente_id", cli.id).eq("computador", host)
+      .is("entregue_em", null).gte("criado_em", new Date(Date.now() - 15 * 60e3).toISOString()).select("texto, criado_em");
+    await db.from("cota_avisos").delete().eq("cliente_id", cli.id).lt("criado_em", new Date(Date.now() - 864e5).toISOString());
+    return json({ ok: true, avisos: (data ?? []).sort((x: { criado_em: string }, y: { criado_em: string }) => x.criado_em.localeCompare(y.criado_em)).map((a: { texto: string }) => ({ texto: a.texto })) });
+  }
 
   const lista = Array.isArray(b.impressoras) ? b.impressoras.slice(0, 500) : [];
   const agora = new Date().toISOString();

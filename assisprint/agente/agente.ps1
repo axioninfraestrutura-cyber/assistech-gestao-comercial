@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.19.3'
+$VERSAO = '1.20.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1135,6 +1135,7 @@ function Sincronizar-Fila {
       -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($c)) }
   $r = & $chamar (& $relatorio)
   if (-not $r.ok) { throw "o AssisPrint recusou: $($r.erro)" }
+  if (-not $Testar) { Sincronizar-Avisos $r.recusas }
   # impressoras do servidor que o técnico pode instalar pelo app (tela Impressoras)
   try { [IO.File]::WriteAllText((Join-Path $DADOS 'fila-disponiveis.json'), (@{ em = (Get-Date).ToString('o'); servidor = $r.disponiveis.servidor; filas = @($r.disponiveis.filas) } | ConvertTo-Json -Depth 4 -Compress)) } catch { }
   # instaladas pelo app: a fila central automática nunca tira
@@ -1228,6 +1229,133 @@ function Sincronizar-Fila {
 # a cada coleta e mantém o vigia (cotas\vigia.ps1, tarefa "AssisPrint Cotas", como SISTEMA) segurando os trabalhos da fila.
 # O vigia grava cada recusa (ou liberação sem internet) em cotas\eventos; a coleta seguinte envia ao AssisPrint.
 $COTAS_TAREFA = 'AssisPrint Cotas'
+# ouvinte dos avisos de documento recusado, gravado em avisos\avisos.ps1 (computadores que imprimem pelo servidor de impressão)
+$AVISOS_TAREFA = 'AssisPrint Avisos'
+$AVISOS_RECUSA = @'
+# AssisPrint - avisos na tela deste computador
+# Criado pelo agente coletor quando as cotas do Auditech estão ligadas para a empresa. Roda como SISTEMA o tempo todo.
+# Fica ouvindo o canal de avisos da empresa (Supabase Realtime). Quando o servidor de impressão recusa um documento
+# deste computador (cota esgotada), o banco dá um sinal com o nome do computador; este ouvinte busca o texto pela função
+# coleta, com o token do agente, e mostra a mensagem na tela de quem está usando o computador.
+param([string]$Pasta = $PSScriptRoot, [int]$MaxSegundos = 0)
+$ErrorActionPreference = 'Stop'
+$DADOS_AG = Split-Path $Pasta -Parent
+$LOG = Join-Path $Pasta 'avisos.log'
+$ARQ_CANAL = Join-Path $Pasta 'canal.json'
+$EU_PC = $env:COMPUTERNAME.ToUpperInvariant()
+function Log([string]$m) {
+  try { if ((Test-Path $LOG) -and (Get-Item $LOG).Length -gt 256KB) { Remove-Item $LOG -Force }
+    [IO.File]::AppendAllText($LOG, ('{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m) + "`r`n", (New-Object Text.UTF8Encoding $false)) } catch { }
+}
+function Ler-Json($arq) { if (Test-Path $arq) { try { return Get-Content -Raw -Encoding UTF8 $arq | ConvertFrom-Json } catch { } }; return $null }
+function Mostrar([string]$texto) {
+  # msg.exe para todas as sessões deste computador: daqui (SISTEMA, no próprio computador) o Windows sempre entrega
+  try { $p = Start-Process -FilePath "$env:SystemRoot\System32\msg.exe" -ArgumentList @('*', '/time:300', $texto) -WindowStyle Hidden -PassThru
+    if (-not $p.WaitForExit(8000)) { try { $p.Kill() } catch { } } } catch { Log "Não consegui mostrar o aviso: $($_.Exception.Message)" }
+}
+function Buscar-Avisos {
+  $cf = Ler-Json (Join-Path $DADOS_AG 'config.json'); if (-not $cf -or -not $cf.url -or -not $cf.token) { return }
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $corpo = [ordered]@{ acao = 'avisos'; maquina = $env:COMPUTERNAME } | ConvertTo-Json -Compress
+    $r = Invoke-RestMethod -Method Post -Uri ($cf.url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 20 -Headers @{ 'x-agente-token' = $cf.token } `
+      -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+    foreach ($a in @($r.avisos)) { if ($a -and $a.texto) { Mostrar ([string]$a.texto); Log "Aviso mostrado: $($a.texto)" } }
+  } catch { Log "Não consegui buscar os avisos: $($_.Exception.Message)" }
+}
+
+$inicio = Get-Date
+$eu = $MyInvocation.MyCommand.Path; $euData = if ($eu) { (Get-Item $eu).LastWriteTimeUtc } else { $null }
+$canalData = if (Test-Path $ARQ_CANAL) { (Get-Item $ARQ_CANAL).LastWriteTimeUtc } else { $null }
+$canal = Ler-Json $ARQ_CANAL
+$cf = Ler-Json (Join-Path $DADOS_AG 'config.json')
+if (-not $canal -or -not $canal.topico -or -not $canal.chave -or -not $cf -or -not $cf.url) { exit 0 }
+Log 'Ouvinte dos avisos iniciado'
+# encerra quando o agente grava uma versão nova ou muda/tira o canal (a tarefa agendada abre de novo em até 5 minutos)
+$mudou = { ($euData -and (Test-Path $eu) -and (Get-Item $eu).LastWriteTimeUtc -ne $euData) -or -not (Test-Path $ARQ_CANAL) -or (Get-Item $ARQ_CANAL).LastWriteTimeUtc -ne $canalData -or
+  ($MaxSegundos -and ((Get-Date) - $inicio).TotalSeconds -gt $MaxSegundos) }
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$espera = 5; $sair = $false
+while (-not $sair) {
+  $ws = $null
+  try {
+    $ws = New-Object Net.WebSockets.ClientWebSocket
+    $ws.Options.KeepAliveInterval = [TimeSpan]::FromSeconds(20)
+    $u = [Uri](([string]$cf.url -replace '^https', 'wss').TrimEnd('/') + '/realtime/v1/websocket?apikey=' + [Uri]::EscapeDataString([string]$canal.chave) + '&vsn=1.0.0')
+    if (-not $ws.ConnectAsync($u, [Threading.CancellationToken]::None).Wait(15000)) { throw 'sem resposta do AssisPrint' }
+    $mandar = { param($o) $b = [Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Depth 6 -Compress))
+      if (-not $ws.SendAsync((New-Object ArraySegment[byte] (, $b)), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).Wait(10000)) { throw 'envio parado' } }
+    & $mandar @{ topic = "realtime:$($canal.topico)"; event = 'phx_join'; payload = @{ config = @{ broadcast = @{ self = $false }; presence = @{ key = '' }; private = $false } }; ref = '1' }
+    $buf = New-Object byte[] 16384; $ms = New-Object IO.MemoryStream; $batida = Get-Date; $t = $null; $ref = 1; $conferido = Get-Date
+    while ($ws.State -eq [Net.WebSockets.WebSocketState]::Open) {
+      if (-not $t) { $t = $ws.ReceiveAsync((New-Object ArraySegment[byte] (, $buf)), [Threading.CancellationToken]::None) }
+      if ($t.Wait(1000)) {
+        $r = $t.Result; $t = $null
+        if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { throw 'o AssisPrint fechou o canal' }
+        $ms.Write($buf, 0, $r.Count)
+        if ($r.EndOfMessage) {
+          $m = [Text.Encoding]::UTF8.GetString($ms.ToArray()); $ms.SetLength(0)
+          if ($m -match '"event":"broadcast"' -and $m -match '"event":"recusa"' -and $m -match ('"pc":\s*"' + [regex]::Escape($EU_PC) + '"')) { Buscar-Avisos }
+          elseif ($m -match '"event":"phx_reply"' -and $m -match '"ref":"1"') {
+            if ($m -match '"status":"ok"') { Log 'Canal de avisos ligado'; $espera = 5; Buscar-Avisos }   # (re)ligou: pode ter perdido um sinal
+            else { throw "canal recusado: $($m.Substring(0, [Math]::Min(200, $m.Length)))" } }
+          elseif ($m -match '"event":"(phx_error|phx_close)"') { throw 'o AssisPrint encerrou o canal' }
+        }
+      }
+      if (((Get-Date) - $batida).TotalSeconds -ge 25) { $ref++; & $mandar @{ topic = 'phoenix'; event = 'heartbeat'; payload = @{}; ref = "$ref" }; $batida = Get-Date }
+      if (((Get-Date) - $conferido).TotalSeconds -ge 30) { $conferido = Get-Date; if (& $mudou) { $sair = $true; break } }
+    }
+  } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Log "Canal de avisos fora do ar ($($e.Message))" }
+  finally { if ($ws) { try { $ws.Dispose() } catch { } } }
+  if ($sair -or (& $mudou)) { break }
+  Buscar-Avisos   # canal fora do ar: confere direto antes de tentar de novo
+  $ate = (Get-Date).AddSeconds($espera); $espera = [Math]::Min(120, $espera * 2)
+  while ((Get-Date) -lt $ate) { Start-Sleep -Milliseconds 500 }
+}
+Log 'Ouvinte dos avisos encerrado'
+'@
+function Sincronizar-Avisos($canal) {
+  $ErrorActionPreference = 'Continue'   # schtasks escreve no stderr quando a tarefa não existe
+  try {
+    $pasta = Join-Path $DADOS 'avisos'; $arqCanal = Join-Path $pasta 'canal.json'; $script = Join-Path $pasta 'avisos.ps1'
+    $existe = (& schtasks.exe /Query /TN $AVISOS_TAREFA 2>$null) -and $LASTEXITCODE -eq 0
+    # o servidor de impressão mostra os próprios avisos (o vigia); os outros computadores precisam do ouvinte
+    if (-not ($canal -and $canal.topico -and $canal.chave) -or $script:cfg.auditech -eq $true) {
+      if (Test-Path $arqCanal) { Remove-Item $arqCanal -Force -ErrorAction SilentlyContinue }   # o ouvinte vê e encerra
+      if ($existe) { & schtasks.exe /Delete /TN $AVISOS_TAREFA /F 2>$null | Out-Null; Escrever-Log 'Avisos de documento recusado: desligados neste computador' }
+      return
+    }
+    if (-not (Test-Path $pasta)) { New-Item -ItemType Directory -Path $pasta -Force | Out-Null }
+    $novo = [ordered]@{ topico = [string]$canal.topico; chave = [string]$canal.chave } | ConvertTo-Json -Compress
+    if (-not (Test-Path $arqCanal) -or [IO.File]::ReadAllText($arqCanal) -ne $novo) { [IO.File]::WriteAllText($arqCanal, $novo, (New-Object Text.UTF8Encoding $false)) }
+    if (-not (Test-Path $script) -or [IO.File]::ReadAllText($script) -ne $AVISOS_RECUSA) { [IO.File]::WriteAllText($script, $AVISOS_RECUSA, (New-Object Text.UTF8Encoding $true)) }
+    if (-not $existe) {
+      $acao = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+      $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>AssisPrint: mostra na tela os documentos recusados pelo servidor de impressão (cota esgotada). Criado pelo agente coletor da Assistech.</Description></RegistrationInfo>
+  <Triggers>
+    <BootTrigger><Enabled>true</Enabled></BootTrigger>
+    <TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority><Enabled>true</Enabled><Hidden>false</Hidden>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($acao))</Arguments></Exec></Actions>
+</Task>
+"@
+      $arqXml = Join-Path $env:TEMP 'assisprint-avisos.xml'
+      [IO.File]::WriteAllText($arqXml, $xml, [Text.Encoding]::Unicode)
+      & schtasks.exe /Create /TN $AVISOS_TAREFA /XML $arqXml /F 2>$null | Out-Null
+      $rc = $LASTEXITCODE; Remove-Item $arqXml -Force -ErrorAction SilentlyContinue
+      Escrever-Log $(if ($rc -eq 0) { 'Avisos de documento recusado: ligados neste computador' } else { "Avisos de documento recusado: não consegui criar a tarefa (código $rc)" })
+    }
+    & schtasks.exe /Run /TN $AVISOS_TAREFA 2>$null | Out-Null   # já rodando: o Windows ignora
+  } catch { Escrever-Log "Avisos de documento recusado: $($_.Exception.Message)" } finally { $ErrorActionPreference = 'Stop' }
+}
 # ---- cópia dos documentos: pasta só neste servidor, aberta só pelo usuário do Windows do gestor ----
 $PASTA_COPIAS = Join-Path $env:SystemDrive 'AssisPrint-Copias'
 function Preparar-Copias($cfg) {
@@ -1618,20 +1746,24 @@ $busca = $null; $proxBusca = (Get-Date).AddSeconds(20); $limitesAntes = $null
 function Contado-Ate { try { return [string](Get-Content -Raw (Join-Path $DADOS_AG 'auditech.json') | ConvertFrom-Json).contado_ate } catch { return $null } }
 function Iniciar-Busca {
   $cf = Ler-Json (Join-Path $DADOS_AG 'config.json'); if (-not $cf -or -not $cf.url -or -not $cf.token) { return $null }
+  # recusas que não chegaram à tela de quem imprimiu vão junto (o agente daquele computador mostra); mais de 10 minutos: perdeu a graça
+  $velho = (Get-Date).AddMinutes(-10); foreach ($a in @($avisosFila.ToArray())) { if ($a.quando -lt $velho) { $avisosFila.Remove($a) } }
+  $junto = @($avisosFila.ToArray())
+  $corpo = [ordered]@{ acao = 'cotas'; maquina = $env:COMPUTERNAME; eventos = @(); avisos = @($junto | ForEach-Object { [ordered]@{ computador = $_.computador; texto = $_.texto } }) } | ConvertTo-Json -Depth 4 -Compress
   $ps = [PowerShell]::Create()
-  [void]$ps.AddScript({ param($url, $token, $pc)
+  [void]$ps.AddScript({ param($url, $token, $corpo)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $corpo = [ordered]@{ acao = 'cotas'; maquina = $pc; eventos = @() } | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri ($url.TrimEnd('/') + '/functions/v1/coleta') -TimeoutSec 20 -Headers @{ 'x-agente-token' = $token } `
       -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo)) | ConvertTo-Json -Depth 6 -Compress
-  }).AddArgument([string]$cf.url).AddArgument([string]$cf.token).AddArgument($env:COMPUTERNAME)
-  return @{ ps = $ps; h = $ps.BeginInvoke(); antes = (Contado-Ate); em = Get-Date }
+  }).AddArgument([string]$cf.url).AddArgument([string]$cf.token).AddArgument($corpo)
+  return @{ ps = $ps; h = $ps.BeginInvoke(); antes = (Contado-Ate); em = Get-Date; avisos = $junto }
 }
 function Concluir-Busca($b) {
   try {
     $txt = $b.ps.EndInvoke($b.h)
     if ($b.ps.HadErrors -or -not $txt) { return }
     $r = [string]$txt[0] | ConvertFrom-Json
+    if ($r.ok) { foreach ($a in @($b.avisos)) { $avisosFila.Remove($a) } }   # recusas entregues ao AssisPrint
     if (-not $r.ok -or $r.ligadas -ne $true -or -not $cotas -or $cotas.ligadas -ne $true) { return }   # ligar/desligar: fica com o agente
     # a coleta mandou impressões no meio da busca: o saldo pode já ter descontado algo que ainda está na conta local; tenta de novo
     $depois = Contado-Ate; if ($depois -ne $b.antes) { $script:proxBusca = (Get-Date).AddSeconds(2); return }
@@ -1653,6 +1785,15 @@ function Concluir-Busca($b) {
 # Roda em segundo plano; cai a conexão, tenta de novo (5 s, 10 s... até 2 minutos). A busca de 1 em 1 minuto continua.
 $sinal = [hashtable]::Synchronized(@{ pedir = $false; parar = $false; estado = ''; erro = ''; avisos = 0 })
 $ouvinte = $null; $estadoAntes = ''
+# o msg.exe não chegou ao outro computador (o Windows dele recusa sem uma liberação do TI): o agente de lá mostra
+$avisosFila = New-Object System.Collections.ArrayList   # { computador, texto, quando }
+function Avisar-Pelo-Agente([string]$maquina, [bool]$entregue, [string]$texto) {
+  $pc = Host-De $maquina
+  if ($entregue -or $pc -eq $env:COMPUTERNAME.ToUpperInvariant() -or $pc -notmatch '^[A-Z0-9_-]{1,63}$') { return }
+  [void]$avisosFila.Add(@{ computador = $pc; texto = $texto; quando = Get-Date })
+  while ($avisosFila.Count -gt 50) { $avisosFila.RemoveAt(0) }
+  $sinal.pedir = $true   # manda já, sem esperar a busca de 1 em 1 minuto
+}
 $OUVIR = {
   param($sinal, $url, $chave, $topico)
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -1765,7 +1906,7 @@ try {
         $txt = "AssisPrint: este computador ($pcJ) não está cadastrado na empresa e não pode imprimir por aqui. O documento `"$($j.Documento)`" não foi impresso. Fale com o responsável pela TI."
         $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = $pcJ; setor = $null; impressora = $j.Impressora; documento = $j.Documento
           paginas = $j.Paginas; copias = $j.Copias; cor = $j.Cor; tipo = 'bloqueio'; saldo = $null; limite = 'desconhecido' }
-        $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
+        $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev; Avisar-Pelo-Agente $j.Maquina $ev.aviso_entregue $txt
         Log "RECUSADO: $($j.Documento) de $(Curto $j.Usuario) ($pcJ, computador sem o agente AssisPrint)"
         if (-not [AssisFila]::Controlar($j.Impressora, $j.Id, 5)) { Log "Não consegui apagar o trabalho $($j.Id) em $($j.Impressora)" }
         $segurados.Remove($k); $decididos[$k] = $true; continue
@@ -1804,7 +1945,7 @@ try {
           $txt = "AssisPrint: a cota de impressão $(if ($j.Cor) { 'colorida' } else { 'preto e branco' }) $qual acabou neste mês. " +
             "O documento `"$($j.Documento)`" ($folhas folha$(if ($folhas -ne 1) { 's' })) não foi impresso. Restam $([Math]::Max(0, $saldo)). Peça liberação ao gestor do setor."
           $ev.tipo = 'bloqueio'; $ev.saldo = $saldo; $ev.limite = if ($qual -like 'deste*') { 'computador' } else { 'setor' }
-          $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
+          $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev; Avisar-Pelo-Agente $j.Maquina $ev.aviso_entregue $txt
           Log "RECUSADO: $($j.Documento) de $usuario ($pc, cota $qual, $folhas folhas $tipo, saldo $saldo)"
         }
       }
