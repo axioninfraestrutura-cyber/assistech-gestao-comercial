@@ -121,6 +121,11 @@ const Mapa = {
 // No app Android, o serviço do aparelho manda a localização mesmo com a tela desligada; no navegador, só com a tela aberta.
 const Gps = {
   vigia: null, ultimoEnvio: 0, modo: null,
+  // app instalado sem a localização (versão antiga, até 1.0.8): precisa atualizar
+  appAntigo: () => !!window.AssisPrintNativo && typeof window.AssisPrintNativo.gpsLigar !== 'function',
+  avisoAtualizar: () => Gps.appAntigo() ? `<div class="card card-pad en-aviso"><b>Atualize o aplicativo para a localização funcionar</b>
+    <span class="small">Esta versão do AssisPrint Técnicos não manda a sua localização, e o cliente e a Logística não veem você no mapa. Baixe a versão nova, instale por cima e permita a localização quando o app pedir.</span>
+    <a class="btn btn-primario" href="https://github.com/axioninfraestrutura-cyber/assistech-gestao-comercial/releases/latest/download/AssisPrint-Tecnicos.apk">Baixar a versão nova</a></div>` : '',
   ligar(modo = 'trabalho') {
     const nat = window.AssisPrintNativo;
     if (nat && nat.gpsLigar) { try { nat.gpsLigar(modo); this.modo = modo; return; } catch { /* app antigo: usa o da tela */ } }

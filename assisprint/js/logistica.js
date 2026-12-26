@@ -7,15 +7,23 @@
    - Mapa ao vivo: onde estão os motoristas e os técnicos agora (localização mandada pelo aplicativo).
    Mapas e rotas pelo OpenStreetMap (js/mapa.js). O servidor confere as permissões (logistica.ver e logistica.rotas). */
 
+// Onde a tela roda: no AssisPrint (padrão) ou dentro do sistema Assistech (portal), que define window.LG_CTX antes deste arquivo
+const LG = Object.assign({
+  db: () => sb, alvo: () => vista(), pode: k => pode(k), eu: () => Est.eu, topo: '',
+  chamado: id => `href="#/chamado?id=${id}"`,
+  motorista: papel => !!(perfilDe(papel)?.permissoes?.['entregas.fazer']) || papel === 'motorista',
+  raiz: () => window.AP_APP ? '../../' : '../',
+}, window.LG_CTX || {});
+
 const Logistica = {
   timer: null,
   parar() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
 
   async tela(aba = 'pedidos') {
     this.parar();
-    const edita = pode('logistica.rotas');
+    const edita = LG.pode('logistica.rotas');
     if (!['pedidos', 'rotas', 'mapa'].includes(aba)) aba = 'pedidos';
-    vista().innerHTML = `
+    LG.alvo().innerHTML = `${LG.topo}
       <div class="ap-titulo"><div><h1>Logística</h1><p class="muted">Entregas de toner: pedidos abertos, rotas dos motoristas e onde cada um está agora.</p></div></div>
       <div class="ap-abas">${[['pedidos', 'Pedidos de toner'], ['rotas', 'Rotas'], ['mapa', 'Mapa ao vivo']].map(([k, t]) => `<a href="#/logistica?aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
       <div id="lg-corpo"><div class="vazio">Carregando…</div></div>`;
@@ -29,7 +37,7 @@ const Logistica = {
 
   // ============================== Pedidos de toner ==============================
   async pedidos(edita) {
-    const lista = chk(await sb.rpc('logistica_pedidos')) || [];
+    const lista = chk(await LG.db().rpc('logistica_pedidos')) || [];
     const st = { sel: new Set(), busca: '', so: sessionStorage.getItem('lg_so') || 'livres' };
     const corpo = $('#lg-corpo');
     const totalToner = l => l.reduce((s, p) => s + (tonersDo({ tipo: 'Toner', toner: p.toner })?.total || 0), 0);
@@ -68,7 +76,7 @@ const Logistica = {
         <th>Pedido</th><th>Entregar em</th><th>Toner</th><th>Situação</th></tr></thead><tbody>
         ${l.map(p => { const t = tonersDo({ tipo: 'Toner', toner: p.toner }); return `<tr data-lg="${p.id}" class="${p.prioridade ? 'lg-pri' : ''}">
           ${edita ? `<td class="lg-ck">${p.rota ? '' : `<input type="checkbox" data-sel="${p.id}" ${st.sel.has(p.id) ? 'checked' : ''} aria-label="Selecionar ${numCh(p.id)}">`}</td>` : ''}
-          <td><a class="link" href="#/chamado?id=${p.id}"><b>${numCh(p.id)}</b></a>${p.prioridade ? ' <span class="lg-estrela" title="Prioridade de entrega">★ Prioridade</span>' : ''}
+          <td><a class="link" ${LG.chamado(p.id)}><b>${numCh(p.id)}</b></a>${p.prioridade ? ' <span class="lg-estrela" title="Prioridade de entrega">★ Prioridade</span>' : ''}
             <div class="sub">aberto ${relativo(p.created_at)}${p.impressora ? ' · ' + esc(p.impressora) : ''}${p.setor ? ' · ' + esc(p.setor) : ''}</div></td>
           <td><b>${esc(p.destino)}</b><div class="sub">${esc(Mapa.textoEndereco(p.end) || 'Sem endereço cadastrado')}${p.end?.lat ? '' : ' <span class="lg-semgeo" title="Ainda sem ponto no mapa">· sem ponto no mapa</span>'}</div></td>
           <td>${t ? pilulasToner(t) : ''}</td>
@@ -84,7 +92,7 @@ const Logistica = {
     if (edita) {
       $('#lg-pri').onclick = async () => {
         const ids = [...st.sel], ligar = !ids.every(id => lista.find(p => p.id === id)?.prioridade);
-        try { chk(await sb.rpc('logistica_prioridade', { p_ids: ids, p_ligar: ligar }));
+        try { chk(await LG.db().rpc('logistica_prioridade', { p_ids: ids, p_ligar: ligar }));
           ids.forEach(id => { const p = lista.find(x => x.id === id); if (p) p.prioridade = ligar; });
           toast(ligar ? `Prioridade de entrega marcada em ${ids.length} pedido(s)` : 'Prioridade de entrega tirada'); desenhar(); } catch (e) { erro(e); }
       };
@@ -95,9 +103,9 @@ const Logistica = {
 
   // ---------- Colocar em rota: pontos no mapa, as duas opções de rota, motorista e salvar ----------
   async planejar(pedidos, depois) {
-    const motoristas = chk(await sb.rpc('logistica_motoristas')) || [];
+    const motoristas = chk(await LG.db().rpc('logistica_motoristas')) || [];
     if (!motoristas.length) return toast('Nenhum motorista cadastrado. Em Acessos, crie a pessoa com o perfil "Motorista".', 'erro');
-    const locs = chk(await sb.rpc('logistica_localizacoes')) || [];
+    const locs = chk(await LG.db().rpc('logistica_localizacoes')) || [];
     abrirModal(`Colocar ${pedidos.length} pedido(s) em rota`, `
       <div class="lg-plan">
         <div class="lg-plan-lado">
@@ -114,12 +122,12 @@ const Logistica = {
         if (!mot) { $('#lp-mot').focus(); throw new Error('Escolha o motorista.'); }
         const plano = planos[escolhido];
         if (!plano) throw new Error('Espere o cálculo da rota terminar.');
-        const r = chk(await sb.from('rotas').insert({ motorista_id: mot.user_id, motorista_nome: mot.nome, modo: escolhido, distancia_m: plano.distancia, duracao_s: plano.duracao,
-          geometria: plano.geometria, criado_por_nome: Est.eu?.nome || null }).select('id').single());
+        const r = chk(await LG.db().from('rotas').insert({ motorista_id: mot.user_id, motorista_nome: mot.nome, modo: escolhido, distancia_m: plano.distancia, duracao_s: plano.duracao,
+          geometria: plano.geometria, criado_por_nome: LG.eu()?.nome || null }).select('id').single());
         try {
-          chk(await sb.from('rota_paradas').insert(plano.ordem.map((i, n) => { const p = comPonto[i]; return { rota_id: r.id, chamado_id: p.id, ordem: n + 1, cliente_id: p.cliente_id,
+          chk(await LG.db().from('rota_paradas').insert(plano.ordem.map((i, n) => { const p = comPonto[i]; return { rota_id: r.id, chamado_id: p.id, ordem: n + 1, cliente_id: p.cliente_id,
             filial_id: p.filial_id || null, destino: p.destino, endereco: Mapa.textoEndereco(p.end), lat: p.lat, lng: p.lng, prioridade: !!p.prioridade }; })));
-        } catch (e) { await sb.from('rotas').delete().eq('id', r.id); throw e; }
+        } catch (e) { await LG.db().from('rotas').delete().eq('id', r.id); throw e; }
         toast(`Rota salva para ${mot.nome}. Ela aparece no aplicativo do motorista.`);
         depois && depois();
       },
@@ -136,7 +144,7 @@ const Logistica = {
       const g = await Mapa.geocodificar(p.end || {});
       if (g) {
         p.end = { ...(p.end || {}), lat: g.lat, lng: g.lng, geo_endereco: Mapa.textoEndereco(p.end) };
-        sb.rpc('geo_guardar', { p_tipo: p.filial_id ? 'filial' : 'cliente', p_id: p.filial_id || p.cliente_id, p_lat: g.lat, p_lng: g.lng, p_endereco: Mapa.textoEndereco(p.end) }).then(() => {}, () => {});
+        LG.db().rpc('geo_guardar', { p_tipo: p.filial_id ? 'filial' : 'cliente', p_id: p.filial_id || p.cliente_id, p_lat: g.lat, p_lng: g.lng, p_endereco: Mapa.textoEndereco(p.end) }).then(() => {}, () => {});
       }
     }
     comPonto = pedidos.filter(p => p.end?.lat && p.end?.lng).map(p => ({ ...p, lat: p.end.lat, lng: p.end.lng }));
@@ -182,9 +190,9 @@ const Logistica = {
   // ============================== Rotas ==============================
   async rotas(edita) {
     const [rotas, paradas, locs] = await Promise.all([
-      sb.from('rotas').select('*').order('criado_em', { ascending: false }).limit(60).then(chk),
-      sb.from('rota_paradas').select('*').order('ordem').then(chk),
-      sb.rpc('logistica_localizacoes').then(r => chk(r) || [])]);
+      LG.db().from('rotas').select('*').order('criado_em', { ascending: false }).limit(60).then(chk),
+      LG.db().from('rota_paradas').select('*').order('ordem').then(chk),
+      LG.db().rpc('logistica_localizacoes').then(r => chk(r) || [])]);
     const porRota = paradas.reduce((m, p) => ((m[p.rota_id] ||= []).push(p), m), {});
     const ROT = { planejada: 'Planejada', em_andamento: 'Em andamento', concluida: 'Concluída', cancelada: 'Cancelada' };
     const corpo = $('#lg-corpo');
@@ -205,11 +213,11 @@ const Logistica = {
         <p class="small muted">${r.iniciada_em ? 'Saiu ' + fmtDataHora(r.iniciada_em) : 'Ainda não saiu'}${r.concluida_em ? ' · terminou ' + fmtDataHora(r.concluida_em) : ''}${loc ? ` · localização ${relativo(loc.atualizado_em)}` : ''}</p></div>
         ${edita && r.status === 'planejada' ? '<button class="btn btn-sm" id="lg-cancelar">Cancelar rota</button>' : ''}</div>
         <ol class="lg-ordem">${ps.map(p => `<li class="${p.status === 'entregue' ? 'lg-ok' : ''}${p.prioridade ? ' lg-pri' : ''}"><span class="lg-num">${p.status === 'entregue' ? '✔' : p.ordem}</span><div>
-          <b>${esc(p.destino || '')}</b>${p.prioridade ? ' <span class="lg-estrela">★</span>' : ''} <a class="link small" href="#/chamado?id=${p.chamado_id}">${numCh(p.chamado_id)}</a>
+          <b>${esc(p.destino || '')}</b>${p.prioridade ? ' <span class="lg-estrela">★</span>' : ''} <a class="link small" ${LG.chamado(p.chamado_id)}>${numCh(p.chamado_id)}</a>
           <small>${esc(p.endereco || '')}</small>${p.status === 'entregue' ? `<small>Entregue a <b>${esc(p.recebedor || '')}</b> ${fmtDataHora(p.entregue_em)} · <a class="link" href="#/entrega-comprovante?id=${p.id}">comprovante</a></small>` : ''}</div></li>`).join('')}</ol>`;
       if ($('#lg-cancelar')) $('#lg-cancelar').onclick = async () => {
         if (!await confirmar('Cancelar esta rota? Os pedidos voltam para "Aguardando rota".', { titulo: 'Cancelar rota', botao: 'Cancelar rota' })) return;
-        try { chk(await sb.from('rotas').update({ status: 'cancelada' }).eq('id', r.id)); toast('Rota cancelada'); this.tela('rotas'); } catch (e) { erro(e); }
+        try { chk(await LG.db().from('rotas').update({ status: 'cancelada' }).eq('id', r.id)); toast('Rota cancelada'); this.tela('rotas'); } catch (e) { erro(e); }
       };
       try {
         const L = await Mapa.carregar(); if (!mapa) mapa = await Mapa.criar($('#lg-rmapa'));
@@ -223,7 +231,7 @@ const Logistica = {
     lista(); detalhe();
     // posição dos motoristas a cada 20 s
     this.timer = setInterval(async () => {
-      try { const n = chk(await sb.rpc('logistica_localizacoes')) || []; locs.splice(0, locs.length, ...n); detalhe(); } catch { }
+      try { const n = chk(await LG.db().rpc('logistica_localizacoes')) || []; locs.splice(0, locs.length, ...n); detalhe(); } catch { }
     }, 20000);
   },
 
@@ -234,8 +242,8 @@ const Logistica = {
     let mapa, camada, primeira = true;
     try { mapa = await Mapa.criar($('#lg-vmapa')); } catch (e) { $('#lg-vmapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
     const desenhar = async () => {
-      const locs = chk(await sb.rpc('logistica_localizacoes')) || [];
-      const tipo = l => perfilDe(l.papel)?.permissoes?.['entregas.fazer'] || l.papel === 'motorista' ? 'Motorista' : 'Técnico';
+      const locs = chk(await LG.db().rpc('logistica_localizacoes')) || [];
+      const tipo = l => LG.motorista(l.papel) ? 'Motorista' : 'Técnico';
       $('#lg-vl').innerHTML = `<h3>Agora</h3>${locs.length ? locs.map(l => `<button type="button" class="lg-pessoa" data-lat="${l.lat}" data-lng="${l.lng}">
         <span class="lg-ico-p ${tipo(l) === 'Motorista' ? 'mot' : 'tec'}">${tipo(l) === 'Motorista' ? '🚚' : '🔧'}</span><div><b>${esc(l.nome)}</b>
         <small>${tipo(l)}${l.rota_status === 'em_andamento' ? ' · em entrega' : ''} · ${relativo(l.atualizado_em)}</small></div></button>`).join('')
@@ -252,16 +260,16 @@ const Logistica = {
 
   // ============================== Comprovante de entrega ==============================
   async comprovante(id) {
-    const c = chk(await sb.rpc('entrega_comprovante', { p_parada: id }));
-    if (!c) { vista().innerHTML = '<div class="vazio">Comprovante não encontrado.</div>'; return; }
-    const r = await sb.storage.from('chamados').createSignedUrls([c.foto, c.assinatura].filter(Boolean), 3600);
+    const c = chk(await LG.db().rpc('entrega_comprovante', { p_parada: id }));
+    if (!c) { LG.alvo().innerHTML = '<div class="vazio">Comprovante não encontrado.</div>'; return; }
+    const r = await LG.db().storage.from('chamados').createSignedUrls([c.foto, c.assinatura].filter(Boolean), 3600);
     const url = Object.fromEntries((r.data || []).map(x => [x.path, x.signedUrl]));
     const t = tonersDo({ tipo: 'Toner', toner: c.toner });
-    vista().innerHTML = `
-      <div class="ap-titulo nao-imprimir"><div><a class="link small" href="#/chamado?id=${c.chamado_id}">← Chamado ${numCh(c.chamado_id)}</a><h1>Comprovante de entrega</h1></div>
+    LG.alvo().innerHTML = `
+      <div class="ap-titulo nao-imprimir"><div><a class="link small" ${LG.chamado(c.chamado_id)}>← Chamado ${numCh(c.chamado_id)}</a><h1>Comprovante de entrega</h1></div>
         <div class="ap-acoes"><button class="btn btn-primario" id="ce-imprimir">Imprimir ou salvar PDF</button></div></div>
       <div class="card card-pad ce-doc">
-        <div class="ce-cab"><img src="${window.AP_APP ? '../../' : '../'}assets/simbolo.svg" alt="Assistech" onerror="this.remove()"><div><h2>Comprovante de entrega</h2><p class="muted">Pedido ${numCh(c.chamado_id)} · entrega nº ${c.parada_id}</p></div></div>
+        <div class="ce-cab"><img src="${LG.raiz()}assets/simbolo.svg" alt="Assistech" onerror="this.remove()"><div><h2>Comprovante de entrega</h2><p class="muted">Pedido ${numCh(c.chamado_id)} · entrega nº ${c.parada_id}</p></div></div>
         <dl class="ch-dl">
           <div><dt>Empresa</dt><dd><b>${esc(c.empresa || '')}</b>${c.cnpj ? `<div class="sub">CNPJ ${esc(c.cnpj)}</div>` : ''}</dd></div>
           <div><dt>Entregue em</dt><dd>${esc(c.destino || '')}<div class="sub">${esc(c.endereco || '')}</div></dd></div>
@@ -281,14 +289,14 @@ const Logistica = {
   // ============================== Chamado: entrega a caminho (cliente e equipe) ==============================
   async noChamado(ch, el) {
     if (!el || ch.tipo !== 'Toner') return;
-    let e; try { e = chk(await sb.rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
+    let e; try { e = chk(await LG.db().rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
     if (!e) return;
     if (e.status === 'planejada') { el.innerHTML = `<div class="card card-pad lg-cartao"><b>🚚 Entrega programada</b><span class="small muted">Seu toner já está na rota de entrega${e.motorista ? ' de ' + esc(e.motorista) : ''}. Você será avisado quando o motorista sair.</span></div>`; return; }
     if (e.status === 'entregue') { el.innerHTML = `<div class="card card-pad lg-cartao ok"><b>✔ Entregue</b><span class="small">Recebido por <b>${esc(e.recebedor || '')}</b> em ${fmtDataHora(e.entregue_em)} · <a class="link" href="#/entrega-comprovante?id=${e.parada_id}">ver comprovante de entrega</a></span></div>`; return; }
     el.innerHTML = `<div class="card card-pad lg-cartao andando"><div class="lg-cartao-topo"><b>🚚 Saiu para entrega</b><span class="small" id="lgc-txt"></span></div><div class="lg-mapa lg-mapa-cli" id="lgc-mapa"></div></div>`;
     let mapa, marc, destino;
     const atualizar = async () => {
-      try { e = chk(await sb.rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
+      try { e = chk(await LG.db().rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
       if (!e || e.status !== 'a_caminho') { this.parar(); return Logistica.noChamado(ch, el); }
       const L = await Mapa.carregar();
       if (!mapa) mapa = await Mapa.criar($('#lgc-mapa'));

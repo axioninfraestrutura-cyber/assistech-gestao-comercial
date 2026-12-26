@@ -2142,3 +2142,5 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .en-foto { display: flex; gap: 8px; }
 .en-prev img { max-width: 100%; max-height: 200px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--borda); background: #fff; }
 .en-mapa { min-height: 60vh; }
+.en-aviso { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; border-left: 4px solid #d97706; }
+.en-aviso .btn { justify-content: center; text-decoration: none; }

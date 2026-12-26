@@ -537,6 +537,7 @@ const Entregas = {
     if (andando) Gps.ligar('rota');
     vista().innerHTML = `
       <div class="app-cab app-cab-ola"><div><small class="app-ola">${saudacao()}, ${esc((Est.eu?.nome || '').split(' ')[0])}</small><h1>Entregas</h1></div></div>
+      ${Gps.avisoAtualizar()}
       ${rotas.length ? rotas.map(r => this.cartaoRota(r)).join('') : `<div class="card vazio">Nenhuma entrega para você agora.<br><span class="small muted">Quando a Logística montar uma rota, ela aparece aqui.</span></div>`}`;
     $$('[data-comecar]').forEach(b => b.onclick = () => this.comecar(rotas.find(r => r.id === +b.dataset.comecar), b));
     $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(+b.dataset.finalizar));
