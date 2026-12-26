@@ -202,3 +202,16 @@
   .lg-rota-det #lg-rd { overflow-y: auto; min-height: 0; padding-right: 4px; }
   .lg-rota-det .lg-mapa { height: 100%; min-height: 0; }
 }
+/* alterar rota: marcar pedidos e prioridade (049) */
+.lg-escolha { display: flex; flex-direction: column; gap: 6px; }
+.lg-esc { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 10px; cursor: pointer; background: var(--superficie); }
+.lg-esc.on { border-color: color-mix(in srgb, var(--roxo) 45%, var(--borda)); background: color-mix(in srgb, var(--roxo) 5%, var(--superficie)); }
+.lg-esc.sem { opacity: .6; cursor: default; }
+.lg-esc input { width: 18px; height: 18px; flex: none; }
+.lg-esc > div { flex: 1; min-width: 0; }
+.lg-esc small { display: block; color: var(--muted); font-size: 12px; }
+.lg-pri-bt { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--borda); background: var(--superficie); color: #c7c5d6; font-size: 16px; cursor: pointer; }
+.lg-pri-bt.on { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+.lg-pri-bt:hover { border-color: #f59e0b; }
+.lg-rd-bts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.lg-aviso-rota { margin: 0; padding: 8px 10px; border-radius: 10px; background: #fef3c7; color: #92400e; }

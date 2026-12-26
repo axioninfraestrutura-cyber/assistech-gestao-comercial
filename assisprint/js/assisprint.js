@@ -340,12 +340,35 @@ const App = {
 
 // ============================== Telas comuns (equipe e cliente) ==============================
 const Telas = {
+  // histórico de toner da impressora: cada cartucho acompanhado pelo agente (colocado, trocado, páginas) e os toners entregues
+  historicoToner(h, e) {
+    if (!h) return '';
+    const cs = h.cartuchos || [], ents = h.entregas || [];
+    const dias = (a, b) => Math.max(0, Math.round((new Date(b || Date.now()) - new Date(a)) / 864e5));
+    const trocados = cs.filter(c => c.fim_em && c.paginas > 0), media = trocados.length ? Math.round(trocados.reduce((s, c) => s + c.paginas, 0) / trocados.length) : null;
+    const totalEnt = ents.reduce((s, x) => s + Object.values(x.toner || {}).reduce((a, n) => a + (+n || 0), 0), 0);
+    const cor = c => `<span class="ch-toner ct-${esc(c.cor || 'preto')}">${esc(nomeCor(c.cor || 'preto'))}</span>`;
+    const rend = c => c.paginas != null && c.esperado ? `<span class="ht-rend ${c.paginas < c.esperado * .3 && c.fim_em ? 'ruim' : ''}">${Math.round(c.paginas / c.esperado * 100)}%</span><small>de ${fmtNum(c.esperado)} pág.</small>` : '<span class="muted">—</span>';
+    return `<div class="card card-pad ht"><div class="ht-topo"><h3>Histórico de toner</h3><span class="small muted">o agente acompanha cada cartucho desde que ele é colocado</span></div>
+      <div class="ht-nums"><div><small>Cartuchos acompanhados</small><b>${cs.length}</b></div><div><small>Trocas de toner</small><b>${cs.filter(c => c.fim_em).length}</b></div>
+        <div><small>Páginas por cartucho (média)</small><b>${media != null ? fmtNum(media) : '—'}</b></div><div><small>Toners entregues</small><b>${fmtNum(totalEnt)}</b></div></div>
+      ${cs.length ? `<div class="tabela-wrap"><table class="tabela-compacta ht-tab"><thead><tr><th>Cartucho</th><th>Colocado em</th><th>Trocado em</th><th>Durou</th><th>Nível</th><th>Páginas impressas</th><th>Rendeu</th></tr></thead><tbody>
+        ${cs.map(c => `<tr class="${c.fim_em ? '' : 'ht-atual'}"><td>${cor(c)} <span class="small">${esc(c.nome)}</span></td><td>${fmtDataHora(c.instalado_em)}</td>
+          <td>${c.fim_em ? fmtDataHora(c.fim_em) : '<b class="ht-uso">Em uso</b>'}</td><td>${dias(c.instalado_em, c.fim_em)} dia(s)</td>
+          <td>${c.pct_inicio != null ? c.pct_inicio + '%' : '—'} → ${c.fim_em ? (c.pct_fim != null ? c.pct_fim + '%' : '—') : (c.pct_agora != null ? c.pct_agora + '% agora' : '—')}</td>
+          <td><b>${c.paginas != null ? fmtNum(c.paginas) : '—'}</b>${c.fim_em ? '' : ' <small class="muted">até agora</small>'}</td><td>${rend(c)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="vazio">Ainda não há cartucho acompanhado. O histórico começa sozinho com as próximas leituras do agente: cada troca de toner (nível que sobe de repente) abre uma linha nova.</div>'}
+      ${ents.length ? `<h4 class="ap-sub">Toners entregues</h4><div class="tabela-wrap"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Pedido</th><th>Toner</th><th>Recebido por</th></tr></thead><tbody>
+        ${ents.map(x => `<tr><td>${fmtDataHora(x.quando)}</td><td><a class="link" href="#/chamado?id=${x.id}">${numCh(x.id)}</a></td><td>${pilulasToner(tonersDo({ tipo: 'Toner', toner: x.toner }))}</td><td>${esc(x.recebedor || x.atendente_nome || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div>`;
+  },
   async equipamento(id) {
-    const [e, sups, leit, alertas] = await Promise.all([
+    const [e, sups, leit, alertas, hist] = await Promise.all([
       sb.from('equipamentos').select('*').eq('id', id).maybeSingle().then(chk),
       sb.from('suprimentos').select('*').eq('equipamento_id', id).order('nome').then(chk),
       sb.from('leituras').select('*').eq('equipamento_id', id).order('lida_em', { ascending: false }).limit(400).then(chk),
       sb.from('alertas').select('*').eq('equipamento_id', id).order('criado_em', { ascending: false }).limit(30).then(chk),
+      sb.rpc('toner_historico', { p_equip: id }).then(r => r.data || null, () => null),
     ]);
     if (!e) { vista().innerHTML = '<div class="vazio">Equipamento não encontrado.</div>'; return; }
     const cli = ehEquipe() ? chk(await sb.from('clientes').select('id,nome').eq('id', e.cliente_id).maybeSingle()) : null;
@@ -411,6 +434,7 @@ const Telas = {
           </dl></div>
       </div>
       <div class="card card-pad"><h3>Páginas impressas por mês</h3>${grafico(meses)}</div>
+      ${Telas.historicoToner(hist, e)}
       <div class="grid-2">
         <div class="card card-pad"><h3>Histórico de leituras</h3>
           <div class="tabela-wrap ap-rolagem"><table class="tabela-compacta"><thead><tr><th>Data</th><th>Contador</th><th>P&B</th><th>Cor</th>${e.a3 ? '<th>A3 P&B</th><th>A3 cor</th>' : ''}<th>Origem</th>${pode('leituras.lancar') ? '<th></th>' : ''}</tr></thead><tbody>
