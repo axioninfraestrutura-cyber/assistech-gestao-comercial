@@ -505,6 +505,7 @@ const Avisos = {
   async sair() {
     if (this.canal) { sb.removeChannel(this.canal); this.canal = null; }
     this.lista = []; this.selo();
+    if (typeof Gps !== 'undefined') Gps.desligar();
     let salvo = null; try { salvo = JSON.parse(localStorage.getItem('ap_aparelho') || 'null'); } catch {}
     localStorage.removeItem('ap_aparelho');
     this.nativo()?.sair?.();
@@ -522,10 +523,123 @@ if (window.AP_APP) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Est.usuario) { Avisos.carregar().catch(() => {}); Avisos.registrarAparelho(Est.usuario.id).catch(() => {}); } });
 }
 
+// ============================== Entregas (motorista) ==============================
+// As rotas montadas pela Logística aparecem aqui com as entregas na ordem.
+// Começar entrega: refaz a ordem a partir de onde o motorista está, avisa os clientes e liga a localização.
+// Cada entrega: abrir no mapa (Google Maps/Waze) e finalizar com uma foto e a assinatura de quem recebeu.
+const temEntregas = () => pode('entregas.fazer');
+const soEntregas = () => temEntregas() && !ehAdmin() && !pode('chamados.atender');
+const Entregas = {
+  rotas: null,
+  async tela() {
+    const rotas = this.rotas = chk(await sb.rpc('minhas_entregas')) || [];
+    const andando = rotas.find(r => r.status === 'em_andamento');
+    if (andando) Gps.ligar('rota');
+    vista().innerHTML = `
+      <div class="app-cab app-cab-ola"><div><small class="app-ola">${saudacao()}, ${esc((Est.eu?.nome || '').split(' ')[0])}</small><h1>Entregas</h1></div></div>
+      ${rotas.length ? rotas.map(r => this.cartaoRota(r)).join('') : `<div class="card vazio">Nenhuma entrega para você agora.<br><span class="small muted">Quando a Logística montar uma rota, ela aparece aqui.</span></div>`}`;
+    $$('[data-comecar]').forEach(b => b.onclick = () => this.comecar(rotas.find(r => r.id === +b.dataset.comecar), b));
+    $$('[data-finalizar]').forEach(b => b.onclick = () => this.finalizar(+b.dataset.finalizar));
+    $$('[data-mapa-rota]').forEach(b => b.onclick = () => this.mapaRota(rotas.find(r => r.id === +b.dataset.mapaRota)));
+  },
+  cartaoRota(r) {
+    const pend = r.paradas.filter(p => p.status === 'pendente'), prox = pend[0];
+    const qt = p => { const t = tonersDo({ tipo: 'Toner', toner: p.toner }); return t ? pilulasToner(t) : ''; };
+    return `<section class="card en-rota">
+      <div class="en-rota-topo"><div><b>${r.status === 'em_andamento' ? '🚚 Rota em andamento' : 'Rota de entrega'}</b>
+        <small>${pend.length} de ${r.paradas.length} entrega(s) faltando${r.distancia_m ? ' · ' + Mapa.km(r.distancia_m) + ' · ' + Mapa.tempo(r.duracao_s) : ''}</small></div>
+        <button type="button" class="btn btn-sm" data-mapa-rota="${r.id}">Ver no mapa</button></div>
+      ${r.status === 'planejada' ? `<button type="button" class="btn btn-primario en-comecar" data-comecar="${r.id}">Começar entrega</button>
+        <p class="small muted">Ao começar, a ordem é refeita a partir de onde você está e os clientes são avisados que o toner saiu para entrega.</p>` : ''}
+      <ol class="en-paradas">${r.paradas.map(p => `<li class="en-parada ${p.status === 'entregue' ? 'ok' : ''} ${r.status === 'em_andamento' && prox && p.id === prox.id ? 'proxima' : ''}">
+        <span class="en-num">${p.status === 'entregue' ? '✔' : p.ordem}</span>
+        <div class="en-info"><b>${esc(p.destino || p.empresa || '')}</b>${p.prioridade ? ' <span class="lg-estrela">★ prioridade</span>' : ''}
+          <small>${esc(p.endereco || 'Sem endereço')}</small>
+          <small>Pedido ${numCh(p.chamado_id)} · ${qt(p)}${p.impressora ? ' · ' + esc(p.impressora) : ''}${p.setor ? ' · ' + esc(p.setor) : ''}</small>
+          ${p.contato ? `<small>Contato: ${esc(p.contato)}${p.telefone ? ` · <a class="link" href="tel:${esc(String(p.telefone).replace(/[^\d+]/g, ''))}">${esc(p.telefone)}</a>` : ''}</small>` : ''}
+          ${p.status === 'entregue' ? `<small>Entregue a <b>${esc(p.recebedor || '')}</b> ${fmtDataHora(p.entregue_em)} · <a class="link" href="#/entrega-comprovante?id=${p.id}">comprovante</a></small>`
+            : r.status === 'em_andamento' ? `<div class="en-botoes">${p.lat ? `<a class="btn" href="${Mapa.navegar(p)}" target="_blank" rel="noopener">Abrir no mapa</a>` : ''}
+              <button type="button" class="btn btn-sucesso" data-finalizar="${p.id}">Finalizar entrega</button></div>` : ''}</div></li>`).join('')}</ol>
+    </section>`;
+  },
+  async comecar(r, b) {
+    if (!r) return;
+    b.disabled = true; b.textContent = 'Pegando a sua localização…';
+    try {
+      Gps.ligar('rota');
+      const aqui = await Gps.agora(), pend = r.paradas.filter(p => p.status === 'pendente' && p.lat);
+      let args = { p_rota: r.id };
+      if (aqui && pend.length) {
+        b.textContent = 'Calculando a melhor rota…';
+        try {
+          const pl = await Mapa.planejar(pend, aqui, r.modo === 'prioridade' ? 'prioridade' : 'rapida');
+          const ordem = pl.ordem.map(i => pend[i].id), resto = r.paradas.filter(p => !ordem.includes(p.id) && p.status === 'pendente').map(p => p.id);
+          args = { ...args, p_ordem: [...ordem, ...resto], p_geometria: pl.geometria, p_distancia: pl.distancia, p_duracao: pl.duracao };
+        } catch { /* sem o serviço de rotas: mantém a ordem da Logística */ }
+      }
+      chk(await sb.rpc('entrega_iniciar', args));
+      if (aqui) sb.rpc('loc_enviar_logado', { p_lat: aqui.lat, p_lng: aqui.lng }).then(() => {}, () => {});
+      toast(aqui ? 'Entrega começada. Os clientes já podem ver você no mapa.' : 'Entrega começada. Ligue a localização do celular para os clientes acompanharem.');
+      this.tela();
+    } catch (e) { erro(e); b.disabled = false; b.textContent = 'Começar entrega'; }
+  },
+  async mapaRota(r) {
+    if (!r) return;
+    abrirModal('Rota no mapa', '<div class="lg-mapa en-mapa" id="en-mapa"></div>');
+    try {
+      const L = await Mapa.carregar(), m = await Mapa.criar($('#en-mapa'));
+      if (r.geometria?.length) L.polyline(r.geometria.map(([lng, lat]) => [lat, lng]), { color: '#2B1FB0', weight: 5, opacity: .8 }).addTo(m);
+      const pts = r.paradas.filter(p => p.lat);
+      pts.forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${p.destino || ''}`).addTo(m));
+      const aqui = await Gps.agora(8000);
+      if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.icone('🚚', '#059669', 'pessoa') }).bindTooltip('Você').addTo(m);
+      Mapa.enquadrar(m, [...pts.map(p => [p.lat, p.lng]), ...(aqui ? [[aqui.lat, aqui.lng]] : [])]);
+    } catch (e) { $('#en-mapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
+  },
+  finalizar(id) {
+    const r = (this.rotas || []).find(x => x.paradas.some(p => p.id === id)), p = r?.paradas.find(x => x.id === id);
+    if (!p) return;
+    let foto = null, assinatura = null;
+    const m = abrirModal(`Finalizar entrega · ${numCh(p.chamado_id)}`, `
+      <p class="small"><b>${esc(p.destino || p.empresa || '')}</b><br><span class="muted">${esc(p.endereco || '')}</span></p>
+      <label class="campo">Foto da entrega<div class="en-foto" id="en-foto"><button type="button" class="btn" id="en-tirar">📷 Tirar foto</button>
+        <label class="btn">Galeria<input type="file" accept="image/*" hidden id="en-galeria"></label></div><div id="en-foto-prev" class="en-prev"></div></label>
+      <label class="campo">Nome de quem recebeu<input id="en-quem" maxlength="80" autocomplete="off" placeholder="Nome completo"></label>
+      <div class="campo"><span>Assinatura de quem recebeu</span><button type="button" class="btn" id="en-assinar">✍ Colher assinatura</button><div id="en-ass-prev" class="en-prev"></div></div>
+      <label class="campo">Observação (opcional)<textarea id="en-obs" rows="2" maxlength="300"></textarea></label>`, {
+      salvar: 'Finalizar entrega',
+      onSalvar: async () => {
+        const quem = $('#en-quem', m).value.trim();
+        if (!foto) throw new Error('Tire a foto da entrega.');
+        if (quem.length < 3) { $('#en-quem', m).focus(); throw new Error('Informe o nome de quem recebeu.'); }
+        if (!assinatura) throw new Error('Colha a assinatura de quem recebeu.');
+        const pasta = `${p.cliente_id}/${p.chamado_id}`, sufixo = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        toast('Enviando a foto e a assinatura…');
+        const cf = `${pasta}/entrega-foto-${sufixo}.jpg`, ca = `${pasta}/entrega-assinatura-${sufixo}.png`;
+        let up = await sb.storage.from('chamados').upload(cf, foto, { contentType: 'image/jpeg' });
+        if (up.error) throw new Error('Não consegui enviar a foto: ' + up.error.message);
+        up = await sb.storage.from('chamados').upload(ca, assinatura, { contentType: 'image/png' });
+        if (up.error) throw new Error('Não consegui enviar a assinatura: ' + up.error.message);
+        const res = chk(await sb.rpc('entrega_concluir', { p_parada: p.id, p_foto: cf, p_assinatura: ca, p_recebedor: quem, p_observacao: $('#en-obs', m).value.trim() || null }));
+        toast(res?.faltam ? `Entrega finalizada. Faltam ${res.faltam}.` : 'Entrega finalizada. Rota concluída!');
+        if (!res?.faltam) Gps.ligar('trabalho');
+        setTimeout(() => this.tela(), 50);
+      },
+    });
+    const mostrarFoto = b => { foto = b; $('#en-foto-prev', m).innerHTML = `<img src="${URL.createObjectURL(b)}" alt="Foto da entrega">`; $('#en-tirar', m).textContent = '📷 Tirar de novo'; };
+    $('#en-tirar', m).onclick = async () => { try { const b = await Camera.tirar(`Entrega ${numCh(p.chamado_id)}`); if (b) mostrarFoto(b); } catch (e) { erro(e); } };
+    $('#en-galeria', m).onchange = async ev => { const a = ev.target.files[0]; ev.target.value = ''; if (!a) return; try { mostrarFoto(await reduzirFoto(a)); } catch (e) { erro(e); } };
+    $('#en-assinar', m).onclick = async () => {
+      const b = await Assinatura.colher($('#en-quem', m).value.trim()); if (!b) return;
+      assinatura = b; $('#en-ass-prev', m).innerHTML = `<img src="${URL.createObjectURL(b)}" alt="Assinatura">`; $('#en-assinar', m).textContent = '✍ Assinar de novo';
+    };
+  },
+};
+
 // ============================== Casca do app ==============================
 // Barra lateral (toque no logo): perfil, atalhos, modo escuro, termo de uso, sair e versão.
 // Menu fixo embaixo (Chamados, Equipamentos, Notificações) e o termo de uso aceito no primeiro acesso.
-const TERMO_VERSAO = '2026-12';
+const TERMO_VERSAO = '2026-12-gps';
 const ICO = {
   chamados: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/></svg>',
   equip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>',
@@ -537,6 +651,7 @@ const ICO = {
   sair: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/></svg>',
   fechar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
+  caminhao: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>',
 };
 
 const Casca = {
@@ -565,12 +680,15 @@ const Casca = {
     const menu = document.getElementById('ap-menu');
     if (menu.parentElement !== app) app.appendChild(menu);
     menu.className = 'ap-menu ap-nav';
-    menu.innerHTML = [['chamados', ehTecnico() ? 'Meus chamados' : 'Chamados', ICO.chamados], ...(ehTecnico() ? [] : [['novo', 'Abrir', ICO.mais]]),
-      ['equipamentos', 'Equipamentos', ICO.equip]]
+    menu.innerHTML = (soEntregas() ? [['entregas', 'Entregas', ICO.caminhao], ['avisos', 'Notificações', ICO.sino]]
+      : [['chamados', ehTecnico() ? 'Meus chamados' : 'Chamados', ICO.chamados], ...(ehTecnico() ? [] : [['novo', 'Abrir', ICO.mais]]),
+      ...(temEntregas() && !ehAdmin() ? [['entregas', 'Entregas', ICO.caminhao]] : []), ['equipamentos', 'Equipamentos', ICO.equip]])
       .map(([r, t, i]) => `<a href="#/${r}" data-rota="${r}"${r === 'novo' ? ' class="ap-nav-novo"' : ''}>${i}<span>${t}</span>${r === 'avisos' ? '<b class="ap-nav-selo"></b>' : ''}</a>`).join('');
     Avisos.selo();
     this.desenhar();
     this.marcarTela();
+    // técnicos e motoristas: localização ligada enquanto estão logados (a Logística vê no mapa; na rota, os clientes também)
+    if (ehTecnico() && typeof Gps !== 'undefined') Gps.ligar(Gps.modo || 'trabalho');
     if (!this.ligado) {
       this.ligado = true;
       window.addEventListener('hashchange', () => this.marcarTela());
@@ -600,9 +718,11 @@ const Casca = {
         ${d ? `<div class="gv-numeros"><div><b>${comigo}</b><span>em atendimento</span></div><div><b>${feitos}</b><span>finalizados no mês</span></div></div>` : ''}
       </div>
       <nav class="gv-links">
-        <a href="#/chamados" data-gv-ir>${ICO.chamados}<span>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</span></a>
+        ${temEntregas() && !ehAdmin() ? `<a href="#/entregas" data-gv-ir>${ICO.caminhao}<span>Entregas</span></a>` : ''}
+        ${soEntregas() ? '' : `        <a href="#/chamados" data-gv-ir>${ICO.chamados}<span>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</span></a>
         ${ehTecnico() ? '' : `<a href="#/novo" data-gv-ir>${ICO.mais}<span>Abrir chamado</span></a>`}
         <a href="#/equipamentos" data-gv-ir>${ICO.equip}<span>Equipamentos</span></a>
+`}
         <a href="#/avisos" data-gv-ir>${ICO.sino}<span>Notificações</span><b class="ap-nav-selo"></b></a>
         <hr>
         <button type="button" id="gv-tema" role="switch" aria-checked="${escuro}">${ICO.lua}<span>Modo escuro</span><i class="gv-chave"></i></button>
@@ -648,7 +768,7 @@ const Casca = {
   termo(aceitar = false) {
     const uid = Est.eu?.user_id;
     const html = `<article class="termo">
-      <p class="termo-sub">Aplicativo <b>AssisPrint Técnicos</b> · Assistech Outsourcing de TI<br>Versão do termo: dezembro de 2026</p>
+      <p class="termo-sub">Aplicativo <b>AssisPrint Técnicos</b> · Assistech Outsourcing de TI<br>Versão do termo: dezembro de 2026 (com localização)</p>
       ${aceitar ? '<div class="termo-aviso">Antes de continuar, leia e aceite as regras de uso do aplicativo.</div>' : ''}
       <h4>1. Para que serve o aplicativo</h4>
       <p>O AssisPrint Técnicos é a ferramenta de trabalho da equipe técnica da Assistech para receber, atender, registrar e finalizar chamados dos clientes, consultar impressoras, computadores e demais equipamentos, e receber avisos sobre os atendimentos.</p>
@@ -662,6 +782,8 @@ const Casca = {
       <p>As fotos anexadas aos chamados servem para comprovar o atendimento e ficam visíveis para a Assistech e para o cliente. Fotografe apenas o equipamento e o serviço. Evite pessoas, documentos, telas com informações do cliente ou qualquer conteúdo sigiloso.</p>
       <h4>6. Permissões do aparelho</h4>
       <p>O aplicativo usa a internet, a câmera e a galeria (para fotos dos chamados) e as notificações (para avisar sobre chamados novos ou atualizados). Para receber avisos com o aplicativo fechado, o aparelho recebe um código próprio, que não é a sua senha e é apagado quando você sai da conta.</p>
+      <h4>6.1 Localização</h4>
+      <p>Enquanto você está logado, o aplicativo usa a localização do celular (com o aviso "Localização ligada" na barra do Android) para que a Assistech saiba onde estão os técnicos e motoristas e organize os atendimentos e as entregas. Durante uma rota de entrega, o cliente que vai receber acompanha no mapa onde o motorista está. Guardamos só a última posição de cada pessoa. A localização desliga quando você sai da conta.</p>
       <h4>7. Atualizações</h4>
       <p>O aplicativo é atualizado pela Assistech para corrigir problemas e trazer melhorias. Algumas atualizações acontecem sozinhas; outras pedem a instalação de uma nova versão. Mantenha sempre a versão mais recente.</p>
       <h4>8. Responsabilidades</h4>

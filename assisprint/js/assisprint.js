@@ -280,15 +280,15 @@ const App = {
     $('#ap-papel').textContent = nomePapel(eu.papel);
     const menu = (window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver') || ehTecnico()]]
       : ehTecnico() ? [['chamados', 'Meus chamados']]
-      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['toner', 'Toner', pode('toner.ver')],
-          ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
+      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['toner', 'Toner', podeAlgum('toner.ver', 'estoque.ver', 'estoque.editar')],
+          ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['logistica', 'Logística', podeAlgum('logistica.ver', 'logistica.rotas')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
           ['relatorios', 'Relatórios', pode('relatorios.ver') && veValores()], ['acessos', 'Acessos', podeAlgum('acessos.ver', 'acessos.editar', 'perfis.editar')]]
       : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos', podeAlgum('portal.equipamentos', 'portal.parque')], ['consumo', 'Consumo e fatura', pode('portal.consumo')],
           ['relatorios', 'Relatórios', pode('portal.relatorios') && veValores()], ['chamados', 'Chamados'], ['auditech', 'Auditech', pode('portal.auditech')], ['agente', 'Agente coletor', pode('portal.agente')], ['acessos', 'Acessos', pode('portal.acessos')]]).filter(m => m[2] !== false);
     Est.menu = menu.map(m => m[0]);
     $('#ap-menu').innerHTML = menu.map(([r, t]) => `<a href="#/${r}" data-rota="${r}">${t}</a>`).join('');
     // app: ao abrir/entrar, começa sempre na lista de chamados (só abre um chamado direto quando veio de uma notificação)
-    if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : '#/chamados'); }
+    if (window.AP_APP) { const h = location.hash; history.replaceState(null, '', /[?&]aviso=1/.test(h) ? h.replace(/[?&]aviso=1/, '') : soEntregas() ? '#/entregas' : '#/chamados'); }
     if (!window.AP_APP) { Conta.iniciar(); const ini = (Est.eu.prefs || {}).inicio; if (ini && !/^#\/[a-z]/.test(location.hash)) history.replaceState(null, '', '#/' + ini); }
     this.tempoReal();
     this.navegar();
@@ -305,18 +305,18 @@ const App = {
     if (!Est.eu) return;
     const h = location.hash.replace(/^#\/?/, '');
     const [nome, qs] = h.split('?'); const p = new URLSearchParams(qs || '');
-    const rotas = window.AP_APP ? { chamados: () => AppTec.chamados(silencioso), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
+    const rotas = window.AP_APP ? { chamados: () => soEntregas() ? Entregas.tela() : AppTec.chamados(silencioso), entregas: () => Entregas.tela(), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), novo: () => AppTec.novo(p), avisos: () => Avisos.tela(), equipamentos: () => AppTec.equipamentos(silencioso), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')) }
       : ehTecnico()
       ? { chamados: () => Telas.chamados(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : ehInterno()
       ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'info'),
-          equipamentos: () => Equipe.equipamentos(), toner: () => Toner.tela(), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
+          equipamentos: () => Equipe.equipamentos(), toner: () => Toner.tela(), logistica: () => Logistica.tela(p.get('aba') || 'pedidos'), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => p.get('aba') === 'perfis' || !podeAlgum('acessos.ver', 'acessos.editar') ? Permissoes.perfis() : Equipe.acessos(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
-      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), auditech: () => Auditech.tela(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
+      : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), auditech: () => Auditech.tela(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
     // Telas liberadas por permissão (o servidor também barra: isto só evita abrir uma tela vazia)
     const exige = window.AP_APP || ehTecnico() ? {}
-      : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'], toner: ['toner.ver'],
+      : ehInterno() ? { painel: ['painel.ver'], clientes: ['clientes.ver'], cliente: ['clientes.ver'], equipamentos: ['equipamentos.ver', 'ti.ver'], equip: ['equipamentos.ver'], toner: ['toner.ver', 'estoque.ver', 'estoque.editar'], logistica: ['logistica.ver', 'logistica.rotas'],
           chamados: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], chamado: ['chamados.ver', 'chamados.ver_toner', 'chamados.abrir'], faturamento: ['faturamento.ver', 'fornecedores.ver'],
           acessos: ['acessos.ver', 'acessos.editar', 'perfis.editar'], relatorios: ['relatorios.ver'], 'chamados-relatorio': ['relatorios.ver'], parque: ['ti.ver'], ativo: ['ti.ver'], documentos: ['documentos.ver'] }
       : { equipamentos: ['portal.equipamentos', 'portal.parque'], equip: ['portal.equipamentos'], parque: ['portal.parque'], ativo: ['portal.parque'], consumo: ['portal.consumo'],
@@ -326,7 +326,7 @@ const App = {
     const inicial = window.AP_APP || ehTecnico() ? 'chamados' : (Est.menu || []).find(r => rotas[r] && liberado(r)) || 'semacesso';
     if (rotas[nome] && !liberado(nome) && !silencioso) toast('Seu perfil não tem acesso a esta tela.');
     const rota = rotas[nome] && liberado(nome) ? nome : inicial;
-    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo', 'equip'].includes(rota) && a.dataset.rota === 'equipamentos') || (['chamados-relatorio', 'chamado', 'chamado-relatorio', 'novo'].includes(rota) && a.dataset.rota === 'chamados')));
+    $$('#ap-menu a').forEach(a => a.classList.toggle('ativo', a.dataset.rota === rota || (rota === 'cliente' && a.dataset.rota === 'clientes') || (['parque', 'ativo', 'equip'].includes(rota) && a.dataset.rota === 'equipamentos') || (['chamados-relatorio', 'chamado', 'chamado-relatorio', 'novo'].includes(rota) && a.dataset.rota === 'chamados') || (rota === 'entrega-comprovante' && ['entregas', 'logistica'].includes(a.dataset.rota))));
     const rolagem = window.scrollY;
     // app: cada tela volta para onde estava (lista) e as telas novas abrem no topo
     const rol = (Est.rolagens ||= {}); if (window.AP_APP && !silencioso && Est.hashAtual) rol[Est.hashAtual] = Est.rolagemAntes ?? rolagem;

@@ -31,12 +31,16 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private static final String URL_APP = "https://axioninfraestrutura-cyber.github.io/assistech-gestao-comercial/assisprint/app/";
     private static final String HOST = "axioninfraestrutura-cyber.github.io";
-    private static final int PEDIR_CAMERA = 10, ESCOLHER_ARQUIVO = 11, PEDIR_NOTIFICACAO = 12;
+    private static final int PEDIR_CAMERA = 10, ESCOLHER_ARQUIVO = 11, PEDIR_NOTIFICACAO = 12, PEDIR_LOCAL = 13;
 
     private WebView web;
     private PermissionRequest pedidoCamera;
     private ValueCallback<Uri[]> retornoArquivo;
     private boolean erroCarregando;
+    private String gpsPedido;   // modo pedido pelo site enquanto o Android pergunta a permissão
+    private android.webkit.GeolocationPermissions.Callback geoRetorno;
+    private String geoOrigem;
+    private boolean perguntouLocal;   // pergunta a permissão de localização uma vez por abertura do app
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -48,6 +52,7 @@ public class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setGeolocationEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
@@ -75,6 +80,14 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // localização pedida pela tela (refazer a rota a partir de onde o motorista está)
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origem, android.webkit.GeolocationPermissions.Callback cb) {
+                if (!origem.contains(HOST)) { cb.invoke(origem, false, false); return; }
+                if (GpsServico.temPermissao(MainActivity.this)) { cb.invoke(origem, true, false); return; }
+                geoRetorno = cb; geoOrigem = origem;
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, PEDIR_LOCAL));
+            }
             @Override
             public void onPermissionRequest(final PermissionRequest req) {
                 runOnUiThread(() -> {
@@ -148,6 +161,8 @@ public class MainActivity extends Activity {
         public void registrar(String token, String url, String chave) {
             if (!paginaDoApp() || token == null || token.length() < 64 || url == null || !url.startsWith("https://")) return;
             Avisos.registrar(getApplicationContext(), token, url, chave);
+            String gm = Avisos.prefs(getApplicationContext()).getString("gps_modo", null);
+            if (gm != null) GpsServico.iniciar(getApplicationContext(), gm);
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PEDIR_NOTIFICACAO));
         }
@@ -161,6 +176,18 @@ public class MainActivity extends Activity {
         public void limparTudo() { if (paginaDoApp()) Avisos.limparTudo(getApplicationContext()); }
         @JavascriptInterface
         public void sair() { if (paginaDoApp()) Avisos.sair(getApplicationContext()); }
+        // localização em segundo plano: "trabalho" (a cada minuto) ou "rota" (entrega em andamento, a cada 15 s)
+        @JavascriptInterface
+        public void gpsLigar(String modo) {
+            if (!paginaDoApp()) return;
+            if (GpsServico.temPermissao(getApplicationContext())) { GpsServico.iniciar(getApplicationContext(), modo); return; }
+            Avisos.prefs(getApplicationContext()).edit().putString("gps_modo", "rota".equals(modo) ? "rota" : "trabalho").apply();
+            if (perguntouLocal) return;
+            perguntouLocal = true; gpsPedido = modo;
+            runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, PEDIR_LOCAL));
+        }
+        @JavascriptInterface
+        public void gpsDesligar() { if (paginaDoApp()) GpsServico.parar(getApplicationContext()); }
         // Relatório de atendimento: abre a impressão do Android (imprimir ou "Salvar como PDF")
         @JavascriptInterface
         public void imprimir(String titulo) {
@@ -195,6 +222,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int codigo, String[] perms, int[] resultados) {
+        if (codigo == PEDIR_LOCAL) {
+            boolean ok = GpsServico.temPermissao(this);
+            if (geoRetorno != null) { geoRetorno.invoke(geoOrigem, ok, false); geoRetorno = null; }
+            if (ok && gpsPedido != null) GpsServico.iniciar(getApplicationContext(), gpsPedido);
+            else if (!ok && gpsPedido != null) Toast.makeText(this, "Sem permissão de localização. Libere em Configurações > Apps > AssisPrint Técnicos > Localização.", Toast.LENGTH_LONG).show();
+            gpsPedido = null;
+            return;
+        }
         if (codigo == PEDIR_CAMERA && pedidoCamera != null) {
             if (resultados.length > 0 && resultados[0] == PackageManager.PERMISSION_GRANTED)
                 pedidoCamera.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});

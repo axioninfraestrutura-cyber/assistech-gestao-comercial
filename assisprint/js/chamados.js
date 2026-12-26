@@ -420,6 +420,7 @@ const Chamados = {
   // Finalizar: o técnico gera o relatório de atendimento com fotos, vídeo, contador (automático) e assinatura do cliente
   // (ou a justificativa de por que não assinou). O administrador pode dispensar o relatório (ex.: atendimento remoto).
   async finalizar(ch) {
+    if (Garantia.bloqueado(ch)) return toast(`Chamado reaberto pela garantia: para finalizar falta ${Garantia.falta(ch).join(' e ')}.`, 'erro');
     const admin = pode('chamados.dispensar_relatorio');   // pode dispensar o relatório
     let eq = null, at = null;
     try {
@@ -920,9 +921,24 @@ const Garantia = {
   valida: ch => ch.status === 'Concluído' && !!ch.concluido_em && Garantia.fim(ch) > new Date(),
   // pode reabrir: cliente e equipe (não o técnico) dentro do prazo; o administrador também depois do prazo
   podeReabrir: ch => ch.status === 'Concluído' && !ehTecnico() && pode(ehCliente() ? 'portal.chamados_reabrir' : 'chamados.reabrir') && (Garantia.valida(ch) || ehAdmin()),
+  // reaberto pela garantia: o técnico só finaliza depois que o cliente confirma e o responsável libera
+  falta: ch => ch.status !== 'Concluído' && ch.garantia_vezes > 0 ? [!ch.cliente_ok_em && 'o cliente confirmar que foi resolvido', !ch.liberado_em && 'o responsável liberar'].filter(Boolean) : [],
+  bloqueado: ch => !ehAdmin() && Garantia.falta(ch).length > 0,
+  confirmacoes(ch) {
+    const passo = (ok, rot, quem, quando, botao) => `<div class="gr-passo${ok ? ' ok' : ''}"><span class="gr-marca">${ok ? '✔' : '⏳'}</span><div><b>${rot}</b>
+      <span>${ok ? `${esc(quem || '')} · ${fmtDataHora(quando)}` : 'Aguardando'}</span></div>${!ok && botao ? botao : ''}</div>`;
+    const btCli = ehCliente() ? '<button class="btn btn-sucesso" id="cd-confirmar">Confirmo que foi resolvido</button>' : '';
+    const btLib = !ehCliente() && !ehTecnico() && pode('chamados.liberar') ? '<button class="btn btn-primario" id="cd-liberar">Liberar técnico para finalizar</button>' : '';
+    return `<div class="gr-confirma"><p class="small muted">Para finalizar este chamado reaberto, o técnico precisa de duas confirmações:</p>
+      ${passo(ch.cliente_ok_em, 'Cliente confirmou que foi resolvido', ch.cliente_ok_por, ch.cliente_ok_em, btCli)}
+      ${passo(ch.liberado_em, 'Responsável liberou o técnico', ch.liberado_por, ch.liberado_em, btLib)}</div>`;
+  },
+  async confirmar(ch, rpc, msg) {
+    try { chk(await sb.rpc(rpc, { p_chamado: ch.id })); toast(msg); if (window.AP_APP && AppTec.dados) AppTec.carregar(true); App.navegar(true); } catch (e) { erro(e); }
+  },
   faixa(ch) {
     if (ch.status !== 'Concluído') return ch.garantia_vezes ? `<div class="ch-garantia reaberto"><span class="gr-ico">🛡</span><div><b>Reaberto pela garantia</b>
-      <span>em ${fmtDataHora(ch.garantia_em)}${ch.garantia_vezes > 1 ? ` · ${ch.garantia_vezes}ª vez` : ''}${ch.atendente_nome ? ` · volta para <b>${esc(ch.atendente_nome)}</b>` : ''}</span></div></div>` : '';
+      <span>em ${fmtDataHora(ch.garantia_em)}${ch.garantia_vezes > 1 ? ` · ${ch.garantia_vezes}ª vez` : ''}${ch.atendente_nome ? ` · volta para <b>${esc(ch.atendente_nome)}</b>` : ''}</span>${this.confirmacoes(ch)}</div></div>` : '';
     if (!ch.concluido_em) return '';
     const fim = this.fim(ch), dias = Math.ceil((fim - new Date()) / 864e5), ok = dias > 0;
     return `<div class="ch-garantia${ok ? '' : ' vencida'}"><span class="gr-ico">🛡</span><div>
@@ -949,7 +965,7 @@ const Garantia = {
   },
 };
 
-const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤', garantia: '🛡' };
+const ICONE_EVENTO = { abertura: '📝', nota: '💬', status: '🔄', atendente: '👤', garantia: '🛡', confirmacao: '✅', entrega: '🚚' };
 Chamados.detalhe = async function (id) {
   if (!id) { location.hash = '#/chamados'; return; }
   const equipe = ehEquipe();
@@ -967,8 +983,9 @@ Chamados.detalhe = async function (id) {
         <h1>Chamado ${numCh(ch.id)} <span class="ap-ch st-${STATUS_CHAMADO.indexOf(ch.status)}">${ch.status === 'Concluído' ? 'Finalizado' : esc(ch.status)}</span></h1>
         <p class="muted">${esc(ch.tipo)}${cli ? ' · ' + esc(cli.nome) : ''} · aberto em ${fmtDataHora(ch.created_at)}</p></div>
       <div class="ap-acoes">${equipe ? (ch.status === 'Aberto' && podeCh('atender') ? `<button class="btn btn-primario" id="cd-atender">${rotAtender(ch)}</button>`
-        : ch.status === 'Em atendimento' && podeCh('finalizar') ? '<button class="btn btn-sucesso" id="cd-finalizar">' + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' && podeCh('direcionar') ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + (podeAlgum('chamados.editar', 'chamados.excluir') ? '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : '')) : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
+        : ch.status === 'Em atendimento' && podeCh('finalizar') ? `<button class="btn btn-sucesso" id="cd-finalizar"${Garantia.bloqueado(ch) ? ` disabled title="Falta ${Garantia.falta(ch).join(' e ')}"` : ''}>` + ic('✔ ') + 'Finalizar</button>' : '') + (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '') + (ehTecnico() ? '' : (ch.status !== 'Concluído' && podeCh('direcionar') ? '<button class="btn" id="cd-transferir">Direcionar</button>' : '') + (podeAlgum('chamados.editar', 'chamados.excluir') ? '<button class="btn" id="cd-editar">' + ic('✎ ') + 'Editar</button>' : '')) : (ch.encerramento ? `<a class="btn" href="#/chamado-relatorio?id=${ch.id}">Relatório de atendimento</a>` : '')}</div></div>
     ${Garantia.faixa(ch)}
+    ${ch.tipo === 'Toner' ? '<div id="cd-entrega"></div>' : ''}
     <div class="ch-detalhe">
       <div class="card card-pad"><h3>Informações</h3><dl class="ch-dl">
         ${item('Número', `<b>${numCh(ch.id)}</b>`)}${cli ? item('Empresa', `<a class="link" href="#/cliente?id=${cli.id}&aba=chamados">${esc(cli.nome)}</a>`) : ''}
@@ -1013,9 +1030,12 @@ Chamados.detalhe = async function (id) {
     } catch (e) { erro(e); ev.target.disabled = false; }
   };
   if ($('#cd-garantia')) $('#cd-garantia').onclick = () => Garantia.reabrir(ch);
+  if ($('#cd-confirmar')) $('#cd-confirmar').onclick = () => Garantia.confirmar(ch, 'confirmar_resolvido', 'Obrigado! A Assistech foi avisada que o problema foi resolvido');
+  if ($('#cd-liberar')) $('#cd-liberar').onclick = () => Garantia.confirmar(ch, 'liberar_finalizacao', 'Técnico liberado para finalizar');
   if ($('#cd-atender')) $('#cd-atender').onclick = () => Chamados.atender(ch);
   if ($('#cd-finalizar')) $('#cd-finalizar').onclick = () => Chamados.finalizar(ch);
   if ($('#cd-transferir')) $('#cd-transferir').onclick = () => Chamados.transferir(ch);
+  if ($('#cd-entrega') && typeof Logistica !== 'undefined') Logistica.noChamado(ch, $('#cd-entrega'));
   if ($('#cd-editar')) $('#cd-editar').onclick = () => Chamados.editar(ch);
 };
 

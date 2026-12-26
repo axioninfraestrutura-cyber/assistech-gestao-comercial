@@ -82,6 +82,7 @@ final class Avisos {
     static void sair(Context c) {
         prefs(c).edit().clear().apply();
         AvisosServico.parar(c);
+        GpsServico.parar(c);
         c.getSystemService(JobScheduler.class).cancel(JOB);
         limparTudo(c);
     }

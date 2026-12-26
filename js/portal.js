@@ -4,7 +4,7 @@ const MODULOS = [
   { id: 'quadros', nome: 'Quadros', ico: '▦', desc: 'Quadros de tarefas e projetos com listas, cartões, checklists, prazos e anexos (estilo Trello).', rota: '#/quadros', pronto: true },
   { id: 'assisprint', nome: 'Assistech Print', ico: '⎙', desc: 'Outsourcing de impressão: impressoras dos clientes, páginas impressas, toner, faturamento e chamados (abre o AssisPrint).', rota: 'assisprint/', externo: true, pronto: true },
   { id: 'fechamentos', nome: 'Fechamentos', ico: '▤', desc: 'Fechamento de fornecedores (técnicos terceirizados) todo dia 21: chamados finalizados, serviços adicionais e relatório.', rota: '#/fechamentos', pronto: true },
-  { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas, rotas, estoque e movimentação de equipamentos.' },
+  { id: 'logistica', nome: 'Logística', ico: '⛟', desc: 'Entregas de toner: pedidos abertos, rotas no mapa, motoristas e técnicos ao vivo e comprovante de entrega (abre no AssisPrint).', rota: 'assisprint/#/logistica', externo: true, pronto: true },
   { id: 'compras', nome: 'Compras', ico: '⛁', desc: 'Pedidos de compra, cotações e fornecedores.' },
   { id: 'financeiro', nome: 'Financeiro', ico: '$', desc: 'Contas a pagar e receber, faturamento e fluxo de caixa.' },
   { id: 'helpdesk', nome: 'Helpdesk', ico: '☎', desc: 'Chamados de suporte, atendimento aos clientes e acompanhamento de SLA.' },

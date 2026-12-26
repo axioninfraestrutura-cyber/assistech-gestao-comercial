@@ -7,6 +7,8 @@
 
 const Toner = {
   async tela() {
+    const aba = new URLSearchParams(location.hash.split('?')[1] || '').get('aba');
+    if (aba === 'estoque' || !pode('toner.ver')) return Estoque.tela();
     const edita = pode('toner.alertas');
     const st = { busca: '', cli: '', sit: '', mostrar: 200, ...JSON.parse(sessionStorage.getItem('ap_tn') || '{}') };
     st.mostrar = 200;
@@ -29,6 +31,7 @@ const Toner = {
       <div class="ap-titulo"><div><h1>Toner</h1><p class="muted">Nível de toner de todas as impressoras, do mais baixo para o mais alto. Os níveis chegam pelo agente de cada cliente a cada 15 minutos;
         quando um toner fica abaixo do limite da impressora, o aviso de toner baixo sai sozinho no sino.</p></div>
         ${edita ? '<div class="ap-acoes"><button class="btn btn-primario" id="tn-avisar">Avisar toner baixo agora</button></div>' : ''}</div>
+      ${abasToner('niveis')}
       <div class="kpis ap-kpis" id="tn-kpis"></div>
       <div class="card cl-barra tn-barra">
         ${campoBusca({ id: 'tn-busca', valor: st.busca, placeholder: 'Buscar por cliente, impressora, modelo, setor, série, IP ou nº do ativo' })}

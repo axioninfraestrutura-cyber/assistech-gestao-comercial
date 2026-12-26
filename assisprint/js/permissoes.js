@@ -23,7 +23,13 @@ const PERMISSOES = {
       ['leituras.lancar', 'Lançar leituras manuais', 'Lançar e excluir leituras de contador']]],
     ['Controle de toner', [
       ['toner.ver', 'Ver a tela de toner', 'Nível de toner de todas as impressoras'],
-      ['toner.alertas', 'Configurar e disparar avisos de toner', 'Limite (%) e aviso ligado/desligado de cada impressora; botão "Avisar toner baixo agora"']]],
+      ['toner.alertas', 'Configurar e disparar avisos de toner', 'Limite (%) e aviso ligado/desligado de cada impressora; botão "Avisar toner baixo agora"'],
+      ['estoque.ver', 'Ver o estoque', 'Toners, cilindros e peças, com quantidade e vida útil'],
+      ['estoque.editar', 'Cadastrar e alterar o estoque', 'Adicionar, alterar e excluir itens, quantidades, preços e compatibilidade']]],
+    ['Logística', [
+      ['logistica.ver', 'Ver a logística', 'Pedidos de toner para entrega, rotas e o mapa com motoristas e técnicos'],
+      ['logistica.rotas', 'Montar rotas de entrega', 'Marcar prioridade de entrega, colocar pedidos em rota e cancelar rotas'],
+      ['entregas.fazer', 'Fazer entregas (motorista)', 'Receber rotas no aplicativo e finalizar entregas com foto e assinatura']]],
     ['Parque de TI', [
       ['ti.ver', 'Ver equipamentos de TI', 'Computadores, notebooks e demais equipamentos'],
       ['ti.editar', 'Cadastrar e editar equipamentos de TI', ''],
@@ -37,6 +43,7 @@ const PERMISSOES = {
       ['chamados.finalizar', 'Finalizar chamados', ''],
       ['chamados.dispensar_relatorio', 'Finalizar sem relatório', 'Dispensar fotos, vídeo e assinatura ao finalizar'],
       ['chamados.reabrir', 'Reabrir chamados', 'Inclusive pela garantia de 30 dias'],
+      ['chamados.liberar', 'Liberar finalização de chamado reaberto', 'O técnico só finaliza o reaberto pela garantia depois que o cliente confirma e alguém com esta permissão libera'],
       ['chamados.editar', 'Editar chamados', 'Tipo, equipamento, contatos e serviços adicionais'],
       ['chamados.excluir', 'Excluir chamados', '']]],
     ['Faturamento', [
