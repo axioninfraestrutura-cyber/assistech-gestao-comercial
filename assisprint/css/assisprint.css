@@ -2202,3 +2202,23 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .lg-vivo .lg-mapa { min-height: max(560px, calc(100vh - 260px)); border-radius: 14px; }
 .lg-pessoa .lg-av { width: 36px; height: 36px; }
 @media (max-width: 900px) { .lg-rota-det .lg-mapa, .lg-vivo .lg-mapa { min-height: 380px; } }
+/* iniciais no lugar da foto + caber na tela (049) */
+.mp-avatar b { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--c); color: #fff; font: 800 15px var(--fonte); letter-spacing: .5px; }
+.lg-av b { display: grid; place-items: center; width: 100%; height: 100%; background: #059669; color: #fff; font: 800 13px var(--fonte); }
+.lg-av.lg-av-tec b { background: var(--roxo); }
+.lg-av.grande b { font-size: 17px; }
+@media (min-width: 901px) {
+  .lg-vivo, .lg-rotas { height: calc(100vh - var(--lg-topo, 260px) - var(--lg-sobra, 0px) - 16px); min-height: 420px; align-items: stretch; }
+  .lg-vivo > *, .lg-rotas > * { min-height: 0; }
+  .lg-vivo-lista, .lg-rotas-lista { height: 100%; max-height: none; box-sizing: border-box; }
+  .lg-vivo .lg-mapa { height: 100%; min-height: 0; }
+  .lg-rota-det { height: 100%; box-sizing: border-box; grid-template-rows: minmax(0, 1fr); }
+  .lg-rota-det #lg-rd { overflow-y: auto; min-height: 0; padding-right: 4px; }
+  .lg-rota-det .lg-mapa { height: 100%; min-height: 0; }
+}
+.ap-app .ap-avatar img, .gv-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.ap-app .ap-avatar { overflow: hidden; }
+.gv-avatar { position: relative; cursor: pointer; }
+.gv-avatar img { display: block; }
+.gv-cam { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; color: #1b1a3a; display: grid; place-items: center; font-size: 12px; font-style: normal; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+.gv-avatar.enviando { opacity: .55; pointer-events: none; }

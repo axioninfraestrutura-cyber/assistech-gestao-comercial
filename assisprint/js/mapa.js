@@ -48,10 +48,12 @@ const Mapa = {
   linha(m, coords, cor = '#2B1FB0') { return this.caminho(coords, cor).addTo(m); },
   // símbolo da Assistech (aparece no lugar da foto de quem ainda não pôs foto no perfil)
   SIMBOLO: new URL('../../assets/simbolo.svg', document.currentScript?.src || location.href).href,
-  // motorista ou técnico no mapa: a foto do perfil (ou o símbolo da Assistech) num círculo com a cor e o selo
-  pessoa({ foto = '', tipo = 'motorista', andando = false } = {}) {
-    const cor = tipo === 'motorista' ? '#059669' : '#2B1FB0', logo = this.SIMBOLO;
-    const img = foto ? `<img src="${esc(foto)}" alt="" onerror="this.onerror=null;this.src='${logo}';this.className='mp-logo'">` : `<img class="mp-logo" src="${logo}" alt="">`;
+  // iniciais do nome (primeiro e último), para quem não tem foto no perfil
+  iniciais: n => String(n || '?').trim().split(/\s+/).filter(Boolean).filter((p, i, l) => i === 0 || i === l.length - 1).map(p => p[0]).join('').toUpperCase() || '?',
+  // motorista ou técnico no mapa: a foto do perfil (ou as iniciais do nome) num círculo com a cor e o selo
+  pessoa({ foto = '', nome = '', tipo = 'motorista', andando = false } = {}) {
+    const cor = tipo === 'motorista' ? '#059669' : '#2B1FB0', sigla = esc(this.iniciais(nome));
+    const img = foto ? `<img src="${esc(foto)}" alt="" onerror="this.outerHTML='<b>${sigla}</b>'">` : `<b>${sigla}</b>`;
     return window.L.divIcon({ className: 'mp-icone', iconSize: [48, 48], iconAnchor: [24, 24], tooltipAnchor: [0, -26],
       html: `<span class="mp-avatar${andando ? ' andando' : ''}" style="--c:${cor}">${img}<i>${tipo === 'motorista' ? '🚚' : '🔧'}</i></span>` });
   },
@@ -61,7 +63,7 @@ const Mapa = {
   },
   enquadrar(m, pontos) {
     const v = pontos.filter(p => p && p[0] != null && p[1] != null);
-    if (v.length === 1) m.setView(v[0], 15); else if (v.length) m.fitBounds(v, { padding: [36, 36] });
+    if (v.length === 1) m.setView(v[0], 15); else if (v.length) m.fitBounds(v, { padding: [64, 64], maxZoom: 16 });
   },
 
   // ---------- endereço -> ponto (Nominatim: no máximo 1 pedido por segundo) ----------

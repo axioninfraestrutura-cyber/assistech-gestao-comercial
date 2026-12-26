@@ -16,9 +16,10 @@ const LG = Object.assign({
 }, window.LG_CTX || {});
 
 const Logistica = {
-  // foto do perfil de quem leva a entrega (ou o símbolo da Assistech quando a pessoa não pôs foto)
-  avatar(foto, tipo = 'mot', grande = false) {
-    return `<span class="lg-av lg-av-${tipo}${grande ? ' grande' : ''}">${foto ? `<img src="${esc(foto)}" alt="" onerror="this.onerror=null;this.src='${Mapa.SIMBOLO}';this.className='logo'">` : `<img class="logo" src="${Mapa.SIMBOLO}" alt="">`}</span>`;
+  // foto do perfil de quem leva a entrega (ou as iniciais do nome quando a pessoa não pôs foto)
+  avatar(foto, tipo = 'mot', grande = false, nome = '') {
+    const sigla = esc(Mapa.iniciais(nome));
+    return `<span class="lg-av lg-av-${tipo}${grande ? ' grande' : ''}">${foto ? `<img src="${esc(foto)}" alt="" onerror="this.outerHTML='<b>${sigla}</b>'">` : `<b>${sigla}</b>`}</span>`;
   },
   timer: null,
   parar() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
@@ -34,9 +35,22 @@ const Logistica = {
     // sai da tela: para de atualizar o mapa
     const h = location.hash; const sair = () => { if (location.hash.split('?')[0] !== h.split('?')[0]) { this.parar(); window.removeEventListener('hashchange', sair); } };
     window.addEventListener('hashchange', sair);
+    // Rotas e Mapa ao vivo cabem na altura da tela (sem barra de rolagem)
+    if (!this._encaixe) { this._encaixe = true; window.addEventListener('resize', () => this.encaixar()); }
+    this.encaixar(); setTimeout(() => this.encaixar(), 350); setTimeout(() => this.encaixar(), 1200);
     if (aba === 'pedidos') return this.pedidos(edita);
     if (aba === 'rotas') return this.rotas(edita);
     return this.aoVivo();
+  },
+
+  // mede onde a área de baixo começa e o que sobra embaixo, para Rotas e Mapa ao vivo ocuparem só o que cabe na tela
+  encaixar() {
+    const c = document.getElementById('lg-corpo'), raiz = document.documentElement; if (!c) return;
+    raiz.style.setProperty('--lg-topo', Math.round(c.getBoundingClientRect().top + window.scrollY) + 'px');
+    raiz.style.setProperty('--lg-sobra', '0px');
+    const passa = raiz.scrollHeight - window.innerHeight;
+    if (passa > 0 && c.querySelector('.lg-vivo, .lg-rotas')) raiz.style.setProperty('--lg-sobra', passa + 'px');
+    document.querySelectorAll('.mp-mapa').forEach(el => el._mapa?.invalidateSize());
   },
 
   // ============================== Pedidos de toner ==============================
@@ -184,7 +198,7 @@ const Logistica = {
       camada = L.layerGroup().addTo(mapa);
       if (pl.geometria?.length) Mapa.caminho(pl.geometria, escolhido === 'prioridade' ? '#d97706' : '#2B1FB0').addTo(camada);
       pl.ordem.forEach((i, k) => { const p = comPonto[i]; L.marker([p.lat, p.lng], { icon: Mapa.icone(String(k + 1), p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${k + 1}. ${p.destino}`).addTo(camada); });
-      if (planos.inicio) L.marker([planos.inicio.lat, planos.inicio.lng], { icon: Mapa.pessoa({ foto: (motoristas.find(m => m.user_id === $('#lp-mot').value) || {}).foto_url, tipo: (motoristas.find(m => m.user_id === $('#lp-mot').value) || {}).papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Está aqui agora').addTo(camada);
+      if (planos.inicio) L.marker([planos.inicio.lat, planos.inicio.lng], { icon: Mapa.pessoa({ nome: (motoristas.find(m => m.user_id === $('#lp-mot').value) || {}).nome, foto: (motoristas.find(m => m.user_id === $('#lp-mot').value) || {}).foto_url, tipo: (motoristas.find(m => m.user_id === $('#lp-mot').value) || {}).papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Está aqui agora').addTo(camada);
       Mapa.enquadrar(mapa, [...comPonto.map(p => [p.lat, p.lng]), ...(planos.inicio ? [[planos.inicio.lat, planos.inicio.lng]] : [])]);
     };
     $('#lp-mot').onchange = calcular;
@@ -208,7 +222,7 @@ const Logistica = {
     corpo.innerHTML = `<div class="lg-rotas"><div class="lg-rotas-lista" id="lg-rl"></div><div class="lg-rota-det card"><div id="lg-rd"></div><div class="lg-mapa" id="lg-rmapa"></div></div></div>`;
     const lista = () => {
       $('#lg-rl').innerHTML = rotas.map(r => { const ps = porRota[r.id] || [], ok = ps.filter(p => p.status === 'entregue').length; return `<button type="button" class="card lg-rota ${r.id === sel ? 'ativa' : ''}" data-rota="${r.id}">
-        <div class="lg-rota-topo">${Logistica.avatar(fotoDe(r.motorista_id), tipoDe(r.motorista_id) === 'motorista' ? 'mot' : 'tec')}<div class="lg-rota-nome"><b>${esc(r.motorista_nome || 'Motorista')}</b><small class="muted">${fmtDataHora(r.iniciada_em || r.criado_em)}</small></div><span class="lg-st lg-st-${r.status}">${ROT[r.status]}</span></div>
+        <div class="lg-rota-topo">${Logistica.avatar(fotoDe(r.motorista_id), tipoDe(r.motorista_id) === 'motorista' ? 'mot' : 'tec', false, r.motorista_nome)}<div class="lg-rota-nome"><b>${esc(r.motorista_nome || 'Motorista')}</b><small class="muted">${fmtDataHora(r.iniciada_em || r.criado_em)}</small></div><span class="lg-st lg-st-${r.status}">${ROT[r.status]}</span></div>
         <div class="lg-prog" title="${ok} de ${ps.length} entrega(s)"><span style="width:${ps.length ? Math.round(ok / ps.length * 100) : 0}%"></span></div>
         <small>${ok} de ${ps.length} entrega(s) · ${Mapa.km(r.distancia_m)} · ${Mapa.tempo(r.duracao_s)}</small></button>`; }).join('');
       $$('[data-rota]', $('#lg-rl')).forEach(b => b.onclick = () => { sel = +b.dataset.rota; sessionStorage.setItem('lg_rota', sel); lista(); detalhe(); });
@@ -217,7 +231,7 @@ const Logistica = {
     const detalhe = async () => {
       const r = rotas.find(x => x.id === sel), ps = porRota[r.id] || [], loc = locs.find(l => l.user_id === r.motorista_id);
       const okN = ps.filter(p => p.status === 'entregue').length, hora = d => d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
-      $('#lg-rd').innerHTML = `<div class="lg-rd-topo"><div class="lg-rd-quem">${Logistica.avatar(fotoDe(r.motorista_id), tipoDe(r.motorista_id) === 'motorista' ? 'mot' : 'tec', true)}<div><h3>${esc(r.motorista_nome || 'Motorista')}</h3>
+      $('#lg-rd').innerHTML = `<div class="lg-rd-topo"><div class="lg-rd-quem">${Logistica.avatar(fotoDe(r.motorista_id), tipoDe(r.motorista_id) === 'motorista' ? 'mot' : 'tec', true, r.motorista_nome)}<div><h3>${esc(r.motorista_nome || 'Motorista')}</h3>
         <span class="lg-st lg-st-${r.status}">${ROT[r.status]}</span> <span class="small muted">${tipoDe(r.motorista_id) === 'motorista' ? 'Motorista' : 'Técnico da Assistech'} · ${r.modo === 'prioridade' ? 'começando pela prioridade' : 'rota mais rápida'}</span></div></div>
         ${edita && r.status === 'planejada' ? '<button class="btn btn-sm" id="lg-cancelar">Cancelar rota</button>' : ''}</div>
         <div class="lg-rd-num"><div><small>Entregas</small><b>${okN} de ${ps.length}</b></div><div><small>Distância</small><b>${Mapa.km(r.distancia_m)}</b></div>
@@ -236,7 +250,7 @@ const Logistica = {
         if (camada) camada.remove(); camada = L.layerGroup().addTo(mapa);
         if (r.geometria?.length) Mapa.caminho(r.geometria).addTo(camada);
         ps.filter(p => p.lat).forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${p.destino || ''}`).addTo(camada));
-        if (loc && r.status === 'em_andamento') L.marker([loc.lat, loc.lng], { icon: Mapa.pessoa({ foto: fotoDe(r.motorista_id), tipo: tipoDe(r.motorista_id), andando: true }), zIndexOffset: 1000 }).bindTooltip(`${r.motorista_nome} · ${relativo(loc.atualizado_em)}`).addTo(camada);
+        if (loc && r.status === 'em_andamento') L.marker([loc.lat, loc.lng], { icon: Mapa.pessoa({ nome: r.motorista_nome, foto: fotoDe(r.motorista_id), tipo: tipoDe(r.motorista_id), andando: true }), zIndexOffset: 1000 }).bindTooltip(`${r.motorista_nome} · ${relativo(loc.atualizado_em)}`).addTo(camada);
         Mapa.enquadrar(mapa, [...ps.filter(p => p.lat).map(p => [p.lat, p.lng]), ...(loc && r.status === 'em_andamento' ? [[loc.lat, loc.lng]] : [])]);
       } catch (e) { $('#lg-rmapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
     };
@@ -257,12 +271,12 @@ const Logistica = {
       const locs = chk(await LG.db().rpc('logistica_localizacoes')) || [];
       const tipo = l => l.papel === 'motorista' ? 'Motorista' : 'Técnico';
       $('#lg-vl').innerHTML = `<h3>Agora</h3>${locs.length ? locs.map(l => `<button type="button" class="lg-pessoa" data-lat="${l.lat}" data-lng="${l.lng}">
-        ${Logistica.avatar(l.foto_url, tipo(l) === 'Motorista' ? 'mot' : 'tec')}<div><b>${esc(l.nome)}</b>
+        ${Logistica.avatar(l.foto_url, tipo(l) === 'Motorista' ? 'mot' : 'tec', false, l.nome)}<div><b>${esc(l.nome)}</b>
         <small>${tipo(l)}${l.rota_status === 'em_andamento' ? ' · em entrega' : ''} · ${relativo(l.atualizado_em)}</small></div></button>`).join('')
         : '<p class="small muted">Ninguém mandou a localização nas últimas 12 horas. Ela chega quando o técnico ou o motorista está com o aplicativo aberto (ou com a localização ligada no celular).</p>'}`;
       $$('[data-lat]', $('#lg-vl')).forEach(b => b.onclick = () => mapa.setView([+b.dataset.lat, +b.dataset.lng], 16));
       if (camada) camada.remove(); camada = window.L.layerGroup().addTo(mapa);
-      locs.forEach(l => window.L.marker([l.lat, l.lng], { icon: Mapa.pessoa({ foto: l.foto_url, tipo: tipo(l) === 'Motorista' ? 'motorista' : 'tecnico', andando: l.rota_status === 'em_andamento' }) })
+      locs.forEach(l => window.L.marker([l.lat, l.lng], { icon: Mapa.pessoa({ nome: l.nome, foto: l.foto_url, tipo: tipo(l) === 'Motorista' ? 'motorista' : 'tecnico', andando: l.rota_status === 'em_andamento' }) })
         .bindTooltip(`${l.nome} · ${relativo(l.atualizado_em)}`).addTo(camada));
       if (primeira && locs.length) { Mapa.enquadrar(mapa, locs.map(l => [l.lat, l.lng])); primeira = false; }
     };
@@ -315,7 +329,7 @@ const Logistica = {
       if (!destino && e.destino?.lat) destino = L.marker([e.destino.lat, e.destino.lng], { icon: Mapa.destino() }).bindTooltip('Entrega aqui').addTo(mapa);
       let txt = `${esc(e.motorista || 'O motorista')} está a caminho${e.antes ? ` · ${e.antes} entrega(s) antes da sua` : ' · a próxima entrega é a sua'}`;
       if (e.local) {
-        if (!marc) marc = L.marker([e.local.lat, e.local.lng], { icon: Mapa.pessoa({ foto: e.foto_motorista, andando: true }), zIndexOffset: 1000 }).addTo(mapa); else marc.setLatLng([e.local.lat, e.local.lng]);
+        if (!marc) marc = L.marker([e.local.lat, e.local.lng], { icon: Mapa.pessoa({ nome: e.motorista, foto: e.foto_motorista, andando: true }), zIndexOffset: 1000 }).addTo(mapa); else marc.setLatLng([e.local.lat, e.local.lng]);
         marc.bindTooltip(`${e.motorista || 'Motorista'} · ${relativo(e.local.atualizado_em)}`);
         Mapa.enquadrar(mapa, [[e.local.lat, e.local.lng], ...(e.destino?.lat ? [[e.destino.lat, e.destino.lng]] : [])]);
         if (!e.antes && e.destino?.lat) { try { const rt = await Mapa.rota([e.local, e.destino]); txt += ` · chega em cerca de ${Mapa.tempo(rt.duracao)}`; } catch { } }

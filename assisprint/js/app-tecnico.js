@@ -593,7 +593,7 @@ const Entregas = {
       const pts = r.paradas.filter(p => p.lat);
       pts.forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${p.destino || ''}`).addTo(m));
       const aqui = await Gps.agora(8000);
-      if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.pessoa({ foto: Est.eu?.foto_url, tipo: Est.eu?.papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Você').addTo(m);
+      if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.pessoa({ nome: Est.eu?.nome, foto: Est.eu?.foto_url, tipo: Est.eu?.papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Você').addTo(m);
       Mapa.enquadrar(m, [...pts.map(p => [p.lat, p.lng]), ...(aqui ? [[aqui.lat, aqui.lng]] : [])]);
     } catch (e) { $('#en-mapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
   },
@@ -665,6 +665,26 @@ const Casca = {
   },
   iniciais: n => String(n || '?').trim().split(/\s+/).filter(Boolean).filter((p, i, l) => i === 0 || i === l.length - 1).map(p => p[0]).join('').toUpperCase(),
   papel: () => Est.eu ? nomePapel(Est.eu.papel) : '',
+  // foto do perfil (a mesma do AssisPrint) ou as iniciais do nome
+  rosto(eu) { return eu?.foto_url ? `<img src="${esc(eu.foto_url)}" alt="" onerror="this.replaceWith(document.createTextNode('${esc(this.iniciais(eu.nome))}'))">` : esc(this.iniciais(eu?.nome)); },
+  // trocar a foto do perfil pelo app: reduz para 400px (quadrada) e salva no perfil
+  async trocarFoto(arquivo) {
+    if (!arquivo || !/^image\//.test(arquivo.type)) return toast('Escolha uma foto (JPG ou PNG).', 'erro');
+    const box = document.querySelector('.gv-avatar'); box?.classList.add('enviando');
+    try {
+      const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error('Não consegui abrir esta foto.')); i.src = URL.createObjectURL(arquivo); });
+      const lado = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 400;
+      c.getContext('2d').drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 400, 400);
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.86));
+      const caminho = `${Est.usuario.id}/foto-${Date.now()}.jpg`;
+      chk(await sb.storage.from('avatares').upload(caminho, blob, { contentType: 'image/jpeg', upsert: true }));
+      const antiga = Est.eu.foto_url, url = sb.storage.from('avatares').getPublicUrl(caminho).data.publicUrl;
+      const r = chk(await sb.rpc('atualizar_meu_perfil', { p: { foto_url: url } }));
+      Est.eu = { ...Est.eu, ...(r || {}), foto_url: url };
+      const velho = antiga && antiga.split('/avatares/')[1]; if (velho) sb.storage.from('avatares').remove([decodeURIComponent(velho.split('?')[0])]).catch(() => {});
+      toast('Foto atualizada. Ela aparece no mapa da Logística.'); this.montar();
+    } catch (e) { erro(e); box?.classList.remove('enviando'); }
+  },
 
   montar() {
     const eu = Est.eu; if (!eu) return;
@@ -676,7 +696,7 @@ const Casca = {
     marca.onclick = ev => { ev.preventDefault(); this.abrir(); };
     let av = document.getElementById('ap-avatar');
     if (!av) { app.querySelector('.ap-usuario').insertAdjacentHTML('beforeend', '<button class="ap-avatar" id="ap-avatar" aria-label="Perfil"></button>'); av = document.getElementById('ap-avatar'); }
-    av.textContent = this.iniciais(eu.nome); av.onclick = () => this.abrir();
+    av.innerHTML = this.rosto(eu); av.onclick = () => this.abrir();
     // menu de baixo
     const menu = document.getElementById('ap-menu');
     if (menu.parentElement !== app) app.appendChild(menu);
@@ -728,7 +748,7 @@ const Casca = {
         <img src="${esc(logo)}" alt="Assistech" class="gv-logo">
         <button class="gv-x" data-gv-fechar aria-label="Fechar menu">${ICO.fechar}</button>
         <div class="gv-perfil">
-          <span class="gv-avatar">${esc(this.iniciais(eu.nome))}</span>
+          <label class="gv-avatar" title="Trocar a foto do perfil">${this.rosto(eu)}<i class="gv-cam" aria-hidden="true">📷</i><input type="file" id="gv-foto" accept="image/*" hidden></label>
           <div class="gv-quem"><strong>${esc(eu.nome)}</strong><small>${esc(this.papel())}</small><small class="gv-email">${esc(eu.email || Est.usuario?.email || '')}</small></div>
         </div>
         ${d ? `<div class="gv-numeros"><div><b>${comigo}</b><span>em atendimento</span></div><div><b>${feitos}</b><span>finalizados no mês</span></div></div>` : ''}
@@ -758,6 +778,7 @@ const Casca = {
     $$('[data-gv-ir]', g).forEach(a => a.onclick = ev => { ev.preventDefault(); const h = a.getAttribute('href'); this.fechar(); setTimeout(() => { location.hash = h; }, 60); });
     $('#gv-tema').onclick = () => { Tema.aplicar(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro'); $('#gv-tema').setAttribute('aria-checked', document.documentElement.dataset.tema === 'escuro'); };
     $('#gv-sincronizar').onclick = async ev => { const b = ev.currentTarget; b.disabled = true; try { await AppTec.carregar(true); AppTec.redesenhar?.(); this.desenhar(); toast('Dados atualizados'); } catch (e) { erro(e); b.disabled = false; } };
+    $('#gv-foto').onchange = ev => this.trocarFoto(ev.target.files[0]);
     $('#gv-termo').onclick = () => { this.fechar(); setTimeout(() => this.termo(), 60); };
     $('#gv-sair').onclick = async () => { if (!await confirmar('Sair da sua conta neste aparelho?', { titulo: 'Sair', botao: 'Sair' })) return; this.fechar(); document.getElementById('ap-sair').click(); };
     // arrastar para a esquerda fecha
