@@ -709,6 +709,13 @@ class Painel : Form
         return l;
     }
     static bool Igual(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+    // a fila ligada aparece no Windows como \\SERVIDOR\nome-da-impressora (não pelo nome do compartilhamento): procura pelos dois
+    static string AchaFila(List<string> inst, string srv, object f)
+    {
+        string a = "\\\\" + srv + "\\" + App.S(f, "share"), b = App.S(f, "nome") != null ? "\\\\" + srv + "\\" + App.S(f, "nome") : null;
+        foreach (string n in inst) if (Igual(n, a) || (b != null && Igual(n, b))) return n;
+        return null;
+    }
     bool PodeImpressora()
     {
         Version pv; return Version.TryParse(App.S(st, "programa_versao") ?? "", out pv) && pv >= new Version(1, 15);
@@ -744,7 +751,7 @@ class Painel : Form
             foreach (object f in filas)
             {
                 string share = App.S(f, "share"), ip = App.S(f, "ip"), cx = "\\\\" + srv + "\\" + share;
-                bool tem = inst.Exists(n => Igual(n, cx)), ehPadrao = Igual(padrao, cx);
+                string achada = AchaFila(inst, srv, f); bool tem = achada != null, ehPadrao = tem && Igual(padrao, achada);
                 bool meu = false; foreach (object d in doApp) if (Igual(App.S(d, "cx"), cx)) meu = true;
                 if (ry > 74) { var sep = new Panel { Bounds = new Rectangle(20, ry - 8, Largura - 40, 1), BackColor = Borda }; c1.Controls.Add(sep); }
                 Rot(c1, App.S(f, "nome") ?? share, 20, ry, Largura - 360, 22, 10f, FontStyle.Bold, Titulo).AutoEllipsis = true;
@@ -760,9 +767,9 @@ class Painel : Form
                     if (meu)
                     {
                         var b = Botao("Remover", false); b.Bounds = new Rectangle(bx - 100, ry + 2, 100, 36); b.Enabled = pode && !ocupadoImp; c1.Controls.Add(b);
-                        b.Click += delegate { RemoverFila(cx); }; bx -= 110;
+                        b.Click += delegate { RemoverFila(cx, achada); }; bx -= 110;
                     }
-                    if (!ehPadrao) { var b = Botao("Tornar padrão", false); b.Bounds = new Rectangle(bx - 130, ry + 2, 130, 36); c1.Controls.Add(b); b.Click += delegate { TornarPadrao(cx); }; bx -= 140; }
+                    if (!ehPadrao) { var b = Botao("Tornar padrão", false); b.Bounds = new Rectangle(bx - 130, ry + 2, 130, 36); c1.Controls.Add(b); b.Click += delegate { TornarPadrao(achada); }; bx -= 140; }
                     Rot(c1, ehPadrao ? "✔ Instalada · padrão" : "✔ Instalada", bx - 150, ry + 10, 150, 20, 9.25f, FontStyle.Bold, Verde).TextAlign = ContentAlignment.TopRight;
                 }
                 ry += 58;
@@ -832,35 +839,36 @@ class Painel : Form
             try
             {
                 using (Process p = Process.Start(new ProcessStartInfo("rundll32.exe", "printui.dll,PrintUIEntry /in /n\"" + cx + "\"") { UseShellExecute = false })) p.WaitForExit(180000);
-                for (int i = 0; i < 10 && !(doUsuario = Instaladas().Exists(n => Igual(n, cx))); i++) Thread.Sleep(1000);
+                for (int i = 0; i < 10 && !(doUsuario = AchaFila(Instaladas(), srv, f) != null); i++) Thread.Sleep(1000);
             }
             catch { }
-            try { BeginInvoke((MethodInvoker)delegate { ocupadoImp = false; UseWaitCursor = false; InstalarFilaAdmin(cx, ip, trocar, doUsuario); }); } catch { }
+            try { BeginInvoke((MethodInvoker)delegate { ocupadoImp = false; UseWaitCursor = false; InstalarFilaAdmin(srv, f, cx, ip, trocar, doUsuario); }); } catch { }
         }) { IsBackground = true }.Start();
     }
 
     // 2º com administrador: driver (se faltar), ligação para todos os usuários e a troca da impressora direta
-    void InstalarFilaAdmin(string cx, string ip, bool trocar, bool doUsuario)
+    void InstalarFilaAdmin(string srv, object f, string cx, string ip, bool trocar, bool doUsuario)
     {
-        PedidoImpressora("/impressora instalar \"" + cx + "\" /ip " + ip + (trocar ? " /trocar" : "") + (doUsuario ? " /usuario-ok" : ""), "Instalando " + cx + "… (pode levar até 1 minuto)", delegate(bool ok)
+        PedidoImpressora("/impressora instalar \"" + cx + "\" /ip " + ip + (trocar ? " /trocar" : "") + (doUsuario ? " /usuario-ok" : "") + (App.S(f, "nome") != null ? " /nome \"" + App.S(f, "nome").Replace("\"", "") + "\"" : ""), "Instalando " + cx + "… (pode levar até 1 minuto)", delegate(bool ok)
         {
             if (!ok) return;
             // espera a impressora aparecer para este usuário (a ligação "para todos" chega depois de reiniciar o spooler)
-            for (int i = 0; i < 20 && !Instaladas().Exists(n => Igual(n, cx)); i++) Thread.Sleep(1000);
+            for (int i = 0; i < 20 && AchaFila(Instaladas(), srv, f) == null; i++) Thread.Sleep(1000);
             BeginInvoke((MethodInvoker)delegate
             {
-                if (!Instaladas().Exists(n => Igual(n, cx))) { Aviso("Instalada. Ela aparece para os usuários depois de sair e entrar de novo no Windows."); Mostrar(pagina); return; }
+                string nova = AchaFila(Instaladas(), srv, f);
+                if (nova == null) { Aviso("Instalada. Ela aparece para os usuários depois de sair e entrar de novo no Windows."); Mostrar(pagina); return; }
                 Mostrar(pagina);
-                if (MessageBox.Show(this, cx + " foi instalada para todos os usuários deste computador.\n\nUsar como impressora padrão?", App.TITULO, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) TornarPadrao(cx);
+                if (MessageBox.Show(this, cx + " foi instalada para todos os usuários deste computador.\n\nUsar como impressora padrão?", App.TITULO, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) TornarPadrao(nova);
                 else Aviso(cx + " instalada.");
             });
         });
     }
 
-    void RemoverFila(string cx)
+    void RemoverFila(string cx, string achada)
     {
         if (MessageBox.Show(this, "Remover " + cx + " deste computador, para todos os usuários?\n\nSe uma impressora direta foi tirada ao instalar, ela volta.", App.TITULO, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        PedidoImpressora("/impressora remover \"" + cx + "\"", "Removendo " + cx + "…", delegate(bool ok) { if (ok) BeginInvoke((MethodInvoker)delegate { Aviso(cx + " removida."); Mostrar(pagina); }); });
+        PedidoImpressora("/impressora remover \"" + cx + "\"" + (achada != null && !Igual(achada, cx) ? " /nome \"" + achada.Substring(achada.LastIndexOf('\\') + 1) + "\"" : ""), "Removendo " + cx + "…", delegate(bool ok) { if (ok) BeginInvoke((MethodInvoker)delegate { Aviso(cx + " removida."); Mostrar(pagina); }); });
     }
 
     // roda o AssisPrint-Agente.exe com administrador sem travar a tela; depois chama "fim" (fora da tela)

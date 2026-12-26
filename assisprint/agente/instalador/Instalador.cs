@@ -381,20 +381,21 @@ static class Instalador
     // AssisPrint-Agente.exe /impressora remover \\SERVIDOR\fila                                  tira a ligação e devolve a direta
     static readonly Regex FILA_OK = new Regex(@"^\\\\([A-Za-z0-9._-]{1,63})\\([A-Za-z0-9._ -]{1,80})$");
     static readonly Regex IP_OK = new Regex(@"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$");
+    static readonly Regex NOME_OK = new Regex(@"^[^\\,""]{1,200}$");
     static string ArqApp { get { return Path.Combine(Pasta, "impressoras-app.json"); } }
 
     static int Impressora(string[] args)
     {
-        string acao = args.Length > 1 ? args[1].ToLowerInvariant() : "", cx = args.Length > 2 ? args[2] : "", ip = null; bool trocar = false, usuarioOk = false;
+        string acao = args.Length > 1 ? args[1].ToLowerInvariant() : "", cx = args.Length > 2 ? args[2] : "", ip = null; bool trocar = false, usuarioOk = false; string nomeImp = null;
         for (int i = 3; i < args.Length; i++)
         {
             string a = args[i].TrimStart('/', '-').ToLowerInvariant();
-            if (a == "ip" && i + 1 < args.Length) ip = args[++i]; else if (a == "trocar") trocar = true; else if (a == "usuario-ok") usuarioOk = true;
+            if (a == "ip" && i + 1 < args.Length) ip = args[++i]; else if (a == "trocar") trocar = true; else if (a == "usuario-ok") usuarioOk = true; else if (a == "nome" && i + 1 < args.Length) nomeImp = args[++i];
         }
         try
         {
             Match m = FILA_OK.Match(cx);
-            if (!m.Success || (acao != "instalar" && acao != "remover") || (ip != null && !IP_OK.IsMatch(ip))) throw new Exception("Pedido inválido.");
+            if (!m.Success || (acao != "instalar" && acao != "remover") || (ip != null && !IP_OK.IsMatch(ip)) || (nomeImp != null && !NOME_OK.IsMatch(nomeImp))) throw new Exception("Pedido inválido.");
             string conexao = Path.Combine(@"SYSTEM\CurrentControlSet\Control\Print\Connections", ",," + m.Groups[1].Value + "," + m.Groups[2].Value);
             var app = File.Exists(ArqApp) ? LerJson(ArqApp) : new Dictionary<string, object>();
             var lista = new List<object>(); object x;
@@ -411,9 +412,12 @@ static class Instalador
                 // servidor que pede usuário e senha (grupo de trabalho): a ligação "para todos" é recusada, porque é feita pelo
                 // Windows sem a conta do servidor; a do usuário (com a conta guardada no Windows dele) funciona e basta
                 string doUsuario = Path.Combine(@"Printers\Connections", ",," + m.Groups[1].Value + "," + m.Groups[2].Value);
-                for (int i = 0; i < 15 && !ExisteConexao(conexao) && !usuarioOk && !ExisteDoUsuario(doUsuario); i++) System.Threading.Thread.Sleep(1000);
-                bool paraTodos = ExisteConexao(conexao);
-                if (!paraTodos && !usuarioOk && !ExisteDoUsuario(doUsuario))
+                // o Windows guarda a ligação pelo nome da impressora no servidor, não pelo compartilhamento
+                string conexaoNome = nomeImp == null ? conexao : Path.Combine(@"SYSTEM\CurrentControlSet\Control\Print\Connections", ",," + m.Groups[1].Value + "," + nomeImp);
+                string doUsuarioNome = nomeImp == null ? doUsuario : Path.Combine(@"Printers\Connections", ",," + m.Groups[1].Value + "," + nomeImp);
+                for (int i = 0; i < 15 && !ExisteConexao(conexao) && !ExisteConexao(conexaoNome) && !usuarioOk && !ExisteDoUsuario(doUsuario) && !ExisteDoUsuario(doUsuarioNome); i++) System.Threading.Thread.Sleep(1000);
+                bool paraTodos = ExisteConexao(conexao) || ExisteConexao(conexaoNome);
+                if (!paraTodos && !usuarioOk && !ExisteDoUsuario(doUsuario) && !ExisteDoUsuario(doUsuarioNome))
                     throw new Exception("O Windows não conseguiu ligar na fila " + cx + ".\n\nSe o servidor pede usuário e senha: aperte Win + R, digite \\\\" + m.Groups[1].Value +
                         ", entre com a conta do servidor (" + m.Groups[1].Value + "\\usuário) marcando \"Lembrar minhas credenciais\" e clique em Instalar de novo.\n\nConfira também se o servidor está ligado e se a impressora está compartilhada nele.");
                 var removidas = new List<object>();
@@ -434,6 +438,7 @@ static class Instalador
             {
                 Rodar("rundll32.exe", "printui.dll,PrintUIEntry /gd /q /n\"" + cx + "\"", true);
                 Rodar("rundll32.exe", "printui.dll,PrintUIEntry /dn /q /n\"" + cx + "\"", true);
+                if (nomeImp != null) { string porNome = "\\\\" + m.Groups[1].Value + "\\" + nomeImp; Rodar("rundll32.exe", "printui.dll,PrintUIEntry /gd /q /n\"" + porNome + "\"", true); Rodar("rundll32.exe", "printui.dll,PrintUIEntry /dn /q /n\"" + porNome + "\"", true); }
                 if (meu != null && meu.TryGetValue("removidas", out x) && x is object[])
                     foreach (object o in (object[])x) { var d = o as Dictionary<string, object>; if (d != null) DevolverDireta(d); }
                 if (meu != null) lista.Remove(meu);
