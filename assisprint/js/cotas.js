@@ -32,7 +32,7 @@ const Cotas = {
   async tela({ cid, el, recarregar }) {
     const p = this.pode();
     const [cli, saldo, saldoPc, ats, exc, evs, extras] = await Promise.all([
-      sb.from('clientes').select('id, nome, cotas_ligadas, franquia_pb, franquia_cor, dia_fechamento, modalidade').eq('id', cid).single().then(chk),
+      sb.from('clientes').select('id, nome, cotas_ligadas, cotas_desconhecidos, franquia_pb, franquia_cor, dia_fechamento, modalidade').eq('id', cid).single().then(chk),
       sb.rpc('cotas_saldo', { c: cid }).then(chk),
       sb.rpc('cotas_saldo_computador', { c: cid }).then(chk),
       sb.from('ativos').select('hostname, setor, auditech_em').eq('cliente_id', cid).then(r => r.data || []),
@@ -120,6 +120,13 @@ const Cotas = {
           ${semSetor.length ? `<tr class="ct-setor"><td><b class="muted">Sem setor</b></td><td></td><td></td><td></td></tr>${semSetor.map(linhaPc).join('')}` : ''}
         </tbody></table></div>` : '<p class="card-pad muted">Nenhum computador ainda. Cadastre os computadores e o setor de cada um em Equipamentos.</p>'}
       </div>
+      <div class="card card-pad ct-desc">
+        <div class="au-cab"><h3>Computadores sem o agente</h3>${p.editar ? `<button class="btn btn-sm${cli.cotas_desconhecidos ? '' : ' btn-primario'}" id="ct-desc">${cli.cotas_desconhecidos ? 'Liberar' : 'Bloquear'}</button>` : ''}</div>
+        <p class="ct-desc-estado"><span class="selo ${cli.cotas_desconhecidos ? 'ct-recusado' : 'aviso'}">${cli.cotas_desconhecidos ? 'Bloqueados' : 'Liberados'}</span>
+          ${cli.cotas_desconhecidos ? 'Computador que não tem o agente AssisPrint (ex.: notebook pessoal de visitante) tem o documento recusado na hora pelo servidor de impressão, com aviso na tela. As pessoas de "Nunca bloquear" continuam imprimindo.'
+            : 'Computador que não tem o agente AssisPrint (ex.: notebook pessoal de visitante) imprime pelo servidor sem limite.'}</p>
+        <p class="muted small">Vale para quem imprime pela fila do servidor. Quem imprime direto no IP da impressora não passa pelo servidor: para fechar essa porta, deixe a impressora aceitar só o IP do servidor (lista de controle de acesso ou filtro de IP, na página de configuração da impressora).</p>
+      </div>
       <div class="ct-grade">
         <div class="card card-pad">
           <div class="au-cab"><h3>Nunca bloquear</h3>${p.editar ? '<button class="btn btn-sm" id="ct-exc-nova">+ Pessoa</button>' : ''}</div>
@@ -137,7 +144,7 @@ const Cotas = {
         ${evs.length ? `<div class="tabela-wrap"><table class="tabela-compacta au-tabela"><thead><tr><th>Data e hora</th><th>O que aconteceu</th><th>Pessoa</th><th>Computador</th><th>Setor</th><th>Documento</th><th class="num">Folhas</th><th>Cota</th><th class="num">Restavam</th><th>Aviso na tela</th></tr></thead><tbody>
           ${evs.map(e => { const [rot, cls, dica] = EV_COTA[e.tipo] || [e.tipo, '', '']; return `<tr><td class="au-hora">${audHora(e.em)}</td><td><span class="selo ${cls}" title="${esc(dica)}">${rot}</span>${e.cor ? ' <small class="muted">cor</small>' : ''}</td>
             <td><b>${esc(audPessoa(e.usuario) || '—')}</b></td><td>${esc(e.computador || '—')}</td><td>${esc(e.setor || '—')}</td><td class="au-doc" title="${esc(e.documento || '')}">${esc(e.documento || '—')}</td>
-            <td class="num">${e.paginas ? fmtNum(e.paginas * Math.max(1, e.copias || 1)) : '—'}</td><td>${e.tipo !== 'bloqueio' ? '—' : e.limite === 'computador' ? 'do computador' : 'do setor'}</td><td class="num">${e.saldo ?? '—'}</td>
+            <td class="num">${e.paginas ? fmtNum(e.paginas * Math.max(1, e.copias || 1)) : '—'}</td><td>${e.tipo !== 'bloqueio' ? '—' : e.limite === 'computador' ? 'do computador' : e.limite === 'desconhecido' ? 'computador sem o agente' : 'do setor'}</td><td class="num">${e.saldo ?? '—'}</td>
             <td>${e.tipo !== 'bloqueio' ? '—' : e.aviso_entregue ? 'entregue' : '<span class="muted" title="O Windows do computador não aceitou a mensagem. O TI pode liberar (AllowRemoteRPC).">não entregue</span>'}</td></tr>`; }).join('')}
         </tbody></table></div>` : '<p class="card-pad muted">Nenhum documento recusado até agora.</p>'}
       </div>`;
@@ -149,6 +156,12 @@ const Cotas = {
     };
     if ($('#ct-ligar')) $('#ct-ligar').onclick = () => ligar(true).catch(erro);
     if ($('#ct-desligar')) $('#ct-desligar').onclick = () => ligar(false).catch(erro);
+    if ($('#ct-desc')) $('#ct-desc').onclick = async () => {
+      const bloquear = !cli.cotas_desconhecidos;
+      if (bloquear && !await confirmar('Bloquear os computadores sem o agente? Qualquer computador que não tenha o agente AssisPrint deixa de imprimir pelo servidor na hora. Confira antes se todos os computadores da empresa já têm o agente.')) return;
+      try { chk(await sb.rpc('configurar_desconhecidos', { c: cid, bloquear }));
+        toast(bloquear ? 'Computadores sem o agente bloqueados: vale no servidor de impressão em até 1 minuto' : 'Computadores sem o agente liberados'); recarregar(); } catch (e) { erro(e); }
+    };
 
     // alvo de um botão: setor ou computador
     const alvo = v => {

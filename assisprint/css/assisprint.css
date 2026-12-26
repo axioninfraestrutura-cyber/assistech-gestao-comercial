@@ -1973,12 +1973,16 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .ct-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
 @media (max-width: 900px) { .ct-grade { grid-template-columns: 1fr; } }
 .ct-grade h3 { margin: 0; }
+.ct-desc { margin-bottom: 14px; }
+.ct-desc h3 { margin: 0; }
+.ct-desc-estado { display: flex; gap: 10px; align-items: baseline; margin: 10px 0 6px; }
+.ct-desc-estado .selo { flex: none; }
 .ct-lista { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .ct-lista li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 10px; font-size: 13px; }
 .ct-lista li small { color: var(--muted); flex: 1 1 100%; order: 3; }
 .ct-lista li .btn-icone { margin-left: auto; }
 .selo.ct-recusado { background: var(--vermelho-claro); color: var(--vermelho); }
-.ct-grade .au-cab { display: flex; justify-content: space-between; align-items: center; }
+.ct-grade .au-cab, .ct-desc .au-cab { display: flex; justify-content: space-between; align-items: center; }
 
 /* ---------- Auditech: resumo em linha (sem cards), histórico e cotas por computador ---------- */
 .au-resumo, .ct-resumo { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline; font-size: 13.5px; color: var(--muted); }

@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.17.1'
+$VERSAO = '1.18.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1357,7 +1357,8 @@ function Sincronizar-Cotas {
   # contado_ate: impressões até este momento já estão no saldo do AssisPrint (o vigia desconta só as liberadas depois)
   $contado = $null; try { $contado = (Get-Content -Raw (Join-Path $DADOS 'auditech.json') | ConvertFrom-Json).contado_ate } catch { }
   $saldo = [ordered]@{ ligadas = [bool]$r.ligadas; copias = [ordered]@{ ligadas = $copiasOn; pasta = $PASTA_COPIAS; dias = $(if ($cop) { $cop.dias } else { 15 }) }; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
-    periodo_de = $r.periodo_de; setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes) }
+    periodo_de = $r.periodo_de; setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes)
+    desconhecidos = $r.desconhecidos; conhecidos = $(if (@($r.conhecidos | Where-Object { $_ }).Count) { @($r.conhecidos | Where-Object { $_ }) } else { $null }) }
   [IO.File]::WriteAllText($arqC, ($saldo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
   $script = Join-Path $pastaC 'vigia.ps1'
   if (-not (Test-Path $script) -or [IO.File]::ReadAllText($script) -ne $VIGIA_COTAS) { [IO.File]::WriteAllText($script, $VIGIA_COTAS, (New-Object Text.UTF8Encoding $true)) }
@@ -1606,8 +1607,9 @@ function Concluir-Busca($b) {
     $depois = Contado-Ate; if ($depois -ne $b.antes) { return }
     $novo = [ordered]@{ ligadas = $true; copias = $cotas.copias; gerado_local = (Get-Date).ToUniversalTime().ToString('o')
       contado_ate = $(if ($b.antes) { $b.antes } else { $cotas.contado_ate }); periodo_de = $r.periodo_de
-      setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes) }
-    $lim = ConvertTo-Json @($novo.setores, $novo.maquinas, $novo.computadores, $novo.excecoes) -Depth 6 -Compress
+      setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes)
+      desconhecidos = $r.desconhecidos; conhecidos = $(if (@($r.conhecidos | Where-Object { $_ }).Count) { @($r.conhecidos | Where-Object { $_ }) } else { $null }) }
+    $lim = ConvertTo-Json @($novo.setores, $novo.maquinas, $novo.computadores, $novo.excecoes, $novo.desconhecidos, $novo.conhecidos) -Depth 6 -Compress
     if ($null -ne $limitesAntes -and $lim -ne $limitesAntes) { Log 'Saldo das cotas atualizado pelo AssisPrint (mudança no portal)' }
     $script:limitesAntes = $lim
     $tmp = "$ARQ_COTAS.tmp"
@@ -1657,6 +1659,18 @@ try {
       if (-not $segurados.ContainsKey($k)) {
         if (($j.Status -band 0x10) -or ($j.Status -band 0x80)) { $decididos[$k] = $true; continue }   # já imprimindo/impresso antes do vigia
         [void][AssisFila]::Controlar($j.Impressora, $j.Id, 1); $segurados[$k] = $j
+      }
+      # computador sem o agente (ex.: notebook de visitante), com a opção ligada no portal: recusado na hora, sem esperar o spool
+      $pcJ = Host-De $j.Maquina
+      if ($cotas -and $cotas.ligadas -and $cotas.desconhecidos -eq 'bloquear' -and @($cotas.conhecidos | Where-Object { $_ }).Count -and
+          @($cotas.conhecidos) -notcontains $pcJ -and $cotas.excecoes -notcontains (Curto $j.Usuario)) {
+        $txt = "AssisPrint: este computador ($pcJ) não está cadastrado na empresa e não pode imprimir por aqui. O documento `"$($j.Documento)`" não foi impresso. Fale com o responsável pela TI."
+        $ev = [ordered]@{ em = $agora.ToString('o'); usuario = $j.Usuario; computador = $pcJ; setor = $null; impressora = $j.Impressora; documento = $j.Documento
+          paginas = $j.Paginas; copias = $j.Copias; cor = $j.Cor; tipo = 'bloqueio'; saldo = $null; limite = 'desconhecido' }
+        $ev.aviso_entregue = (Avisar $j.Maquina $j.Usuario $txt); Gravar-Evento $ev
+        Log "RECUSADO: $($j.Documento) de $(Curto $j.Usuario) ($pcJ, computador sem o agente AssisPrint)"
+        if (-not [AssisFila]::Controlar($j.Impressora, $j.Id, 5)) { Log "Não consegui apagar o trabalho $($j.Id) em $($j.Impressora)" }
+        $segurados.Remove($k); $decididos[$k] = $true; continue
       }
       # espera o spool terminar (as páginas só aparecem no fim), no máximo 10 minutos
       if (($j.Status -band 0x8) -and ($agora - $j.Enviado).TotalMinutes -lt 10) { continue }

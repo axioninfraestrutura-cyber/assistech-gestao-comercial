@@ -172,7 +172,7 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     linhas.push({ cliente_id: clienteId, tipo: e.tipo, em: em.toISOString(), servidor, usuario: txt(e.usuario, 120),
       computador: txt(e.computador, 120)?.replace(/^\\+/, "").split(".")[0] ?? null, setor: txt(e.setor, 120), impressora: txt(e.impressora, 200),
       documento: txt(e.documento, 400) ?? "", paginas: pag !== null && pag < 1e6 ? pag : null, copias: cop !== null && cop < 10000 ? cop : null,
-      cor: typeof e.cor === "boolean" ? e.cor : null, saldo, limite: e.limite === "computador" || e.limite === "setor" ? e.limite : null, aviso_entregue: typeof e.aviso_entregue === "boolean" ? e.aviso_entregue : null });
+      cor: typeof e.cor === "boolean" ? e.cor : null, saldo, limite: e.limite === "computador" || e.limite === "setor" || e.limite === "desconhecido" ? e.limite : null, aviso_entregue: typeof e.aviso_entregue === "boolean" ? e.aviso_entregue : null });
   }
   let gravados = 0;
   if (linhas.length) {
@@ -181,6 +181,7 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     gravados = data?.length ?? 0;
     // aviso no portal para o gestor: setores com trabalho recusado (no máximo um aviso por setor a cada 6 horas)
     const setores = [...new Set((data ?? []).filter((d: { tipo: string }) => d.tipo === "bloqueio")
+      .filter((d: { limite: string | null }) => d.limite !== "desconhecido")
       .map((d: { setor: string | null; computador: string | null; limite: string | null }) => d.limite === "computador" ? `do computador ${d.computador ?? "?"}` : `do setor ${d.setor ?? "sem setor"}`))];
     if (setores.length) {
       const { data: gest } = await db.from("usuarios").select("user_id, papel, permissoes").eq("cliente_id", clienteId).eq("ativo", true);
@@ -200,17 +201,19 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     }
   }
 
-  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario, fila_central, fila_servidor").eq("id", clienteId).single();
+  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario, fila_central, fila_servidor, cotas_desconhecidos").eq("id", clienteId).single();
   // cópia dos documentos (agente 1.12+): guardada só no servidor, aberta só pelo usuário do Windows do gestor
   const copias = { ligadas: c?.copias_ligadas === true, dias: c?.copias_dias ?? 15, usuario: c?.copias_usuario ?? null };
   // fila central (agente 1.13+): este é o servidor escolhido? então compartilha as impressoras de rede
   const fila = { compartilhar: c?.fila_central === true && !!c?.fila_servidor && c.fila_servidor === hostDe(servidor) };
   if (!c?.cotas_ligadas) return { ok: true, gravados, ligadas: false, copias, fila };
-  const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }, { data: pcs, error: e2 }] = await Promise.all([
+  // computadores sem agente (agente 1.18+): com a opção ligada, o vigia recusa quem não está nesta lista
+  const [{ data: saldo, error: e1 }, { data: ats }, { data: exc }, { data: pcs, error: e2 }, { data: conh }] = await Promise.all([
     db.rpc("cotas_saldo", { c: clienteId }),
     db.from("ativos").select("hostname, setor").eq("cliente_id", clienteId).not("hostname", "is", null).not("setor", "is", null),
     db.from("cotas_excecoes").select("usuario").eq("cliente_id", clienteId),
     db.rpc("cotas_saldo_computador", { c: clienteId }),
+    c.cotas_desconhecidos === true ? db.from("ativos").select("hostname").eq("cliente_id", clienteId).not("maquina_id", "is", null).not("hostname", "is", null) : Promise.resolve({ data: null }),
   ]);
   if (e1 || e2) return { ok: false, erro: "Falha ao calcular as cotas: " + (e1 ?? e2).message };
   const resto = (lim: number | null, extra: number, usado: number) => (lim === null ? null : Math.max(0, lim + extra) - usado);
@@ -226,6 +229,8 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
         ({ computador: p.computador, pb: resto(p.limite_pb, p.extra_pb, p.usado_pb), cor: resto(p.limite_cor, p.extra_cor, p.usado_cor) })),
     computadores,
     excecoes: (exc ?? []).map((x: { usuario: string }) => curto(x.usuario)).filter(Boolean),
+    desconhecidos: c.cotas_desconhecidos === true ? "bloquear" : "liberar",
+    conhecidos: conh ? [...new Set([hostDe(servidor), ...conh.map((a: { hostname: string }) => hostDe(a.hostname))].filter(Boolean))] : null,
   };
 }
 
