@@ -385,11 +385,11 @@ static class Instalador
 
     static int Impressora(string[] args)
     {
-        string acao = args.Length > 1 ? args[1].ToLowerInvariant() : "", cx = args.Length > 2 ? args[2] : "", ip = null; bool trocar = false;
+        string acao = args.Length > 1 ? args[1].ToLowerInvariant() : "", cx = args.Length > 2 ? args[2] : "", ip = null; bool trocar = false, usuarioOk = false;
         for (int i = 3; i < args.Length; i++)
         {
             string a = args[i].TrimStart('/', '-').ToLowerInvariant();
-            if (a == "ip" && i + 1 < args.Length) ip = args[++i]; else if (a == "trocar") trocar = true;
+            if (a == "ip" && i + 1 < args.Length) ip = args[++i]; else if (a == "trocar") trocar = true; else if (a == "usuario-ok") usuarioOk = true;
         }
         try
         {
@@ -405,14 +405,15 @@ static class Instalador
             if (acao == "instalar")
             {
                 // /in instala o driver (como administrador, o Windows deixa) e /ga liga a fila para todos os usuários
-                Rodar("rundll32.exe", "printui.dll,PrintUIEntry /in /q /n\"" + cx + "\"", true);
+                // (com /usuario-ok o app já ligou na conta do usuário, que tem o login do servidor: aqui o /in só daria erro de credencial)
+                if (!usuarioOk) Rodar("rundll32.exe", "printui.dll,PrintUIEntry /in /q /n\"" + cx + "\"", true);
                 Rodar("rundll32.exe", "printui.dll,PrintUIEntry /ga /q /n\"" + cx + "\"", true);
                 // servidor que pede usuário e senha (grupo de trabalho): a ligação "para todos" é recusada, porque é feita pelo
                 // Windows sem a conta do servidor; a do usuário (com a conta guardada no Windows dele) funciona e basta
                 string doUsuario = Path.Combine(@"Printers\Connections", ",," + m.Groups[1].Value + "," + m.Groups[2].Value);
-                for (int i = 0; i < 15 && !ExisteConexao(conexao) && !ExisteDoUsuario(doUsuario); i++) System.Threading.Thread.Sleep(1000);
+                for (int i = 0; i < 15 && !ExisteConexao(conexao) && !usuarioOk && !ExisteDoUsuario(doUsuario); i++) System.Threading.Thread.Sleep(1000);
                 bool paraTodos = ExisteConexao(conexao);
-                if (!paraTodos && !ExisteDoUsuario(doUsuario))
+                if (!paraTodos && !usuarioOk && !ExisteDoUsuario(doUsuario))
                     throw new Exception("O Windows não conseguiu ligar na fila " + cx + ".\n\nSe o servidor pede usuário e senha: aperte Win + R, digite \\\\" + m.Groups[1].Value +
                         ", entre com a conta do servidor (" + m.Groups[1].Value + "\\usuário) marcando \"Lembrar minhas credenciais\" e clique em Instalar de novo.\n\nConfira também se o servidor está ligado e se a impressora está compartilhada nele.");
                 var removidas = new List<object>();

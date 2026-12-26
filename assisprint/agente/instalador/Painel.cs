@@ -823,7 +823,26 @@ class Painel : Form
             if (r == DialogResult.Cancel) return;
             trocar = r == DialogResult.Yes;
         }
-        PedidoImpressora("/impressora instalar \"" + cx + "\" /ip " + ip + (trocar ? " /trocar" : ""), "Instalando " + cx + "… (pode levar até 1 minuto)", delegate(bool ok)
+        // 1º liga na fila com a conta deste usuário, como o Explorer faz: vale o login do servidor que ele já guardou no Windows
+        // (e o Windows pede usuário e senha se faltar). A janela de administrador não enxerga esse login e o Windows recusa.
+        ocupadoImp = true; UseWaitCursor = true; Aviso("Ligando em " + cx + "… (se o Windows pedir, entre com a conta do servidor: " + srv.ToUpperInvariant() + "\\usuário)"); Mostrar(pagina);
+        new Thread(delegate()
+        {
+            bool doUsuario = false;
+            try
+            {
+                using (Process p = Process.Start(new ProcessStartInfo("rundll32.exe", "printui.dll,PrintUIEntry /in /n\"" + cx + "\"") { UseShellExecute = false })) p.WaitForExit(180000);
+                for (int i = 0; i < 10 && !(doUsuario = Instaladas().Exists(n => Igual(n, cx))); i++) Thread.Sleep(1000);
+            }
+            catch { }
+            try { BeginInvoke((MethodInvoker)delegate { ocupadoImp = false; UseWaitCursor = false; InstalarFilaAdmin(cx, ip, trocar, doUsuario); }); } catch { }
+        }) { IsBackground = true }.Start();
+    }
+
+    // 2º com administrador: driver (se faltar), ligação para todos os usuários e a troca da impressora direta
+    void InstalarFilaAdmin(string cx, string ip, bool trocar, bool doUsuario)
+    {
+        PedidoImpressora("/impressora instalar \"" + cx + "\" /ip " + ip + (trocar ? " /trocar" : "") + (doUsuario ? " /usuario-ok" : ""), "Instalando " + cx + "… (pode levar até 1 minuto)", delegate(bool ok)
         {
             if (!ok) return;
             // espera a impressora aparecer para este usuário (a ligação "para todos" chega depois de reiniciar o spooler)
