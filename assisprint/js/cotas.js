@@ -160,7 +160,7 @@ const Cotas = {
       const bloquear = !cli.cotas_desconhecidos;
       if (bloquear && !await confirmar('Bloquear os computadores sem o agente? Qualquer computador que não tenha o agente AssisPrint deixa de imprimir pelo servidor na hora. Confira antes se todos os computadores da empresa já têm o agente.')) return;
       try { chk(await sb.rpc('configurar_desconhecidos', { c: cid, bloquear }));
-        toast(bloquear ? 'Computadores sem o agente bloqueados: vale no servidor de impressão em até 1 minuto' : 'Computadores sem o agente liberados'); recarregar(); } catch (e) { erro(e); }
+        toast(bloquear ? 'Computadores sem o agente bloqueados: vale no servidor de impressão na hora' : 'Computadores sem o agente liberados'); recarregar(); } catch (e) { erro(e); }
     };
 
     // alvo de um botão: setor ou computador
@@ -185,7 +185,7 @@ const Cotas = {
             if (limite_pb === null && limite_cor === null) chk(await sb.from('cotas_computador').delete().eq('cliente_id', cid).eq('computador', x.computador));
             else chk(await sb.from('cotas_computador').upsert({ ...base, computador: x.computador }, { onConflict: 'cliente_id,computador' }));
           } else chk(await sb.from('cotas_setor').upsert({ ...base, setor: x.setor }, { onConflict: 'cliente_id,setor' }));
-          toast('Cota salva: vale no servidor de impressão em até 15 minutos'); recarregar();
+          toast('Cota salva: vale no servidor de impressão na hora'); recarregar();
         } });
     });
     $$('[data-extra]', el).forEach(b => b.onclick = () => {
@@ -201,7 +201,7 @@ const Cotas = {
           if (!pb && !cor) { toast('Informe quantas páginas liberar', 'erro'); return false; }
           chk(await sb.from('cotas_extras').insert({ cliente_id: cid, setor: a.setor || 'Sem setor', computador: a.tipo === 'pc' ? x.computador : null, pb, cor,
             motivo: $('#ct-xmot').value.trim() || null, periodo_de: periodoDe, criado_por_nome: Est.eu.nome }));
-          toast('Páginas extras liberadas: valem no servidor de impressão em até 15 minutos'); recarregar();
+          toast('Páginas extras liberadas: valem no servidor de impressão na hora'); recarregar();
         } });
     });
     if ($('#ct-exc-nova')) $('#ct-exc-nova').onclick = () => abrirModal('Nunca bloquear esta pessoa', `<div class="grid-form">

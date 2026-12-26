@@ -201,7 +201,7 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     }
   }
 
-  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario, fila_central, fila_servidor, cotas_desconhecidos").eq("id", clienteId).single();
+  const { data: c } = await db.from("clientes").select("cotas_ligadas, copias_ligadas, copias_dias, copias_usuario, fila_central, fila_servidor, cotas_desconhecidos, canal_aviso").eq("id", clienteId).single();
   // cópia dos documentos (agente 1.12+): guardada só no servidor, aberta só pelo usuário do Windows do gestor
   const copias = { ligadas: c?.copias_ligadas === true, dias: c?.copias_dias ?? 15, usuario: c?.copias_usuario ?? null };
   // fila central (agente 1.13+): este é o servidor escolhido? então compartilha as impressoras de rede
@@ -231,6 +231,8 @@ async function receberCotas(db: any, clienteId: number, servidor: string, evento
     excecoes: (exc ?? []).map((x: { usuario: string }) => curto(x.usuario)).filter(Boolean),
     desconhecidos: c.cotas_desconhecidos === true ? "bloquear" : "liberar",
     conhecidos: conh ? [...new Set([hostDe(servidor), ...conh.map((a: { hostname: string }) => hostDe(a.hostname))].filter(Boolean))] : null,
+    // canal de avisos (agente 1.19+): o banco avisa "mudou" quando uma regra muda e o vigia busca na hora
+    aviso: c.canal_aviso ? { topico: `ap-${c.canal_aviso}`, chave: Deno.env.get("SUPABASE_ANON_KEY") ?? null } : null,
   };
 }
 

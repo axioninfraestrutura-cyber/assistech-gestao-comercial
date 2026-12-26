@@ -9,7 +9,7 @@
 param([switch]$Testar, [string]$Config = "$PSScriptRoot\config.json")
 
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.18.0'
+$VERSAO = '1.19.0'
 # programa em Program Files (o AssisPrint-Agente.exe roda o agente na memória e informa a pasta em $AP_PASTA);
 # dados (config.json, log, estado) na pasta do config.json, em ProgramData. Até a 1.4 ficava tudo junto em ProgramData.
 $PASTA = if ($PSScriptRoot) { $PSScriptRoot } elseif ($AP_PASTA) { $AP_PASTA } else { $env:TEMP }
@@ -1356,7 +1356,7 @@ function Sincronizar-Cotas {
   if (-not (Test-Path $pastaC)) { New-Item -ItemType Directory -Path $pastaC -Force | Out-Null }
   # contado_ate: impressões até este momento já estão no saldo do AssisPrint (o vigia desconta só as liberadas depois)
   $contado = $null; try { $contado = (Get-Content -Raw (Join-Path $DADOS 'auditech.json') | ConvertFrom-Json).contado_ate } catch { }
-  $saldo = [ordered]@{ ligadas = [bool]$r.ligadas; copias = [ordered]@{ ligadas = $copiasOn; pasta = $PASTA_COPIAS; dias = $(if ($cop) { $cop.dias } else { 15 }) }; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
+  $saldo = [ordered]@{ ligadas = [bool]$r.ligadas; aviso = $r.aviso; copias = [ordered]@{ ligadas = $copiasOn; pasta = $PASTA_COPIAS; dias = $(if ($cop) { $cop.dias } else { 15 }) }; gerado_local = (Get-Date).ToUniversalTime().ToString('o'); contado_ate = $(if ($contado) { $contado } else { (Get-Date).ToUniversalTime().ToString('o') })
     periodo_de = $r.periodo_de; setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes)
     desconhecidos = $r.desconhecidos; conhecidos = $(if (@($r.conhecidos | Where-Object { $_ }).Count) { @($r.conhecidos | Where-Object { $_ }) } else { $null }) }
   [IO.File]::WriteAllText($arqC, ($saldo | ConvertTo-Json -Depth 6 -Compress), (New-Object Text.UTF8Encoding $false))
@@ -1394,7 +1394,7 @@ $VIGIA_COTAS = @'
 # AssisPrint - vigia das cotas (servidor de impressão)
 # Criado pelo agente coletor quando as cotas do Auditech estão ligadas para a empresa. Roda como SISTEMA o tempo todo.
 # Segura cada trabalho que chega na fila, confere a cota do setor do computador que imprimiu e libera ou recusa o trabalho inteiro.
-# Saldo: cotas.json (gravado pelo agente a cada 15 minutos e conferido por este vigia no AssisPrint a cada minuto) menos o que
+# Saldo: cotas.json (gravado pelo agente a cada 15 minutos e conferido por este vigia no AssisPrint a cada minuto e na hora, quando o canal de avisos diz que algo mudou) menos o que
 # este vigia liberou depois da última impressão já contada lá.
 # Sem saldo atualizado há mais de 2 horas (sem internet): libera tudo e registra no histórico.
 param([string]$Pasta = $PSScriptRoot, [int]$MaxSegundos = 0, [switch]$Teste)
@@ -1604,8 +1604,8 @@ function Concluir-Busca($b) {
     $r = [string]$txt[0] | ConvertFrom-Json
     if (-not $r.ok -or $r.ligadas -ne $true -or -not $cotas -or $cotas.ligadas -ne $true) { return }   # ligar/desligar: fica com o agente
     # a coleta mandou impressões no meio da busca: o saldo pode já ter descontado algo que ainda está na conta local; tenta de novo
-    $depois = Contado-Ate; if ($depois -ne $b.antes) { return }
-    $novo = [ordered]@{ ligadas = $true; copias = $cotas.copias; gerado_local = (Get-Date).ToUniversalTime().ToString('o')
+    $depois = Contado-Ate; if ($depois -ne $b.antes) { $script:proxBusca = (Get-Date).AddSeconds(2); return }
+    $novo = [ordered]@{ ligadas = $true; copias = $cotas.copias; aviso = $r.aviso; gerado_local = (Get-Date).ToUniversalTime().ToString('o')
       contado_ate = $(if ($b.antes) { $b.antes } else { $cotas.contado_ate }); periodo_de = $r.periodo_de
       setores = @($r.setores); maquinas = @($r.maquinas | Where-Object { $_ }); computadores = $r.computadores; excecoes = @($r.excecoes)
       desconhecidos = $r.desconhecidos; conhecidos = $(if (@($r.conhecidos | Where-Object { $_ }).Count) { @($r.conhecidos | Where-Object { $_ }) } else { $null }) }
@@ -1617,6 +1617,73 @@ function Concluir-Busca($b) {
     Move-Item $tmp $ARQ_COTAS -Force
   } catch { } finally { try { $b.ps.Dispose() } catch { } }
 }
+
+
+# canal de avisos (Supabase Realtime): o banco manda "mudou" quando uma regra muda no portal e o vigia busca na hora.
+# Roda em segundo plano; cai a conexão, tenta de novo (5 s, 10 s... até 2 minutos). A busca de 1 em 1 minuto continua.
+$sinal = [hashtable]::Synchronized(@{ pedir = $false; parar = $false; estado = ''; erro = ''; avisos = 0 })
+$ouvinte = $null; $estadoAntes = ''
+$OUVIR = {
+  param($sinal, $url, $chave, $topico)
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $espera = 5
+  while (-not $sinal.parar) {
+    $ws = $null
+    try {
+      $ws = New-Object Net.WebSockets.ClientWebSocket
+      $ws.Options.KeepAliveInterval = [TimeSpan]::FromSeconds(20)
+      $u = [Uri](($url -replace '^https', 'wss').TrimEnd('/') + '/realtime/v1/websocket?apikey=' + [Uri]::EscapeDataString($chave) + '&vsn=1.0.0')
+      if (-not $ws.ConnectAsync($u, [Threading.CancellationToken]::None).Wait(15000)) { throw 'sem resposta do AssisPrint' }
+      $ref = 1
+      $mandar = { param($o) $b = [Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Depth 6 -Compress))
+        if (-not $ws.SendAsync((New-Object ArraySegment[byte] (, $b)), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).Wait(10000)) { throw 'envio parado' } }
+      & $mandar @{ topic = "realtime:$topico"; event = 'phx_join'; payload = @{ config = @{ broadcast = @{ self = $false }; presence = @{ key = '' }; private = $false } }; ref = '1' }
+      $buf = New-Object byte[] 16384; $ms = New-Object IO.MemoryStream; $batida = Get-Date; $t = $null
+      while (-not $sinal.parar -and $ws.State -eq [Net.WebSockets.WebSocketState]::Open) {
+        if (-not $t) { $t = $ws.ReceiveAsync((New-Object ArraySegment[byte] (, $buf)), [Threading.CancellationToken]::None) }
+        if ($t.Wait(1000)) {
+          $r = $t.Result; $t = $null
+          if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { throw 'o AssisPrint fechou o canal' }
+          $ms.Write($buf, 0, $r.Count)
+          if ($r.EndOfMessage) {
+            $m = [Text.Encoding]::UTF8.GetString($ms.ToArray()); $ms.SetLength(0)
+            if ($m -match '"event":"broadcast"') { $sinal.pedir = $true; $sinal.avisos++ }
+            elseif ($m -match '"event":"phx_reply"' -and $m -match '"ref":"1"') {
+              if ($m -match '"status":"ok"') { $sinal.estado = 'ligado'; $sinal.erro = ''; $sinal.pedir = $true; $espera = 5 }   # (re)ligou: busca, pode ter perdido um aviso
+              else { throw "canal recusado: $($m.Substring(0, [Math]::Min(200, $m.Length)))" } }
+            elseif ($m -match '"event":"(phx_error|phx_close)"') { throw 'o AssisPrint encerrou o canal' }
+          }
+        }
+        if (((Get-Date) - $batida).TotalSeconds -ge 25) { $ref++; & $mandar @{ topic = 'phoenix'; event = 'heartbeat'; payload = @{}; ref = "$ref" }; $batida = Get-Date }
+      }
+    } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $sinal.erro = $e.Message }
+    finally { $sinal.estado = 'desligado'; if ($ws) { try { $ws.Dispose() } catch { } } }
+    $ate = (Get-Date).AddSeconds($espera); $espera = [Math]::Min(120, $espera * 2)
+    while (-not $sinal.parar -and (Get-Date) -lt $ate) { Start-Sleep -Milliseconds 500 }
+  }
+}
+function Conferir-Ouvinte {
+  $av = $null; if ($cotas -and $cotas.ligadas -eq $true) { $av = $cotas.aviso }
+  $topico = if ($av -and $av.topico -and $av.chave) { [string]$av.topico } else { $null }
+  if ($script:ouvinte -and $script:ouvinte.topico -ne $topico) { Parar-Ouvinte }
+  if ($topico -and -not $script:ouvinte) {
+    $cf = Ler-Json (Join-Path $DADOS_AG 'config.json'); if (-not $cf -or -not $cf.url) { return }
+    $sinal.parar = $false; $sinal.estado = ''
+    $ps = [PowerShell]::Create(); [void]$ps.AddScript($OUVIR).AddArgument($sinal).AddArgument([string]$cf.url).AddArgument([string]$av.chave).AddArgument($topico)
+    $script:ouvinte = @{ ps = $ps; h = $ps.BeginInvoke(); topico = $topico }
+  }
+  if ($sinal.estado -and $sinal.estado -ne $script:estadoAntes) {
+    if ($sinal.estado -eq 'ligado') { Log 'Canal de avisos ligado: mudanças do portal valem na hora' }
+    elseif ($script:estadoAntes -eq 'ligado' -or -not $script:estadoAntes) { Log "Canal de avisos fora do ar ($($sinal.erro)): vale a busca de 1 em 1 minuto enquanto isso" }
+    $script:estadoAntes = $sinal.estado
+  }
+}
+function Parar-Ouvinte {
+  if (-not $script:ouvinte) { return }
+  $sinal.parar = $true; try { [void]$script:ouvinte.h.AsyncWaitHandle.WaitOne(3000); $script:ouvinte.ps.Stop(); $script:ouvinte.ps.Dispose() } catch { }
+  $script:ouvinte = $null; $script:estadoAntes = ''
+}
+
 
 $cotas = $null; $cotasData = [datetime]::MinValue
 $liberados = New-Object System.Collections.ArrayList   # { setor, cor, folhas, em } liberados depois do último saldo
@@ -1633,7 +1700,7 @@ try {
     if ($MaxSegundos -and ((Get-Date) - $inicio).TotalSeconds -gt $MaxSegundos) { break }
     [void][AssisFila]::Esperar(1000)
     if (-not $Teste) {
-      if (-not $busca) { if ((Get-Date) -ge $proxBusca) { $busca = Iniciar-Busca; $proxBusca = (Get-Date).AddSeconds(60) } }
+      if (-not $busca) { if ($sinal.pedir -or (Get-Date) -ge $proxBusca) { $sinal.pedir = $false; $busca = Iniciar-Busca; $proxBusca = (Get-Date).AddSeconds(60) } }
       elseif ($busca.h.IsCompleted) { Concluir-Busca $busca; $busca = $null }
       elseif (((Get-Date) - $busca.em).TotalSeconds -gt 40) { try { $busca.ps.Stop(); $busca.ps.Dispose() } catch { }; $busca = $null }
     }
@@ -1645,6 +1712,7 @@ try {
       $ate = [datetime]::MinValue; try { $ate = ([datetime]$cotas.contado_ate).ToUniversalTime() } catch { }
       foreach ($x in @($liberados)) { try { if (([datetime]$x.em).ToUniversalTime() -le $ate) { $liberados.Remove($x) } } catch { $liberados.Remove($x) } }
       [IO.File]::WriteAllText($ARQ_LIB, (ConvertTo-Json @($liberados.ToArray()) -Compress)) } } }
+    if (-not $Teste) { Conferir-Ouvinte }
     if ($cotas -and $cotas.ligadas -eq $false -and -not ($cotas.copias -and $cotas.copias.ligadas)) {
       foreach ($k in @($segurados.Keys)) { $s = $segurados[$k]; [void][AssisFila]::Controlar($s.Impressora, $s.Id, 2) }
       Log 'Cotas e cópias desligadas para a empresa: vigia encerrado (trabalhos segurados foram liberados)'; break
@@ -1722,6 +1790,7 @@ try {
 finally {
   # nunca deixa trabalho preso: o que ficou segurado volta para a fila
   foreach ($k in @($segurados.Keys)) { $s = $segurados[$k]; [void][AssisFila]::Controlar($s.Impressora, $s.Id, 2) }
+  Parar-Ouvinte
   [AssisFila]::Fechar(); $trava.ReleaseMutex()
 }
 
