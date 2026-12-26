@@ -589,11 +589,11 @@ const Entregas = {
     abrirModal('Rota no mapa', '<div class="lg-mapa en-mapa" id="en-mapa"></div>');
     try {
       const L = await Mapa.carregar(), m = await Mapa.criar($('#en-mapa'));
-      if (r.geometria?.length) L.polyline(r.geometria.map(([lng, lat]) => [lat, lng]), { color: '#2B1FB0', weight: 5, opacity: .8 }).addTo(m);
+      if (r.geometria?.length) Mapa.caminho(r.geometria).addTo(m);
       const pts = r.paradas.filter(p => p.lat);
       pts.forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${p.destino || ''}`).addTo(m));
       const aqui = await Gps.agora(8000);
-      if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.icone('🚚', '#059669', 'pessoa') }).bindTooltip('Você').addTo(m);
+      if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.pessoa({ foto: Est.eu?.foto_url, tipo: Est.eu?.papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Você').addTo(m);
       Mapa.enquadrar(m, [...pts.map(p => [p.lat, p.lng]), ...(aqui ? [[aqui.lat, aqui.lng]] : [])]);
     } catch (e) { $('#en-mapa').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
   },

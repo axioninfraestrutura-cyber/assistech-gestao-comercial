@@ -23,8 +23,13 @@ const Mapa = {
   async criar(el, { centro = [-23.55, -46.63], zoom = 11 } = {}) {
     const L = await this.carregar();
     if (el._mapa) { el._mapa.remove(); el._mapa = null; }
-    const m = L.map(el, { zoomControl: true, attributionControl: true }).setView(centro, zoom);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
+    const m = L.map(el, { zoomControl: false, attributionControl: false }).setView(centro, zoom);
+    L.control.zoom({ position: 'bottomright', zoomInTitle: 'Aproximar', zoomOutTitle: 'Afastar' }).addTo(m);
+    // crédito dos mapas: obrigatório pela licença do OpenStreetMap, por isso fica pequeno no canto
+    L.control.attribution({ position: 'bottomleft', prefix: false }).addAttribution('© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>').addTo(m);
+    // mapa do OpenStreetMap com as cores suavizadas pelo estilo (css: .mp-mapa), para a rota e as pessoas aparecerem mais
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(m);
+    el.classList.add('mp-mapa');
     el._mapa = m;
     setTimeout(() => m.invalidateSize(), 120);
     return m;
@@ -34,7 +39,26 @@ const Mapa = {
     return window.L.divIcon({ className: 'mp-icone', iconSize: tipo === 'pessoa' ? [34, 34] : [30, 30], iconAnchor: tipo === 'pessoa' ? [17, 17] : [15, 30],
       html: tipo === 'pessoa' ? `<span class="mp-pessoa" style="background:${cor}">${esc(texto)}</span>` : `<span class="mp-pino" style="background:${cor}"><b>${esc(texto)}</b></span>` });
   },
-  linha(m, coords, cor = '#2B1FB0') { return window.L.polyline(coords.map(([lng, lat]) => [lat, lng]), { color: cor, weight: 5, opacity: .8 }).addTo(m); },
+  // caminho da rota: linha da cor com contorno branco
+  caminho(coords, cor = '#2B1FB0') {
+    const ll = coords.map(([lng, lat]) => [lat, lng]);
+    return window.L.layerGroup([window.L.polyline(ll, { color: '#fff', weight: 10, opacity: .95, lineCap: 'round', lineJoin: 'round' }),
+      window.L.polyline(ll, { color: cor, weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' })]);
+  },
+  linha(m, coords, cor = '#2B1FB0') { return this.caminho(coords, cor).addTo(m); },
+  // símbolo da Assistech (aparece no lugar da foto de quem ainda não pôs foto no perfil)
+  SIMBOLO: new URL('../../assets/simbolo.svg', document.currentScript?.src || location.href).href,
+  // motorista ou técnico no mapa: a foto do perfil (ou o símbolo da Assistech) num círculo com a cor e o selo
+  pessoa({ foto = '', tipo = 'motorista', andando = false } = {}) {
+    const cor = tipo === 'motorista' ? '#059669' : '#2B1FB0', logo = this.SIMBOLO;
+    const img = foto ? `<img src="${esc(foto)}" alt="" onerror="this.onerror=null;this.src='${logo}';this.className='mp-logo'">` : `<img class="mp-logo" src="${logo}" alt="">`;
+    return window.L.divIcon({ className: 'mp-icone', iconSize: [48, 48], iconAnchor: [24, 24], tooltipAnchor: [0, -26],
+      html: `<span class="mp-avatar${andando ? ' andando' : ''}" style="--c:${cor}">${img}<i>${tipo === 'motorista' ? '🚚' : '🔧'}</i></span>` });
+  },
+  // local da entrega (empresa do cliente)
+  destino() {
+    return window.L.divIcon({ className: 'mp-icone', iconSize: [40, 40], iconAnchor: [20, 40], tooltipAnchor: [0, -38], html: '<span class="mp-destino">🏢</span>' });
+  },
   enquadrar(m, pontos) {
     const v = pontos.filter(p => p && p[0] != null && p[1] != null);
     if (v.length === 1) m.setView(v[0], 15); else if (v.length) m.fitBounds(v, { padding: [36, 36] });
