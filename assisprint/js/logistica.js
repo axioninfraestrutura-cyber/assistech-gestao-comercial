@@ -11,6 +11,7 @@
 const LG = Object.assign({
   db: () => sb, alvo: () => vista(), pode: k => pode(k), eu: () => Est.eu, topo: '',
   chamado: id => `href="#/chamado?id=${id}"`,
+  equip: id => { location.hash = '#/equip?id=' + id; },
   motorista: papel => !!(perfilDe(papel)?.permissoes?.['entregas.fazer']) || papel === 'motorista',
   raiz: () => window.AP_APP ? '../../' : '../',
 }, window.LG_CTX || {});
@@ -24,13 +25,25 @@ const Logistica = {
   timer: null,
   parar() { if (this.timer) { clearInterval(this.timer); this.timer = null; } },
 
+  // abas da Logística: as de entrega (logistica.ver / logistica.rotas) e as de toner (toner.ver / estoque)
+  abas() {
+    const ent = LG.pode('logistica.ver') || LG.pode('logistica.rotas');
+    return [['pedidos', 'Pedidos de toner', ent], ['rotas', 'Rotas', ent], ['mapa', 'Mapa ao vivo', ent],
+      ['toner', 'Níveis de toner', LG.pode('toner.ver')], ['estoque', 'Estoque', LG.pode('estoque.ver') || LG.pode('estoque.editar')]].filter(a => a[2]);
+  },
+  cabecalho(aba, acoes = '') {
+    return `${LG.topo}
+      <div class="ap-titulo"><div><h1>Logística</h1><p class="muted">Entregas e toner: pedidos abertos, rotas dos motoristas, onde cada um está agora, níveis de toner das impressoras e estoque.</p></div>${acoes ? `<div class="ap-acoes">${acoes}</div>` : ''}</div>
+      <div class="ap-abas">${this.abas().map(([k, t]) => `<a href="#/logistica?aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>`;
+  },
+
   async tela(aba = 'pedidos') {
     this.parar();
-    const edita = LG.pode('logistica.rotas');
-    if (!['pedidos', 'rotas', 'mapa'].includes(aba)) aba = 'pedidos';
-    LG.alvo().innerHTML = `${LG.topo}
-      <div class="ap-titulo"><div><h1>Logística</h1><p class="muted">Entregas de toner: pedidos abertos, rotas dos motoristas e onde cada um está agora.</p></div></div>
-      <div class="ap-abas">${[['pedidos', 'Pedidos de toner'], ['rotas', 'Rotas'], ['mapa', 'Mapa ao vivo']].map(([k, t]) => `<a href="#/logistica?aba=${k}" class="${aba === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>
+    const edita = LG.pode('logistica.rotas'), abas = this.abas().map(a => a[0]);
+    if (!abas.includes(aba)) aba = abas[0] || 'pedidos';
+    if (aba === 'toner') return Toner.tela();
+    if (aba === 'estoque') return Estoque.tela();
+    LG.alvo().innerHTML = `${this.cabecalho(aba)}
       <div id="lg-corpo"><div class="vazio">Carregando…</div></div>`;
     // sai da tela: para de atualizar o mapa
     const h = location.hash; const sair = () => { if (location.hash.split('?')[0] !== h.split('?')[0]) { this.parar(); window.removeEventListener('hashchange', sair); } };

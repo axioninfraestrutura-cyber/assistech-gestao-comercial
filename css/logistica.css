@@ -226,3 +226,53 @@
 .lg-trilha li.agora i { border-color: var(--roxo); color: var(--roxo); box-shadow: 0 0 0 4px color-mix(in srgb, var(--roxo) 15%, transparent); }
 .lg-trilha li.agora span { color: var(--texto, inherit); font-weight: 700; }
 @media (max-width: 560px) { .lg-trilha span { font-size: 10px; } }
+
+/* abas Níveis de toner e Estoque (copiadas do AssisPrint) */
+.ap-toner { display: grid; grid-template-columns: 170px 1fr 48px; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; }
+.ap-toner-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-toner-trilho { height: 12px; border-radius: 99px; background: var(--fundo); border: 1px solid var(--borda); overflow: hidden; }
+.ap-toner-trilho i { display: block; height: 100%; border-radius: 99px; }
+.ap-toner-pct { font-weight: 700; text-align: right; }
+.ap-toner.baixo .ap-toner-pct { color: var(--vermelho); }
+.ap-toner.compacta { grid-template-columns: 1fr; gap: 2px; margin: 0; width: 40px; font-size: 10.5px; text-align: center; }
+.ap-toner.compacta .ap-toner-trilho { height: 7px; }
+.ap-toner.compacta .ap-toner-pct { text-align: center; font-weight: 600; }
+.ap-toners-mini { display: flex; gap: 6px; }
+.aj-sw { position: relative; flex: none; display: inline-flex; cursor: pointer; }
+.aj-sw input { position: absolute; opacity: 0; pointer-events: none; }
+.aj-sw span { width: 40px; height: 23px; border-radius: 99px; background: var(--borda); position: relative; transition: background .15s; }
+.aj-sw span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .15s; }
+.aj-sw input:checked + span { background: var(--roxo); }
+.aj-sw input:checked + span::after { transform: translateX(17px); }
+.aj-sw input:disabled + span { opacity: .5; cursor: default; }
+.aj-sw input:focus-visible + span { outline: 2px solid var(--roxo); outline-offset: 2px; }
+.tn-lote { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 13px; }
+.tn-lote-lim { display: inline-flex; align-items: center; gap: 6px; }
+.tn-lote-lim input, .tn-lim input { width: 62px; padding: 5px 8px; border: 1px solid var(--borda); border-radius: 8px; background: var(--superficie); color: inherit; font: inherit; text-align: right; }
+.tn-lim { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.tn-tabela tbody tr { cursor: pointer; }
+.tn-tabela td.tn-cfg { cursor: default; }
+.tn-tabela tr.tn-abaixo td:first-child { box-shadow: inset 3px 0 0 var(--vermelho); }
+.tn-tabela tr.tn-off .tn-niveis { opacity: .55; }
+.tn-niveis .ap-toners-mini { min-width: 160px; }
+.tn-menor b { font-size: 15px; }
+.tn-atencao { color: #b54708; }
+.tn-mais { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0; }
+.est-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.est-barra .est-busca { margin-left: auto; min-width: 240px; }
+.est-zerados { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); cursor: pointer; }
+.est-tabela tbody tr { cursor: pointer; }
+.est-tabela tr.est-sel td { background: color-mix(in srgb, var(--primaria, #2563eb) 10%, transparent); }
+.est-tabela tr.est-zero td { color: var(--muted); }
+.est-tabela .est-ck { width: 34px; text-align: center; }
+.est-tabela .num { text-align: right; white-space: nowrap; }
+.est-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.est-form .est-obs { grid-column: 1 / -1; }
+.est-compat { margin-top: 12px; padding: 12px; border: 1px solid var(--borda); border-radius: 12px; }
+.est-compat h4 { margin: 0 0 4px; }
+.est-compat p { margin: 0 0 8px; }
+.est-compat table input { width: 100%; }
+.est-compat .btn-sm { margin-top: 8px; }
+@media (max-width: 640px) { .est-form { grid-template-columns: 1fr; } .est-barra .est-busca { margin-left: 0; width: 100%; } }
+.tn-intro { margin: -4px 0 12px; }
+.cl-barra.tn-barra { grid-template-columns: minmax(260px, 1fr) minmax(190px, 260px); }

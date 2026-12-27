@@ -280,8 +280,8 @@ const App = {
     $('#ap-papel').textContent = nomePapel(eu.papel);
     const menu = (window.AP_APP ? [['chamados', 'Chamados'], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver') || ehTecnico()]]
       : ehTecnico() ? [['chamados', 'Meus chamados']]
-      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')], ['toner', 'Toner', podeAlgum('toner.ver', 'estoque.ver', 'estoque.editar')],
-          ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['logistica', 'Logística', podeAlgum('logistica.ver', 'logistica.rotas')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
+      : ehInterno() ? [['painel', 'Painel', pode('painel.ver')], ['clientes', 'Clientes', pode('clientes.ver')], ['equipamentos', 'Equipamentos', podeAlgum('equipamentos.ver', 'ti.ver')],
+          ['chamados', 'Chamados', podeAlgum('chamados.ver', 'chamados.ver_toner', 'chamados.abrir')], ['faturamento', 'Faturamento', podeAlgum('faturamento.ver', 'fornecedores.ver')],
           ['relatorios', 'Relatórios', pode('relatorios.ver') && veValores()], ['acessos', 'Acessos', podeAlgum('acessos.ver', 'acessos.editar', 'perfis.editar')]]
       : [['inicio', 'Painel'], ['equipamentos', 'Meus equipamentos', podeAlgum('portal.equipamentos', 'portal.parque')], ['consumo', 'Consumo e fatura', pode('portal.consumo')],
           ['relatorios', 'Relatórios', pode('portal.relatorios') && veValores()], ['chamados', 'Chamados'], ['auditech', 'Auditech', pode('portal.auditech')], ['agente', 'Agente coletor', pode('portal.agente')], ['acessos', 'Acessos', pode('portal.acessos')]]).filter(m => m[2] !== false);
@@ -310,7 +310,7 @@ const App = {
       ? { chamados: () => Telas.chamados(), chamado: () => Chamados.detalhe(+p.get('id')), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : ehInterno()
       ? { painel: () => Equipe.painel(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), clientes: () => Equipe.clientes(), cliente: () => Equipe.cliente(+p.get('id'), p.get('aba') || 'info'),
-          equipamentos: () => Equipe.equipamentos(), toner: () => Toner.tela(), logistica: () => Logistica.tela(p.get('aba') || 'pedidos'), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
+          equipamentos: () => Equipe.equipamentos(), toner: () => Telas.irLogistica(p.get('aba') === 'estoque' ? 'estoque' : 'toner'), logistica: () => Telas.irLogistica(p.get('aba') || 'pedidos'), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(),
           faturamento: () => Equipe.faturamento(p.get('mes') || mesAtual()), acessos: () => p.get('aba') === 'perfis' || !podeAlgum('acessos.ver', 'acessos.editar') ? Permissoes.perfis() : Equipe.acessos(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')),
           parque: () => Parque.tela(), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), ...Conta.rotas() }
       : { parque: () => Parque.tela({ clienteId: Est.eu.cliente_id }), 'entrega-comprovante': () => Logistica.comprovante(+p.get('id')), auditech: () => Auditech.tela(), 'chamado-relatorio': () => Chamados.relatorioAtendimento(+p.get('id')), ativo: () => Parque.detalhe(+p.get('id'), p.get('aba')), inicio: () => Cliente.inicio(), equipamentos: () => Cliente.impressoras(), consumo: () => Cliente.faturamento(), relatorios: () => Relatorios.tela(), 'chamados-relatorio': () => Chamados.relatorio(), chamado: () => Chamados.detalhe(+p.get('id')), equip: () => Telas.equipamento(+p.get('id')), chamados: () => Telas.chamados(), acessos: () => Permissoes.acessosEmpresa(), agente: () => Cliente.agente(), ...Conta.rotas() };
@@ -340,6 +340,12 @@ const App = {
 
 // ============================== Telas comuns (equipe e cliente) ==============================
 const Telas = {
+  // Toner e Logística saíram do AssisPrint: ficam na Logística do sistema Assistech (mesmo login do AssisPrint)
+  irLogistica(aba) {
+    if (window.AP_APP) { location.hash = '#/'; return; }
+    vista().innerHTML = `<div class="card card-pad vazio">Toner e Logística agora ficam na <b>Logística do sistema Assistech</b>. Abrindo…</div>`;
+    location.replace('../#/logistica?aba=' + encodeURIComponent(aba));
+  },
   // histórico de toner da impressora: cada cartucho acompanhado pelo agente (colocado, trocado, páginas) e os toners entregues
   historicoToner(h, e) {
     if (!h) return '';

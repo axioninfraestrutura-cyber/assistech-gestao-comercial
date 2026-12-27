@@ -8,27 +8,20 @@ const EST_TIPOS = ['Toner', 'Cilindro', 'Unidade de imagem', 'Fusor', 'Peça', '
 const EST_CORES = [['nao_aplica', 'Não se aplica'], ['preto', 'Preto'], ['ciano', 'Ciano'], ['magenta', 'Magenta'], ['amarelo', 'Amarelo']];
 const corEst = c => (EST_CORES.find(x => x[0] === c) || EST_CORES[0])[1];
 
-// abas da tela Toner: níveis das impressoras e estoque
-function abasToner(atual) {
-  const abas = [['niveis', 'Níveis de toner', pode('toner.ver')], ['estoque', 'Estoque', podeAlgum('estoque.ver', 'estoque.editar')]].filter(a => a[2]);
-  return abas.length > 1 ? `<div class="ap-abas">${abas.map(([k, t]) => `<a href="#/toner?aba=${k}" class="${atual === k ? 'ativo' : ''}">${t}</a>`).join('')}</div>` : '';
-}
-
 const Estoque = {
   async tela() {
-    const edita = pode('estoque.editar');
+    const edita = LG.pode('estoque.editar');
     const st = { busca: sessionStorage.getItem('ap_est') || '', zerados: sessionStorage.getItem('ap_est_z') === '1', sel: null };
     let itens = [], compat = [];
     const carregar = async () => {
       [itens, compat] = await Promise.all([
-        sb.from('estoque_itens').select('*').order('tipo').order('modelo').then(chk),
-        sb.from('estoque_compat').select('*').order('id').then(chk)]);
+        LG.db().from('estoque_itens').select('*').order('tipo').order('modelo').then(chk),
+        LG.db().from('estoque_compat').select('*').order('id').then(chk)]);
     };
     await carregar();
-    vista().innerHTML = `
-      <div class="ap-titulo"><div><h1>Toner</h1><p class="muted">Estoque de toners, cilindros e peças. A vida útil cadastrada em cada modelo de impressora
-        é usada para abrir sozinho um chamado de manutenção quando um toner acaba bem antes do esperado.</p></div></div>
-      ${abasToner('estoque')}
+    LG.alvo().innerHTML = `
+      ${Logistica.cabecalho('estoque')}
+      <p class="muted small tn-intro">Estoque de toners, cilindros e peças. A vida útil cadastrada em cada modelo de impressora é usada para abrir sozinho um chamado de manutenção quando um toner acaba bem antes do esperado.</p>
       <div class="card cl-barra est-barra">
         ${edita ? `<button class="btn btn-primario" id="est-novo">${ic('+ ')}Adicionar item</button>
           <button class="btn" id="est-alterar" disabled>${ic('✎ ')}Alterar item</button>
@@ -70,7 +63,7 @@ const Estoque = {
       $('#est-excluir').onclick = async () => {
         const i = itens.find(x => x.id === st.sel); if (!i) return;
         if (!await confirmar(`Excluir "${i.tipo} ${i.modelo}" do estoque? A compatibilidade dele também sai.`, { titulo: 'Excluir item', botao: 'Excluir' })) return;
-        try { chk(await sb.from('estoque_itens').delete().eq('id', i.id)); st.sel = null; toast('Item excluído'); await recarregar(); } catch (e) { erro(e); }
+        try { chk(await LG.db().from('estoque_itens').delete().eq('id', i.id)); st.sel = null; toast('Item excluído'); await recarregar(); } catch (e) { erro(e); }
       };
     }
     desenhar();
@@ -112,10 +105,10 @@ const Estoque = {
         if (cp.some(l => l.vida_util !== null && !(l.vida_util >= 1))) throw new Error('A vida útil da compatibilidade é em páginas (número maior que zero).');
         const dados = { tipo: v('#ei-tipo'), codigo: v('#ei-codigo') || null, marca: v('#ei-marca').toUpperCase() || null, modelo: v('#ei-modelo'), quantidade: qtd,
           cor: v('#ei-cor'), vida_util: vida, preco_custo: lerDinheiro(v('#ei-custo')), preco_venda: lerDinheiro(v('#ei-venda')), observacao: v('#ei-obs') || null };
-        const salvo = item ? chk(await sb.from('estoque_itens').update(dados).eq('id', item.id).select('id').single())
-          : chk(await sb.from('estoque_itens').insert(dados).select('id').single());
-        if (item) chk(await sb.from('estoque_compat').delete().eq('item_id', item.id));
-        if (cp.length) chk(await sb.from('estoque_compat').insert(cp.map(l => ({ ...l, item_id: salvo.id }))));
+        const salvo = item ? chk(await LG.db().from('estoque_itens').update(dados).eq('id', item.id).select('id').single())
+          : chk(await LG.db().from('estoque_itens').insert(dados).select('id').single());
+        if (item) chk(await LG.db().from('estoque_compat').delete().eq('item_id', item.id));
+        if (cp.length) chk(await LG.db().from('estoque_compat').insert(cp.map(l => ({ ...l, item_id: salvo.id }))));
         toast(item ? 'Item atualizado' : 'Item adicionado ao estoque');
         await depois();
       },

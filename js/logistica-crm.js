@@ -16,6 +16,7 @@ window.LG_CTX = {
   eu: () => LogCRM.eu,
   topo: LG_TOPO,
   chamado: id => `href="assisprint/#/chamado?id=${id}" target="_blank" rel="noopener" title="Abre o chamado no AssisPrint"`,
+  equip: id => window.open('assisprint/#/equip?id=' + id, '_blank', 'noopener'),
   motorista: papel => !!LogCRM.perfis[papel]?.permissoes?.['entregas.fazer'] || papel === 'motorista',
   raiz: () => '',
 };
@@ -37,6 +38,28 @@ function campoBusca({ id, valor = '', placeholder = 'Buscar', classe = '' }) {
 }
 document.addEventListener('click', ev => { const x = ev.target.closest('.ap-busca-x'); if (!x) return; const i = x.parentElement.querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); });
 
+// pedaços do AssisPrint que as abas de toner usam (níveis das impressoras e estoque)
+const ic = s => s;
+const COR_SUP = { preto: '#1d1b2f', ciano: '#00AEEF', magenta: '#E4007C', amarelo: '#FFD100' };
+const ehCilindro = s => /cilindro|drum|imaging|fotocondutor|photo ?conductor|\bopc\b|unidade de imagem|tambor/i.test(s?.nome || '');
+function nomeEquip(e) { return e.apelido || e.modelo || 'Impressora'; }
+async function todasLinhas(mk) {
+  const tudo = [];
+  for (let i = 0; ; i += 1000) { const r = chk(await mk().range(i, i + 999)); tudo.push(...r); if (r.length < 1000) return tudo; }
+}
+function barraToner(s, compacta = false) {
+  const p = s.percentual, cor = COR_SUP[s.cor] || '#8a88a8';
+  const txt = p === null || p === undefined ? (s.nivel === -3 ? 'OK' : '—') : p + '%';
+  return `<div class="ap-toner ${compacta ? 'compacta' : ''} ${p !== null && p < 10 ? 'baixo' : ''}" title="${esc(s.nome)}: ${txt}">
+    ${compacta ? '' : `<span class="ap-toner-nome">${esc(s.nome)}</span>`}
+    <div class="ap-toner-trilho"><i style="width:${p ?? (s.nivel === -3 ? 100 : 0)}%;background:${cor}"></i></div>
+    <span class="ap-toner-pct">${txt}</span></div>`;
+}
+function tonersCompactos(sups) {
+  const t = (sups || []).filter(s => s.cor).sort((a, b) => ['preto', 'ciano', 'magenta', 'amarelo'].indexOf(a.cor) - ['preto', 'ciano', 'magenta', 'amarelo'].indexOf(b.cor));
+  return t.length ? `<div class="ap-toners-mini">${t.map(s => barraToner(s, true)).join('')}</div>` : '<span class="muted small">—</span>';
+}
+
 const LogisticaCRM = {
   // confere o login do AssisPrint e a permissão; devolve false quando mostrou o login ou o aviso
   async entrar() {
@@ -49,8 +72,8 @@ const LogisticaCRM = {
       sbA.from('perfis').select('chave,nome,permissoes').then(r => apChk(r) || [])]);
     LogCRM.eu = eu?.ativo ? eu : null;
     LogCRM.perfis = Object.fromEntries(perfis.map(p => [p.chave, p]));
-    if (!LogCRM.eu || !(lgPode('logistica.ver') || lgPode('logistica.rotas'))) {
-      feVista().innerHTML = `${LG_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> do AssisPrint não tem acesso à Logística. Peça ao administrador do AssisPrint a permissão "Ver a logística" ou "Montar rotas de entrega".</p>
+    if (!LogCRM.eu || !['logistica.ver', 'logistica.rotas', 'toner.ver', 'estoque.ver', 'estoque.editar'].some(lgPode)) {
+      feVista().innerHTML = `${LG_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> do AssisPrint não tem acesso à Logística. Peça ao administrador do AssisPrint a permissão "Ver a logística", "Montar rotas de entrega" ou de toner e estoque.</p>
         <button class="btn" id="lg-sair">Entrar com outro login do AssisPrint</button></div>`;
       $('#lg-sair').onclick = async () => { await sbA.auth.signOut({ scope: 'local' }); App.navegar(); };
       return false;
