@@ -371,32 +371,43 @@ const Logistica = {
   },
 
   // ============================== Chamado: entrega a caminho (cliente e equipe) ==============================
+  // no chamado de Toner do cliente: o andamento da entrega em etapas; o mapa com o motorista só aparece quando é a vez do cliente
   async noChamado(ch, el) {
     if (!el || ch.tipo !== 'Toner') return;
     let e; try { e = chk(await LG.db().rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
     if (!e) return;
-    if (e.status === 'planejada') { el.innerHTML = `<div class="card card-pad lg-cartao"><b>🚚 Entrega programada</b><span class="small muted">Seu toner já está na rota de entrega${e.motorista ? ' de ' + esc(e.motorista) : ''}. Você será avisado quando o motorista sair.</span></div>`; return; }
-    if (e.status === 'entregue') { el.innerHTML = `<div class="card card-pad lg-cartao ok"><b>✔ Entregue</b><span class="small">Recebido por <b>${esc(e.recebedor || '')}</b> em ${fmtDataHora(e.entregue_em)} · <a class="link" href="#/entrega-comprovante?id=${e.parada_id}">ver comprovante de entrega</a></span></div>`; return; }
-    el.innerHTML = `<div class="card card-pad lg-cartao andando"><div class="lg-cartao-topo"><b>🚚 Saiu para entrega</b><span class="small" id="lgc-txt"></span></div><div class="lg-mapa lg-mapa-cli" id="lgc-mapa"></div></div>`;
-    let mapa, marc, destino;
+    const etapa = e.status === 'entregue' ? 4 : e.status === 'a_caminho' ? (e.antes ? 2 : 3) : 1;
+    const passos = ['Pedido recebido', 'Entrega programada', 'Saiu para entrega', 'A caminho de você', 'Entregue'];
+    const trilha = `<ol class="lg-trilha">${passos.map((t, i) => `<li class="${i < etapa ? 'feito' : i === etapa ? 'agora' : ''}"><i>${i < etapa || (i === 4 && etapa === 4) ? '✔' : i + 1}</i><span>${t}</span></li>`).join('')}</ol>`;
+    const quando = d => { if (!d) return 'ainda hoje'; const x = new Date(d), h = new Date(); return x.toDateString() === h.toDateString() ? 'ainda hoje' : 'em ' + x.toLocaleDateString('pt-BR'); };
+    if (e.status === 'entregue') { el.innerHTML = `<div class="card card-pad lg-cartao ok">${trilha}<b>✔ Entregue</b><span class="small">Recebido por <b>${esc(e.recebedor || '')}</b> em ${fmtDataHora(e.entregue_em)} · <a class="link" href="#/entrega-comprovante?id=${e.parada_id}">ver comprovante de entrega</a></span></div>`; return; }
+    if (e.status === 'planejada') {
+      el.innerHTML = `<div class="card card-pad lg-cartao">${trilha}<b>📅 Entrega programada · previsão: ${quando(e.previsao)}</b><span class="small muted">Seu toner já está na rota de entrega${e.motorista ? ' de ' + esc(e.motorista) : ''}. Avisamos quando o motorista sair e quando ele estiver a caminho de você.</span></div>`;
+    } else if (e.antes) {
+      el.innerHTML = `<div class="card card-pad lg-cartao andando">${trilha}<b>🚚 Saiu para entrega</b><span class="small">${esc(e.motorista || 'O motorista')} está fazendo as entregas da rota: <b>${e.antes} entrega(s) antes da sua</b>. Previsão: ainda hoje. Quando for a sua vez, você recebe um aviso e o mapa com o motorista aparece aqui.</span></div>`;
+    } else {
+      el.innerHTML = `<div class="card card-pad lg-cartao andando">${trilha}<div class="lg-cartao-topo"><b>📍 ${esc(e.motorista || 'O motorista')} está a caminho de você</b><span class="small" id="lgc-txt"></span></div><div class="lg-mapa lg-mapa-cli" id="lgc-mapa"></div></div>`;
+    }
+    let mapa, marc, destino, ultimo = e.status + e.antes;
     const atualizar = async () => {
       try { e = chk(await LG.db().rpc('entrega_do_chamado', { p_chamado: ch.id })); } catch { return; }
-      if (!e || e.status !== 'a_caminho') { this.parar(); return Logistica.noChamado(ch, el); }
+      if (!e || e.status + e.antes !== ultimo) { this.parar(); return Logistica.noChamado(ch, el); }
+      if (e.status !== 'a_caminho' || e.antes) return;
       const L = await Mapa.carregar();
       if (!mapa) mapa = await Mapa.criar($('#lgc-mapa'));
       if (!destino && e.destino?.lat) destino = L.marker([e.destino.lat, e.destino.lng], { icon: Mapa.destino() }).bindTooltip('Entrega aqui').addTo(mapa);
-      let txt = `${esc(e.motorista || 'O motorista')} está a caminho${e.antes ? ` · ${e.antes} entrega(s) antes da sua` : ' · a próxima entrega é a sua'}`;
+      let txt = 'a sua entrega é a próxima';
       if (e.local) {
-        if (!marc) marc = L.marker([e.local.lat, e.local.lng], { icon: Mapa.pessoa({ nome: e.motorista, foto: e.foto_motorista, andando: true }), zIndexOffset: 1000 }).addTo(mapa); else marc.setLatLng([e.local.lat, e.local.lng]);
+        if (!marc) { marc = L.marker([e.local.lat, e.local.lng], { icon: Mapa.pessoa({ nome: e.motorista, foto: e.foto_motorista, andando: true }), zIndexOffset: 1000 }).addTo(mapa); Mapa.enquadrar(mapa, [[e.local.lat, e.local.lng], ...(e.destino?.lat ? [[e.destino.lat, e.destino.lng]] : [])]); }
+        else marc.setLatLng([e.local.lat, e.local.lng]);
         marc.bindTooltip(`${e.motorista || 'Motorista'} · ${relativo(e.local.atualizado_em)}`);
-        Mapa.enquadrar(mapa, [[e.local.lat, e.local.lng], ...(e.destino?.lat ? [[e.destino.lat, e.destino.lng]] : [])]);
-        if (!e.antes && e.destino?.lat) { try { const rt = await Mapa.rota([e.local, e.destino]); txt += ` · chega em cerca de ${Mapa.tempo(rt.duracao)}`; } catch { } }
+        if (e.destino?.lat) { try { const rt = await Mapa.rota([e.local, e.destino]); txt += ` · chega em cerca de <b>${Mapa.tempo(rt.duracao)}</b>`; } catch { } }
         txt += ` · localização ${relativo(e.local.atualizado_em)}`;
       } else txt += ' · aguardando a localização do motorista';
       $('#lgc-txt') && ($('#lgc-txt').innerHTML = txt);
     };
     await atualizar();
     this.parar();
-    this.timer = setInterval(() => { if (!document.body.contains(el)) return this.parar(); atualizar(); }, 20000);
+    this.timer = setInterval(() => { if (!document.body.contains(el)) return this.parar(); atualizar(); }, 15000);
   },
 };

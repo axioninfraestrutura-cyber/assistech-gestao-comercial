@@ -2247,3 +2247,14 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .lg-pri-bt:hover { border-color: #f59e0b; }
 .lg-rd-bts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .lg-aviso-rota { margin: 0; padding: 8px 10px; border-radius: 10px; background: #fef3c7; color: #92400e; }
+/* andamento da entrega no chamado do cliente (050) */
+.lg-trilha { list-style: none; margin: 0 0 12px; padding: 0; display: flex; gap: 4px; }
+.lg-trilha li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 11.5px; color: var(--muted); position: relative; }
+.lg-trilha li::before { content: ''; position: absolute; top: 12px; left: calc(-50% + 14px); right: calc(50% + 14px); height: 3px; border-radius: 2px; background: var(--borda); }
+.lg-trilha li:first-child::before { display: none; }
+.lg-trilha li.feito::before, .lg-trilha li.agora::before { background: #16a34a; }
+.lg-trilha i { font-style: normal; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--superficie); border: 2px solid var(--borda); color: var(--muted); position: relative; }
+.lg-trilha li.feito i { background: #16a34a; border-color: #16a34a; color: #fff; }
+.lg-trilha li.agora i { border-color: var(--roxo); color: var(--roxo); box-shadow: 0 0 0 4px color-mix(in srgb, var(--roxo) 15%, transparent); }
+.lg-trilha li.agora span { color: var(--texto, inherit); font-weight: 700; }
+@media (max-width: 560px) { .lg-trilha span { font-size: 10px; } }
