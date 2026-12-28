@@ -107,12 +107,13 @@ const Logistica = {
         <th>Pedido</th><th>Entregar em</th><th>Toner</th><th>Situação</th></tr></thead><tbody>
         ${l.map(p => { const t = tonersDo({ tipo: 'Toner', toner: p.toner }); return `<tr data-lg="${p.id}" class="${p.prioridade ? 'lg-pri' : ''}">
           ${edita ? `<td class="lg-ck">${p.rota ? '' : `<input type="checkbox" data-sel="${p.id}" ${st.sel.has(p.id) ? 'checked' : ''} aria-label="Selecionar ${numCh(p.id)}">`}</td>` : ''}
-          <td><a class="link" ${LG.chamado(p.id)}><b>${numCh(p.id)}</b></a>${p.prioridade ? ' <span class="lg-estrela" title="Prioridade de entrega">★ Prioridade</span>' : ''}
+          <td><a class="link" ${LG.chamado(p.id)}><b>${numCh(p.id)}</b></a><button type="button" class="lg-info" data-info="${p.id}" aria-label="Ver detalhes do pedido ${numCh(p.id)}" aria-expanded="false" title="Ver detalhes do pedido">i</button>${p.prioridade ? ' <span class="lg-estrela" title="Prioridade de entrega">★ Prioridade</span>' : ''}
             <div class="sub">aberto ${relativo(p.created_at)}${p.impressora ? ' · ' + esc(p.impressora) : ''}${p.setor ? ' · ' + esc(p.setor) : ''}</div></td>
           <td><b>${esc(p.destino)}</b><div class="sub">${esc(Mapa.textoEndereco(p.end) || 'Sem endereço cadastrado')}${p.end?.lat ? '' : ' <span class="lg-semgeo" title="Ainda sem ponto no mapa">· sem ponto no mapa</span>'}</div></td>
           <td>${t ? pilulasToner(t) : ''}</td>
           <td>${p.rota ? `<span class="lg-st lg-st-${p.rota.status}">${p.rota.status === 'em_andamento' ? 'Saiu para entrega' : 'Em rota'}</span><div class="sub">${esc(p.rota.motorista || '')}</div>`
             : '<span class="muted">Aguardando rota</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+      Balao.ligar(el, id => lista.find(p => p.id === +id));
       if (!edita) return;
       $$('[data-sel]', el).forEach(c => c.onchange = () => { c.checked ? st.sel.add(+c.dataset.sel) : st.sel.delete(+c.dataset.sel); desenhar(); });
       if ($('#lg-todos')) $('#lg-todos').onchange = ev => { livresL.forEach(p => ev.target.checked ? st.sel.add(p.id) : st.sel.delete(p.id)); desenhar(); };
@@ -422,5 +423,84 @@ const Logistica = {
     await atualizar();
     this.parar();
     this.timer = setInterval(() => { if (!document.body.contains(el)) return this.parar(); atualizar(); }, 15000);
+  },
+};
+
+// Balão com os detalhes de um pedido de toner (lista de Pedidos da Logística).
+// Passar o mouse no botão "i" mostra; clicar (ou tocar, no celular) deixa aberto até clicar fora, apertar Esc ou rolar a tela.
+const Balao = {
+  el: null, botao: null, fixo: false, timer: 0,
+  ligar(lista, achar) {
+    const abrir = (b, fixo) => { const p = achar(b.dataset.info); if (p) this.abrir(b, p, fixo); };
+    lista.onclick = ev => {
+      const b = ev.target.closest('[data-info]'); if (!b) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (this.botao === b && this.fixo) return this.fechar();
+      abrir(b, true);
+    };
+    if (!matchMedia('(hover: hover)').matches) return;
+    lista.onmouseover = ev => {
+      const b = ev.target.closest('[data-info]'); if (!b || this.fixo) return;
+      clearTimeout(this.timer); this.timer = setTimeout(() => abrir(b, false), 180);
+    };
+    lista.onmouseout = ev => {
+      const b = ev.target.closest('[data-info]'); if (!b || this.fixo) return;
+      clearTimeout(this.timer); this.timer = setTimeout(() => { if (!this.fixo && !this.el?.matches(':hover')) this.fechar(); }, 200);
+    };
+  },
+  conteudo(p) {
+    const t = tonersDo({ tipo: 'Toner', toner: p.toner });
+    const tel = p.telefone ? esc(p.telefone) : '';
+    const whats = p.telefone ? linkWhats(p.telefone) : null;
+    const linha = (rotulo, valor) => valor ? `<div class="lg-b-linha"><span>${rotulo}</span><div>${valor}</div></div>` : '';
+    const situacao = p.rota ? `${p.rota.status === 'em_andamento' ? 'Saiu para entrega' : 'Em rota'}${p.rota.motorista ? ' · ' + esc(p.rota.motorista) : ''}` : 'Aguardando rota';
+    return `<div class="lg-b-topo"><b>Pedido ${numCh(p.id)}</b>${p.prioridade ? '<span class="lg-estrela">★ Prioridade</span>' : ''}
+        <button type="button" class="btn-icone lg-b-x" data-fechar-balao aria-label="Fechar">✕</button></div>
+      <div class="lg-b-desc">${p.descricao ? esc(p.descricao) : '<span class="muted">Sem descrição.</span>'}</div>
+      ${linha('Toner', t ? pilulasToner(t) : '')}
+      ${linha('Empresa', esc(p.destino || p.empresa || ''))}
+      ${linha('Endereço', esc(Mapa.textoEndereco(p.end) || ''))}
+      ${linha('Impressora', esc([p.impressora, p.setor].filter(Boolean).join(' · ')))}
+      ${linha('Contato', esc(p.contato || ''))}
+      ${linha('Telefone', tel ? `<a class="link" href="tel:${esc(String(p.telefone).replace(/[^\d+]/g, ''))}">${tel}</a>${whats ? ` · <a class="link" href="${whats}" target="_blank" rel="noopener">WhatsApp</a>` : ''}` : '')}
+      ${linha('Aberto em', `${fmtDataHora(p.created_at)} <span class="muted">(${relativo(p.created_at)})</span>`)}
+      ${linha('Atendente', esc(p.atendente || ''))}
+      ${linha('Situação', situacao)}
+      <div class="lg-b-pe"><a class="btn btn-sm" ${LG.chamado(p.id)}>Abrir o chamado</a></div>`;
+  },
+  abrir(botao, p, fixo) {
+    if (!this.el) {
+      this.el = document.createElement('div');
+      this.el.className = 'lg-balao'; this.el.setAttribute('role', 'dialog');
+      this.el.onclick = ev => { if (ev.target.closest('[data-fechar-balao]')) this.fechar(); };
+      this.el.onmouseleave = () => { if (!this.fixo) this.fechar(); };
+      document.addEventListener('click', ev => { if (this.el?.classList.contains('aberto') && !this.el.contains(ev.target) && !ev.target.closest('[data-info]')) this.fechar(); });
+      document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && this.el?.classList.contains('aberto')) { const b = this.botao; this.fechar(); b?.focus(); } });
+      addEventListener('scroll', ev => { if (!this.el.contains(ev.target)) this.fechar(); }, { passive: true, capture: true });
+      addEventListener('resize', () => this.fechar());
+      addEventListener('hashchange', () => this.fechar());
+      document.body.appendChild(this.el);
+    }
+    if (this.botao && this.botao !== botao) this.botao.setAttribute('aria-expanded', 'false');
+    this.botao = botao; this.fixo = fixo;
+    this.el.setAttribute('aria-label', 'Detalhes do pedido ' + numCh(p.id));
+    this.el.innerHTML = this.conteudo(p);
+    this.el.classList.add('aberto'); botao.setAttribute('aria-expanded', 'true');
+    // posiciona embaixo do botão; se não couber, em cima; nunca sai da tela
+    const r = botao.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight, w = Math.min(360, vw - 24);
+    this.el.style.width = w + 'px';
+    const h = this.el.offsetHeight;
+    const left = Math.max(12, Math.min(r.left - 16, vw - w - 12));
+    const embaixo = r.bottom + 8 + h <= vh - 8 || r.top < h + 16;
+    this.el.style.left = left + 'px';
+    this.el.style.top = Math.max(8, embaixo ? r.bottom + 8 : r.top - h - 8) + 'px';
+    this.el.classList.toggle('em-cima', !embaixo);
+    if (fixo) this.el.querySelector('[data-fechar-balao]')?.focus({ preventScroll: true });
+  },
+  fechar() {
+    clearTimeout(this.timer);
+    if (!this.el?.classList.contains('aberto')) return;
+    this.el.classList.remove('aberto'); this.botao?.setAttribute('aria-expanded', 'false');
+    this.botao = null; this.fixo = false;
   },
 };
