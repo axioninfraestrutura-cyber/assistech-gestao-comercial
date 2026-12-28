@@ -65,17 +65,16 @@ const LogisticaCRM = {
   async entrar() {
     Portal.mostrar();
     const sbA = apCliente();
-    const { data: { session } } = await sbA.auth.getSession();
-    if (!session) { this.login(); return false; }
+    const ent = await apEntrar('logistica');
+    if (!ent.session) { feVista().innerHTML = apAvisoHtml(LG_TOPO, ent); return false; }
+    const session = ent.session;
     const [eu, perfis] = await Promise.all([
       sbA.from('usuarios').select('user_id,nome,papel,ativo,permissoes').eq('user_id', session.user.id).maybeSingle().then(apChk),
       sbA.from('perfis').select('chave,nome,permissoes').then(r => apChk(r) || [])]);
     LogCRM.eu = eu?.ativo ? eu : null;
     LogCRM.perfis = Object.fromEntries(perfis.map(p => [p.chave, p]));
     if (!LogCRM.eu || !['logistica.ver', 'logistica.rotas', 'toner.ver', 'estoque.ver', 'estoque.editar'].some(lgPode)) {
-      feVista().innerHTML = `${LG_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> do AssisPrint não tem acesso à Logística. Peça ao administrador do AssisPrint a permissão "Ver a logística", "Montar rotas de entrega" ou de toner e estoque.</p>
-        <button class="btn" id="lg-sair">Entrar com outro login do AssisPrint</button></div>`;
-      $('#lg-sair').onclick = async () => { await sbA.auth.signOut({ scope: 'local' }); App.navegar(); };
+      feVista().innerHTML = `${LG_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> do AssisPrint não tem acesso à Logística. Peça ao administrador do AssisPrint a permissão "Ver a logística", "Montar rotas de entrega" ou de toner e estoque.</p></div>`;
       return false;
     }
     return true;
@@ -89,25 +88,9 @@ const LogisticaCRM = {
     if (!await this.entrar()) return;
     await Logistica.comprovante(+p.get('id'));
   },
-  // quem está logado no AssisPrint, com a opção de trocar
+  // com qual acesso do AssisPrint a tela está lendo (o mesmo e-mail do Sistema)
   rodape() {
     const v = feVista(); if (!v.querySelector('.ap-titulo')) return;
-    v.querySelector('.ap-titulo').insertAdjacentHTML('beforeend', `<div class="small muted">AssisPrint · ${esc(LogCRM.eu.nome)} <button class="btn-link" id="lg-trocar">trocar login</button></div>`);
-    $('#lg-trocar').onclick = async () => { Logistica.parar(); await apCliente().auth.signOut({ scope: 'local' }); App.navegar(); };
-  },
-  login() {
-    feVista().innerHTML = `${LG_TOPO}<div class="card card-pad fe-login"><h3>Entrar no AssisPrint</h3>
-      <p class="muted">Os pedidos de toner, as rotas e os motoristas ficam no AssisPrint. Entre com o seu login do AssisPrint.</p>
-      <form id="lg-form"><label class="campo">E-mail<input id="lg-email" type="email" autocomplete="username" required></label>
-      <label class="campo">Senha<input id="lg-senha" type="password" autocomplete="current-password" required></label>
-      <button class="btn btn-primario" type="submit">Entrar</button></form></div>`;
-    $('#lg-form').onsubmit = async ev => {
-      ev.preventDefault(); const b = ev.submitter; b.disabled = true;
-      try {
-        const { error } = await apCliente().auth.signInWithPassword({ email: $('#lg-email').value.trim(), password: $('#lg-senha').value });
-        if (error) throw new Error(/invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : error.message);
-        App.navegar();
-      } catch (e) { erro(e); b.disabled = false; }
-    };
+    v.querySelector('.ap-titulo').insertAdjacentHTML('beforeend', `<div class="small muted">AssisPrint · ${esc(LogCRM.eu.nome)}</div>`);
   },
 };

@@ -55,8 +55,8 @@ const Seguranca = {
     if (r.error) throw new Error(r.error.message);
     d.sistema = r.data;
     const sbA = apCliente();
-    const { data: { session } } = await sbA.auth.getSession();
-    if (!session) d.apErro = 'login';
+    const ent = await apEntrar('seguranca'), session = ent.session; // entra no AssisPrint com o login do Sistema
+    if (!session) d.apErro = ent.erro;
     else {
       d.apLogin = session.user.email;
       const a = await sbA.rpc('seguranca_resumo');
@@ -70,9 +70,8 @@ const Seguranca = {
     const d = this.dados;
     $('#sg-rodape').innerHTML = `Verificado ${d.em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
       <button class="btn-link" id="sg-novo">verificar de novo</button>
-      ${d.apLogin ? `<span>AssisPrint: ${esc(d.apLogin)}</span><button class="btn-link" id="sg-trocar">trocar login</button>` : ''}`;
+      ${d.apLogin ? `<span>AssisPrint: ${esc(d.apLogin)}</span>` : ''}`;
     $('#sg-novo').onclick = () => { this.dados = null; App.navegar(); };
-    $('#sg-trocar') && ($('#sg-trocar').onclick = async () => { await apCliente().auth.signOut({ scope: 'local' }); this.dados = null; App.navegar(); });
   },
 
   // ---------- regras: o que cada verificação significa ----------
@@ -114,27 +113,11 @@ const Seguranca = {
   cab(titulo, sub) { return `<div class="fe-cab"><div><h2>${titulo}</h2><p class="muted">${sub}</p></div></div>`; },
   semAp() {
     const e = this.dados.apErro; if (!e) return '';
-    if (e === 'login' || e === 'admin') return `<div class="card card-pad sg-ap">
-        <b>${e === 'login' ? 'Entre no AssisPrint para incluir o banco dele' : 'O login aberto não é administrador do AssisPrint'}</b>
-        <p class="muted">O AssisPrint é um banco separado. Use o seu login de administrador do AssisPrint.</p>
-        <form id="sg-ap-form" class="sg-ap-form"><input id="sg-ap-email" type="email" placeholder="E-mail" autocomplete="username" required>
-        <input id="sg-ap-senha" type="password" placeholder="Senha" autocomplete="current-password" required><button class="btn btn-primario">Entrar</button></form></div>`;
+    if (e === 'admin') return `<div class="card card-pad sg-ap"><b>O seu acesso no AssisPrint não é de administrador</b>
+        <p class="muted">Para incluir o banco do AssisPrint na verificação, o acesso com o seu e-mail precisa ser Administrador no AssisPrint.</p></div>`;
     return `<div class="card card-pad sg-ap"><b>AssisPrint não verificado</b><p class="muted">${esc(e)}</p></div>`;
   },
-  ligarAp() {
-    const f = $('#sg-ap-form'); if (!f) return;
-    f.onsubmit = async ev => {
-      ev.preventDefault(); const bt = ev.submitter; bt.disabled = true;
-      try {
-        const sbA = apCliente();
-        if (this.dados.apErro === 'admin') await sbA.auth.signOut({ scope: 'local' });
-        const { error } = await sbA.auth.signInWithPassword({ email: $('#sg-ap-email').value.trim(), password: $('#sg-ap-senha').value });
-        if (error) throw new Error(/invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : error.message);
-        this.dados = null; App.navegar();
-      } catch (e) { erro(e); bt.disabled = false; }
-    };
-  },
-  pinta(html) { const c = $('#sg-conteudo'); c.innerHTML = html; this.ligarAp(); this.ligarFeito(c); },
+  pinta(html) { const c = 197121'#sg-conteudo'); c.innerHTML = html; this.ligarFeito(c); },
   achadoHtml(a) {
     return `<div class="sg-achado sg-${a.nivel}"><span class="sg-nivel">${SG_NIVEIS[a.nivel].nome}</span>
       <div><b>${esc(a.titulo)}</b><p>${a.detalhe}</p>${a.acao ? `<p class="sg-acao">→ ${a.acao}</p>` : ''}</div></div>`;

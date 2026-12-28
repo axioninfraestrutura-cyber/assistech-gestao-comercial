@@ -6,6 +6,31 @@ const AP_CHAVE = 'sb_publishable_2iPVrojpRWkB97-_XSMz1w_LeqOFOg1';   // chave "p
 let apSb = null;
 const apCliente = () => apSb ||= supabase.createClient(AP_URL, AP_CHAVE, { auth: { persistSession: true, autoRefreshToken: true } });
 const apChk = r => { if (r.error) throw new Error(r.error.message); return r.data; };
+// Entra no AssisPrint com o login do Sistema Assistech (ponte-sistema, no servidor do AssisPrint): sem outra senha.
+// Usa o login do AssisPrint já aberto neste navegador se for do mesmo e-mail; se não, pede um código de entrada à ponte.
+// Devolve { session } ou { erro, semAcesso }.
+async function apEntrar(modulo) {
+  const sbA = apCliente();
+  const { data: { session: sis } } = await sb.auth.getSession();
+  if (!sis) return { erro: 'Seu login do Sistema Assistech expirou. Entre de novo.' };
+  const email = (sis.user?.email || '').toLowerCase();
+  const { data: { session } } = await sbA.auth.getSession();
+  if (session && (session.user?.email || '').toLowerCase() === email) return { session };
+  if (session) await sbA.auth.signOut({ scope: 'local' });
+  try {
+    const r = await fetch(AP_URL + '/functions/v1/ponte-sistema', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: AP_CHAVE, Authorization: 'Bearer ' + sis.access_token }, body: JSON.stringify({ modulo }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.token_hash) return { erro: j.erro || 'Não foi possível entrar no AssisPrint agora.', semAcesso: !!j.sem_acesso };
+    const { data, error } = await sbA.auth.verifyOtp({ token_hash: j.token_hash, type: 'magiclink' });
+    if (error || !data?.session) return { erro: 'Não foi possível entrar no AssisPrint agora. Tente de novo.' };
+    return { session: data.session };
+  } catch { return { erro: 'Sem conexão com o AssisPrint. Confira a internet e tente de novo.' }; }
+}
+// aviso quando a ponte não deixou entrar (sem acesso no AssisPrint, sem o módulo, sem internet)
+const apAvisoHtml = (topo, e) => `${topo}<div class="card card-pad fe-aviso"><h3>${e.semAcesso ? 'Sem acesso no AssisPrint' : 'Não foi possível abrir'}</h3><p>${esc(e.erro)}</p>
+  <button class="btn" onclick="App.navegar()">Tentar de novo</button></div>`;
+
 const numChF = id => 'Nº ' + String(id).padStart(4, '0');
 const isoDia = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dataBR = s => s ? s.split('-').reverse().join('/') : '';
@@ -37,13 +62,12 @@ const Fechamentos = {
     Portal.mostrar();
     if (p?.get('aba') && FE_ABAS.some(a => a[0] === p.get('aba'))) this.estado.aba = p.get('aba');
     const sbA = apCliente();
-    const { data: { session } } = await sbA.auth.getSession();
-    if (!session) return this.login();
+    const ent = await apEntrar('fechamentos');
+    if (!ent.session) { feVista().innerHTML = apAvisoHtml(FE_TOPO, ent); return; }
+    const session = ent.session;
     const eu = apChk(await sbA.from('usuarios').select('nome,papel,ativo').eq('user_id', session.user.id).maybeSingle());
     if (!eu?.ativo || eu.papel !== 'admin') {
-      feVista().innerHTML = `${FE_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O login <b>${esc(session.user.email)}</b> não é administrador do AssisPrint. Os relatórios e o fechamento de fornecedores são feitos pelo responsável pelos técnicos.</p>
-        <button class="btn" id="fe-sair">Entrar com outro login do AssisPrint</button></div>`;
-      $('#fe-sair').onclick = async () => { await sbA.auth.signOut({ scope: 'local' }); App.navegar(); };
+      feVista().innerHTML = `${FE_TOPO}<div class="card card-pad fe-aviso"><h3>Sem permissão</h3><p>O seu acesso <b>${esc(session.user.email)}</b> no AssisPrint não é de administrador. Os relatórios e o fechamento de fornecedores são para o administrador do AssisPrint.</p></div>`;
       return;
     }
     this.eu = { ...eu, id: session.user.id };
@@ -57,10 +81,9 @@ const Fechamentos = {
               <span class="ico">${ico}</span><span class="rotulo">${nome}<small>${sub}</small></span></a>`).join('')}
             <a href="#/inicio" class="fe-menu-voltar" title="Todos os sistemas"><span class="ico">⌂</span><span class="rotulo">Todos os sistemas</span></a>
           </nav>
-          <div class="fe-side-pe"><span class="rotulo">AssisPrint · ${esc(eu.nome)}</span><button class="btn-link" id="fe-trocar" title="Trocar o login do AssisPrint">trocar login</button></div>
+          <div class="fe-side-pe"><span class="rotulo">${esc(eu.nome)} · Administrador</span></div>
         </aside>
         <section class="fe-conteudo" id="fe-conteudo"><div class="vazio">Carregando…</div></section></div>`;
-    $('#fe-trocar').onclick = async () => { await sbA.auth.signOut({ scope: 'local' }); App.navegar(); };
     $('#fe-recolher').onclick = () => {
       const sim = !$('#fe-app').classList.contains('recolhida');
       $('#fe-app').classList.toggle('recolhida', sim); localStorage.setItem('fe_recolhido', sim ? '1' : '');
@@ -72,22 +95,6 @@ const Fechamentos = {
       else if (aba === 'tecnicos') await FeRel.tecnicos();
       else await FeRel.chamados();
     } catch (e) { erro(e); $('#fe-conteudo').innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(e.message)}</div>`; }
-  },
-
-  login() {
-    feVista().innerHTML = `${FE_TOPO}<div class="card card-pad fe-login"><h3>Entrar no AssisPrint</h3>
-      <p class="muted">Os chamados e os valores dos técnicos terceirizados ficam no AssisPrint. Entre com o seu login de administrador do AssisPrint.</p>
-      <form id="fe-form"><label class="campo">E-mail<input id="fe-email" type="email" autocomplete="username" required></label>
-      <label class="campo">Senha<input id="fe-senha" type="password" autocomplete="current-password" required></label>
-      <button class="btn btn-primario" type="submit">Entrar</button></form></div>`;
-    $('#fe-form').onsubmit = async ev => {
-      ev.preventDefault(); const b = ev.submitter; b.disabled = true;
-      try {
-        const { error } = await apCliente().auth.signInWithPassword({ email: $('#fe-email').value.trim(), password: $('#fe-senha').value });
-        if (error) throw new Error(/invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : error.message);
-        App.navegar();
-      } catch (e) { erro(e); b.disabled = false; }
-    };
   },
 
   // ---------- Fechamento de fornecedores ----------
