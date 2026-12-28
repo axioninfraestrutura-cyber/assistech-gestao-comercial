@@ -133,7 +133,7 @@ const Relatorios = {
             ${botoesTipo(tipo)}
           </section>
           ${equipe && tipo !== 'geral' ? `<section class="rs-passo">${passo(++n, 'Empresa')}
-            <select id="rel-cli" class="rs-campo">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}${c.modalidade === 'pagina' ? ' · sem franquia' : ' · com franquia'}</option>`).join('')}</select>
+            <select id="rel-cli" class="rs-campo" aria-label="Cliente">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}${c.modalidade === 'pagina' ? ' · sem franquia' : ' · com franquia'}</option>`).join('')}</select>
           </section>` : ''}
           <section class="rs-passo">${passo(++n, 'Período')}
             <div class="rs-alterna" id="rel-modo">

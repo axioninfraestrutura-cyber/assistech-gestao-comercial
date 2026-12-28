@@ -5,6 +5,12 @@
 //   Auditech.relatorio() -> tipo "Auditech" na tela de Relatórios (folha para imprimir / CSV)
 
 const AUD_LIMITE = 5000;   // impressões carregadas por consulta (o período grande avisa para diminuir)
+// o servidor devolve no máximo 1000 linhas por vez: busca de 1000 em 1000 até o limite (mk monta a consulta já ordenada)
+async function audLinhas(mk, max = AUD_LIMITE) {
+  const tudo = [];
+  for (let i = 0; i < max; i += 1000) { const r = chk(await mk().range(i, Math.min(i + 999, max - 1))) || []; tudo.push(...r); if (r.length < Math.min(1000, max - i)) break; }
+  return tudo;
+}
 const AUD_GRUPOS = { usuario: 'Pessoa', setor: 'Setor', computador: 'Computador', impressora: 'Impressora' };
 const audIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 // "EMPRESA\maria.silva" -> "maria.silva"
@@ -23,19 +29,22 @@ const Auditech = {
   },
 
   async carregar(clienteId, f) {
-    let q = sb.from('impressoes').select('impresso_em, usuario, computador, setor, impressora, documento, paginas, copias, folhas, cor, servidor, porta')
-      .eq('cliente_id', clienteId).gte('impresso_em', new Date(f.de + 'T00:00:00').toISOString()).lte('impresso_em', new Date(f.ate + 'T23:59:59.999').toISOString());
-    if (f.setor) q = f.setor === '-' ? q.is('setor', null) : q.eq('setor', f.setor);
-    if (f.computador) q = q.ilike('computador', f.computador.replace(/[%_]/g, ''));
-    if (f.impressora) q = q.eq('impressora', f.impressora);
-    if (f.usuario) q = q.ilike('usuario', `%${f.usuario.replace(/[%_]/g, '')}%`);
-    if (f.doc) q = q.ilike('documento', `%${f.doc.replace(/[%_]/g, '')}%`);
-    return chk(await q.order('impresso_em', { ascending: false }).limit(AUD_LIMITE)) || [];
+    const mk = () => {
+      let q = sb.from('impressoes').select('impresso_em, usuario, computador, setor, impressora, documento, paginas, copias, folhas, cor, servidor, porta')
+        .eq('cliente_id', clienteId).gte('impresso_em', new Date(f.de + 'T00:00:00').toISOString()).lte('impresso_em', new Date(f.ate + 'T23:59:59.999').toISOString());
+      if (f.setor) q = f.setor === '-' ? q.is('setor', null) : q.eq('setor', f.setor);
+      if (f.computador) q = q.ilike('computador', f.computador.replace(/[%_]/g, ''));
+      if (f.impressora) q = q.eq('impressora', f.impressora);
+      if (f.usuario) q = q.ilike('usuario', `%${f.usuario.replace(/[%_]/g, '')}%`);
+      if (f.doc) q = q.ilike('documento', `%${f.doc.replace(/[%_]/g, '')}%`);
+      return q.order('impresso_em', { ascending: false }).order('id', { ascending: false });
+    };
+    return audLinhas(mk);
   },
   // opções dos filtros: o que apareceu nos últimos 90 dias e os computadores cadastrados (com o setor)
   async opcoes(clienteId) {
     const desde = new Date(Date.now() - 90 * 864e5).toISOString();
-    const [imp, ats] = await Promise.all([chk(await sb.from('impressoes').select('setor, computador, impressora').eq('cliente_id', clienteId).gte('impresso_em', desde).order('impresso_em', { ascending: false }).limit(AUD_LIMITE)) || [],
+    const [imp, ats] = await Promise.all([audLinhas(() => sb.from('impressoes').select('setor, computador, impressora').eq('cliente_id', clienteId).gte('impresso_em', desde).order('impresso_em', { ascending: false }).order('id', { ascending: false })),
       sb.from('ativos').select('hostname, setor').eq('cliente_id', clienteId).then(x => x.data || [])]);
     const r = [...imp, ...ats.map(a => ({ setor: a.setor, computador: a.hostname ? String(a.hostname).split('.')[0].toUpperCase() : null }))];
     const uniq = k => [...new Set(r.map(x => k === 'computador' && x[k] ? x[k].toUpperCase() : x[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -192,7 +201,7 @@ const Auditech = {
         <aside class="rs-painel no-print">
           <section class="rs-passo">${passo(++n, 'Relatório')}${botoesTipo}</section>
           ${equipe ? `<section class="rs-passo">${passo(++n, 'Empresa')}
-            <select id="rel-cli" class="rs-campo">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></section>` : ''}
+            <select id="rel-cli" class="rs-campo" aria-label="Cliente">${clis.map(c => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></section>` : ''}
           <section class="rs-passo">${passo(++n, 'Período e filtros')}
             <div class="au-rel-campos">${this.camposFiltro(f, op, 'ar')}</div>
             <button class="btn btn-sm" id="ar-aplicar">Aplicar</button>

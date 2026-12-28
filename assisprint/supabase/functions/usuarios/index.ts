@@ -125,6 +125,13 @@ Deno.serve(async (req) => {
     }
     const { data: atual } = await admin.auth.admin.getUserById(id);
     if (!atual?.user) return json({ erro: "Login não encontrado." }, 404);
+    // Trocar a senha ou o e-mail de outra pessoa permite entrar como ela: só quem tem todas as permissões dela
+    const trocaLogin = !!senha || email !== (atual.user.email ?? "").toLowerCase();
+    if (trocaLogin && !proprio && !souAdmin && chk.alvo) {
+      const dela: Perms = { ...(perfis.get(chk.alvo.papel)?.permissoes ?? {}), ...((chk.alvo.permissoes as Perms | null) ?? {}) };
+      const falta = Object.entries(dela).filter(([k, v]) => v === true && !pode(k)).map(([k]) => k);
+      if (falta.length) return json({ erro: "Você não pode trocar a senha ou o e-mail de quem tem permissões que você não tem (" + falta.join(", ") + "). Peça a um Administrador." }, 403);
+    }
     const mudar: Record<string, unknown> = {};
     if (senha) mudar.password = senha;
     if (email !== (atual.user.email ?? "").toLowerCase()) { mudar.email = email; mudar.email_confirm = true; }

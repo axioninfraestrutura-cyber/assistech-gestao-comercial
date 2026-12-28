@@ -162,8 +162,12 @@ const Dados = {
     await Promise.all(ETAPAS.map(async e => { porEtapa[e] = await contar({ etapa: e, ...noPer('etapa_em') }); }));
     const [vencidos, hoje, semProx, incluidos, alterados] = await Promise.all([contar({ prazo: 'vencidos' }), contar({ prazo: 'hoje' }), contar({ prazo: 'sem' }),
       per ? contar(noPer('created_at')) : null, per ? contar(noPer('updated_at')) : null]);
-    let qv = this.consultaLeads({ etapa: 'abertos', responsavel: resp, ...noPer('etapa_em') }, 'valor_estimado').not('valor_estimado', 'is', null);
-    const valores = chk(await qv.limit(5000));
+    // o servidor devolve no máximo 1000 linhas por vez: soma de 1000 em 1000
+    const valores = [];
+    for (let i = 0; ; i += 1000) {
+      const r = chk(await this.consultaLeads({ etapa: 'abertos', responsavel: resp, ...noPer('etapa_em') }, 'id, valor_estimado').not('valor_estimado', 'is', null).order('id').range(i, i + 999)) || [];
+      valores.push(...r); if (r.length < 1000) break;
+    }
     const valorAberto = valores.reduce((s, r) => s + Number(r.valor_estimado || 0), 0);
     const porQualif = {};
     await Promise.all(['A', 'B', 'C', 'D'].map(async x => { porQualif[x] = await contar({ qualificacao: x, ...noPer('created_at') }); }));

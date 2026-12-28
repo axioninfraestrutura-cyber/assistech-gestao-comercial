@@ -197,7 +197,7 @@ async function graficoCliente(c, meses = 12) {
 function seletorMes(id, valor) {
   const hoje = new Date(); const ops = [];
   for (let i = 0; i < 18; i++) { const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1); ops.push({ v: `${d.getFullYear()}-${d.getMonth()}`, t: nomeMes(d.getFullYear(), d.getMonth()) }); }
-  return `<select id="${id}">${opcoes(ops, valor)}</select>`;
+  return `<select id="${id}" aria-label="Mês">${opcoes(ops, valor)}</select>`;
 }
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()}`; };
 const lerMes = v => v.split('-').map(Number);

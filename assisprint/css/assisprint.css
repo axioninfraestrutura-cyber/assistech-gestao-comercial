@@ -2258,3 +2258,25 @@ body:not(.ap-app) .modal-acesso .ma-dados .grid-form { grid-template-columns: re
 .lg-trilha li.agora i { border-color: var(--roxo); color: var(--roxo); box-shadow: 0 0 0 4px color-mix(in srgb, var(--roxo) 15%, transparent); }
 .lg-trilha li.agora span { color: var(--texto, inherit); font-weight: 700; }
 @media (max-width: 560px) { .lg-trilha span { font-size: 10px; } }
+
+/* ---------- Ajustes de leitura (análise de qualidade, 27/12/2026) ----------
+   Etiquetas de situação, cores de toner e botão verde com contraste suficiente (mínimo 4,5:1) no tema claro;
+   textos pequenos um pouco maiores; links de "voltar" com área de toque maior no celular. */
+:root:not([data-tema="escuro"]) { --muted: #5E5D78; }
+:root:not([data-tema="escuro"]) .st-ok, :root:not([data-tema="escuro"]) .ap-ch.st-2, :root:not([data-tema="escuro"]) .selo.ok { color: #0B7A3B; }
+:root:not([data-tema="escuro"]) .ap-ch.st-0, :root:not([data-tema="escuro"]) .st-erro, :root:not([data-tema="escuro"]) .st-offline { color: #B42332; }
+:root:not([data-tema="escuro"]) .st-aviso, :root:not([data-tema="escuro"]) .ap-ch.st-1 { color: #7A5400; }
+:root:not([data-tema="escuro"]) .ct-ciano:not(.app-qtd) { color: #006489; }
+.btn-sucesso { background: #15803D; border-color: #15803D; }
+.btn-sucesso:hover { background: #116A32; border-color: #116A32; }
+.ap-toner.compacta { font-size: 11.5px; width: 42px; }
+.ap-col-mes, .pq-g-col span { font-size: 11px; }
+@media (max-width: 640px) {
+  .ap-col-mes, .pq-g-col span { font-size: 10px; }
+  a.voltar { display: inline-flex; align-items: center; min-height: 32px; }
+}
+:root:not([data-tema="escuro"]) .cl-ag.on, :root:not([data-tema="escuro"]) .cl-ok { color: #0B7A3B; }
+:root:not([data-tema="escuro"]) .cl-alerta.erro { color: #B42332; }
+:root:not([data-tema="escuro"]) .st-semcom, :root:not([data-tema="escuro"]) .st-desconhecido { color: #55546E; }
+/* menu do topo: em telas médias cabe mais item e, se ainda sobrar, a ponta direita esmaece para mostrar que dá para arrastar */
+@media (max-width: 1400px) { .ap-topo .ap-menu a { padding: 8px 9px; font-size: 13px; } .ap-topo .ap-menu { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); } }

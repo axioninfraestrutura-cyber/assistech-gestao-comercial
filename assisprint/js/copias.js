@@ -80,7 +80,7 @@ const Copias = {
       const desde = new Date(Date.now() - 90 * 864e5).toISOString();
       const [ats, imps] = await Promise.all([
         sb.from('ativos').select('usuario_logado').eq('cliente_id', cid).not('usuario_logado', 'is', null).then(r => r.data || []),
-        sb.from('impressoes').select('usuario').eq('cliente_id', cid).gte('impresso_em', desde).not('usuario', 'is', null).order('impresso_em', { ascending: false }).limit(AUD_LIMITE).then(r => r.data || []),
+        audLinhas(() => sb.from('impressoes').select('usuario').eq('cliente_id', cid).gte('impresso_em', desde).not('usuario', 'is', null).order('impresso_em', { ascending: false }).order('id', { ascending: false })).catch(() => []),
       ]);
       const m = new Map();   // chave: nome curto em minúsculas (o mesmo usuário com e sem domínio aparece uma vez, com o domínio)
       for (const u of ats.map(a => a.usuario_logado)) m.set(audPessoa(u).toLowerCase(), u);

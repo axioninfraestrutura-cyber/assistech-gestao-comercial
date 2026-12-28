@@ -266,7 +266,7 @@ const Chamados = {
         if (ti && !atId && ativos?.length) { $('#ch-at-busca')?.focus(); throw new Error('Escolha o computador, notebook ou monitor do chamado.'); }
         if (toner && !Object.keys(toner).length) throw new Error('Informe a quantidade de pelo menos um toner.');
         if (!descricao && tipo !== 'Toner') { $('#ch-desc').focus(); throw new Error('Descreva o problema.'); }
-        if (!descricao) descricao = 'Pedido de toner: ' + Object.entries(toner).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', ');
+        if (!descricao) descricao = 'Pedido de toner: ' + Object.entries(toner).filter(([k, n]) => k !== 'modelos' && +n > 0).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', ');
         const nome = $('#ch-nome').value.trim(); if (!nome) { $('#ch-nome').focus(); throw new Error('Informe o nome de quem está pedindo.'); }
         const tel = $('#ch-tel').value.trim(), whats = $('#ch-mesmo').checked ? tel : $('#ch-whats').value.trim();
         if (!tel && !whats) { $('#ch-tel').focus(); throw new Error('Informe um telefone ou WhatsApp para a Assistech falar com você.'); }

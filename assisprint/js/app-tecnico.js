@@ -52,7 +52,7 @@ const AppTec = {
     vista().innerHTML = `
       <div class="app-cab app-cab-ola"><div><small class="app-ola">${saudacao()}, ${esc((Est.eu?.nome || '').split(' ')[0])}</small><h1>${ehTecnico() ? 'Meus chamados' : 'Chamados'}</h1></div>${ehTecnico() ? '' : '<a class="btn btn-primario" href="#/novo">+ Abrir chamado</a>'}</div>
       <div class="app-resumo" id="app-resumo"></div>
-      <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
+      <input id="app-busca" class="app-busca" type="search" aria-label="Buscar" value="${esc(st.busca)}" placeholder="Buscar nº, empresa, contato ou impressora" autocomplete="off" enterkeyhint="search">
       <div class="app-abas" role="tablist">${abas.map(([v, t]) => `<button role="tab" data-aba="${v}" class="${st.aba === v ? 'ativa' : ''}">${t}<span class="app-qtd" data-qtd="${v}"></span></button>`).join('')}</div>
       <details class="app-filtros"${filtrosAtivos ? ' open' : ''}><summary>Filtros</summary>
         <div class="app-filtros-campos">
@@ -146,7 +146,7 @@ const AppTec = {
     vista().innerHTML = `
       <div class="app-cab"><h1>Equipamentos</h1></div>
       <div class="app-grupos" role="tablist">${[['imp', 'Impressoras'], ['ti', 'Computadores']].map(([v, t]) => `<button role="tab" data-grupo="${v}" class="${st.grupo === v ? 'ativa' : ''}">${t}<span>${v === 'imp' ? this.dados.eqs.length : (this.dados.ats || []).filter(a => a.situacao !== 'devolvido').length}</span></button>`).join('')}</div>
-      <input id="app-busca" class="app-busca" type="search" value="${esc(st.busca)}" autocomplete="off" enterkeyhint="search">
+      <input id="app-busca" class="app-busca" type="search" aria-label="Buscar" value="${esc(st.busca)}" autocomplete="off" enterkeyhint="search">
       <div class="app-abas" id="app-filtros"></div>
       <div class="app-contagem" id="app-contagem"></div>
       <div class="app-cartoes" id="app-cartoes"></div>`;
@@ -367,7 +367,7 @@ const AppTec = {
         }
         let descricao = $('#nv-desc').value.trim();
         if (!descricao && st.tipo !== 'Toner') { $('#nv-desc').focus(); throw new Error('Descreva o problema.'); }
-        if (!descricao) descricao = 'Pedido de toner: ' + Object.entries(toner).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', ');
+        if (!descricao) descricao = 'Pedido de toner: ' + Object.entries(toner).filter(([k, n]) => k !== 'modelos' && +n > 0).map(([k, n]) => `${n} ${nomeCor(k).toLowerCase()}`).join(', ');
         validarFormatos($('#vista'));
         const nome = $('#nv-nome').value.trim(), tel = $('#nv-tel').value.trim(), whats = $('#nv-mesmo').checked ? tel : $('#nv-whats').value.trim();
         if (!nome) { $('#nv-nome').focus(); throw new Error('Informe o nome do contato no cliente.'); }
@@ -591,7 +591,7 @@ const Entregas = {
       const L = await Mapa.carregar(), m = await Mapa.criar($('#en-mapa'));
       if (r.geometria?.length) Mapa.caminho(r.geometria).addTo(m);
       const pts = r.paradas.filter(p => p.lat);
-      pts.forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${p.destino || ''}`).addTo(m));
+      pts.forEach(p => L.marker([p.lat, p.lng], { icon: Mapa.icone(p.status === 'entregue' ? '✔' : String(p.ordem), p.status === 'entregue' ? '#059669' : p.prioridade ? '#d97706' : '#2B1FB0') }).bindTooltip(`${p.ordem}. ${esc(p.destino || '')}`).addTo(m));
       const aqui = await Gps.agora(8000);
       if (aqui) L.marker([aqui.lat, aqui.lng], { icon: Mapa.pessoa({ nome: Est.eu?.nome, foto: Est.eu?.foto_url, tipo: Est.eu?.papel === 'motorista' ? 'motorista' : 'tecnico' }), zIndexOffset: 1000 }).bindTooltip('Você').addTo(m);
       Mapa.enquadrar(m, [...pts.map(p => [p.lat, p.lng]), ...(aqui ? [[aqui.lat, aqui.lng]] : [])]);
