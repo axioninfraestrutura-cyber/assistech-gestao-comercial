@@ -38,6 +38,10 @@ const Conta = {
     const p = prefs();
     if (p.tema && p.tema !== 'auto') Tema.aplicar(p.tema);
     Sino.iniciar();
+    // termo de uso do portal: só para os clientes; aceite no primeiro acesso e a cada nova versão
+    $('#cm-termo').classList.toggle('hidden', !ehCliente());
+    $('#cm-termo').onclick = () => TermoPortal.abrir(false);
+    if (ehCliente() && Est.eu.termo_versao !== TERMO_PORTAL) setTimeout(() => TermoPortal.abrir(true), 400);
   },
   desenharTopo() {
     const eu = Est.eu, av = this.avatar(eu);
@@ -211,6 +215,58 @@ const Conta = {
       if (!await confirmar('Sair de todos os aparelhos? Você vai precisar entrar de novo com e-mail e senha em todos eles, inclusive neste.', { botao: 'Sair de todos' })) return;
       await sb.auth.signOut({ scope: 'global' });
     };
+  },
+};
+
+// ============================== Termo de uso do portal ==============================
+// Ao mudar o texto de forma importante, troque a versão: todos os clientes aceitam de novo no próximo acesso.
+const TERMO_PORTAL = '2026-12-portal';
+const TermoPortal = {
+  texto() {
+    return `
+      <h4>1. Para que serve o portal</h4>
+      <p>O portal AssisPrint é o canal da sua empresa com a Assistech Outsourcing de TI. Por ele você acompanha as impressoras e os computadores do contrato, o consumo e a fatura, pede toner, abre e acompanha chamados, vê relatórios e recebe os documentos que a Assistech compartilha com a sua empresa.</p>
+      <h4>2. Acesso pessoal</h4>
+      <p>O login é pessoal e intransferível. Não compartilhe a sua senha e saia da conta quando usar um computador de outra pessoa. Tudo o que é feito com o seu acesso fica registrado no seu nome (chamados abertos, mensagens, confirmações e alterações).</p>
+      <h4>3. Quem cria os acessos</h4>
+      <p>Os acessos da sua empresa são criados pela Assistech ou pelo gestor da sua empresa, que escolhe o que cada pessoa pode ver e fazer. Quando alguém sair da empresa, o gestor deve desativar o acesso dessa pessoa.</p>
+      <h4>4. Uso permitido</h4>
+      <p>Use o portal só para os assuntos do contrato com a Assistech. Informe dados verdadeiros nos chamados (contato, descrição e fotos). Não tente acessar dados de outras empresas nem burlar as permissões do seu acesso.</p>
+      <h4>5. Dados pessoais e LGPD</h4>
+      <p>A Assistech trata os dados conforme a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), só para prestar o serviço contratado: nome, e-mail, telefone e cargo de quem usa o portal; contato e fotos dos chamados; e os dados técnicos dos equipamentos (situação, toner, contadores e inventário dos computadores) enviados pelo agente coletor.</p>
+      <h4>6. Auditech, cotas e cópias</h4>
+      <p>Quando a sua empresa contrata o Auditech, o servidor de impressão registra quem imprimiu, de qual computador e setor, em qual impressora, o nome do documento, as páginas e a hora. Esses registros servem para a auditoria e as cotas da sua empresa e só são vistos pela Assistech e pelos acessos da sua empresa com essa permissão. As cópias dos documentos impressos, quando ligadas, ficam guardadas no servidor de impressão da sua empresa, abertas só para o usuário do Windows que a sua empresa escolheu, e não são enviadas para a Assistech.</p>
+      <h4>7. Fotos, relatórios e localização</h4>
+      <p>As fotos, os relatórios de atendimento e os comprovantes de entrega ficam guardados no chamado, para a sua empresa e a Assistech consultarem. Durante uma entrega de toner para a sua empresa, você pode ver no mapa onde está o motorista da Assistech.</p>
+      <h4>8. Guarda e segurança</h4>
+      <p>Os dados ficam em servidores protegidos, com acesso separado por empresa e por permissão. Neste navegador o portal guarda só o necessário para manter você conectado e as suas preferências (como o modo escuro).</p>
+      <h4>9. Seus direitos</h4>
+      <p>Você pode pedir para ver, corrigir ou apagar os seus dados pessoais. Alguns dados podem ser mantidos pelo tempo exigido em lei ou no contrato (por exemplo, chamados e faturas).</p>
+      <h4>10. Mudanças neste termo</h4>
+      <p>Quando este termo mudar, o portal mostra a nova versão e pede o seu aceite de novo no próximo acesso.</p>
+      <h4>11. Dúvidas</h4>
+      <p>Para dúvidas sobre este termo ou sobre os seus dados, ou para avisar de um problema de segurança (como uma senha que vazou), fale com a Assistech pelo telefone ${esc(AP_CONFIG.EMPRESA.telefone)} ou abra um chamado do tipo <b>Suporte</b> aqui no portal.</p>`;
+  },
+  abrir(aceitar) {
+    const eu = Est.eu || {}, aceito = eu.termo_versao === TERMO_PORTAL && eu.termo_aceito_em;
+    const quando = aceito ? new Date(eu.termo_aceito_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const html = `<article class="termo">
+      <p class="termo-sub">Portal <b>AssisPrint</b> · Assistech Outsourcing de TI<br>Versão do termo: dezembro de 2026</p>
+      ${aceitar ? '<div class="termo-aviso">Antes de continuar, leia e aceite o termo de uso do portal.</div>' : ''}
+      ${this.texto()}
+      ${!aceitar && aceito ? `<p class="termo-ok">✓ Você aceitou este termo em ${esc(quando)}.</p>` : ''}
+    </article>`;
+    const m = abrirModal('Termo de uso', html, aceitar ? {
+      salvar: 'Li e aceito',
+      onSalvar: async () => { const r = chk(await sb.rpc('aceitar_termo', { p_versao: TERMO_PORTAL })); Est.eu = { ...Est.eu, ...r }; toast('Termo de uso aceito'); },
+    } : {});
+    m.classList.add('modal-termo');
+    if (!aceitar) { const b = $('.modal-rodape [data-fechar]', m); if (b) b.textContent = 'Fechar'; return; }
+    // aceite obrigatório: sem fechar pelo ✕; quem não aceitar sai da conta
+    $('.modal-topo [data-fechar]', m)?.remove();
+    const sair = $('.modal-rodape [data-fechar]', m);
+    sair.textContent = 'Não aceito (sair)';
+    sair.onclick = async () => { fecharModal(); await sb.auth.signOut({ scope: 'local' }); };
   },
 };
 
