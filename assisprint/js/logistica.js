@@ -70,6 +70,7 @@ const Logistica = {
   async pedidos(edita) {
     const lista = chk(await LG.db().rpc('logistica_pedidos')) || [];
     const st = { sel: new Set(), busca: '', so: sessionStorage.getItem('lg_so') || 'livres' };
+    const trocaModelo = LG.pode('logistica.rotas') || LG.pode('chamados.editar');
     const corpo = $('#lg-corpo');
     const totalToner = l => l.reduce((s, p) => s + (tonersDo({ tipo: 'Toner', toner: p.toner })?.total || 0), 0);
     corpo.innerHTML = `
@@ -110,10 +111,11 @@ const Logistica = {
           <td><a class="link" ${LG.chamado(p.id)}><b>${numCh(p.id)}</b></a><button type="button" class="lg-info" data-info="${p.id}" aria-label="Ver detalhes do pedido ${numCh(p.id)}" aria-expanded="false" title="Ver detalhes do pedido">i</button>${p.prioridade ? ' <span class="lg-estrela" title="Prioridade de entrega">★ Prioridade</span>' : ''}
             <div class="sub">aberto ${relativo(p.created_at)}${p.impressora ? ' · ' + esc(p.impressora) : ''}${p.setor ? ' · ' + esc(p.setor) : ''}</div></td>
           <td><b>${esc(p.destino)}</b><div class="sub">${esc(Mapa.textoEndereco(p.end) || 'Sem endereço cadastrado')}${p.end?.lat ? '' : ' <span class="lg-semgeo" title="Ainda sem ponto no mapa">· sem ponto no mapa</span>'}</div></td>
-          <td>${t ? pilulasToner(t) : ''}</td>
+          <td>${t ? pilulasToner(t) : ''}${ModeloLg.celula(p, trocaModelo)}</td>
           <td>${p.rota ? `<span class="lg-st lg-st-${p.rota.status}">${p.rota.status === 'em_andamento' ? 'Saiu para entrega' : 'Em rota'}</span><div class="sub">${esc(p.rota.motorista || '')}</div>`
             : '<span class="muted">Aguardando rota</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
       Balao.ligar(el, id => lista.find(p => p.id === +id));
+      $$('[data-modelo]', el).forEach(b => b.onclick = () => ModeloLg.alterar(lista.find(p => p.id === +b.dataset.modelo), desenhar));
       if (!edita) return;
       $$('[data-sel]', el).forEach(c => c.onchange = () => { c.checked ? st.sel.add(+c.dataset.sel) : st.sel.delete(+c.dataset.sel); desenhar(); });
       if ($('#lg-todos')) $('#lg-todos').onchange = ev => { livresL.forEach(p => ev.target.checked ? st.sel.add(p.id) : st.sel.delete(p.id)); desenhar(); };
@@ -458,6 +460,7 @@ const Balao = {
         <button type="button" class="btn-icone lg-b-x" data-fechar-balao aria-label="Fechar">✕</button></div>
       <div class="lg-b-desc">${p.descricao ? esc(p.descricao) : '<span class="muted">Sem descrição.</span>'}</div>
       ${linha('Toner', t ? pilulasToner(t) : '')}
+      ${linha('Modelo', ModeloLg.texto(p))}
       ${linha('Empresa', esc(p.destino || p.empresa || ''))}
       ${linha('Endereço', esc(Mapa.textoEndereco(p.end) || ''))}
       ${linha('Impressora', esc([p.impressora, p.setor].filter(Boolean).join(' · ')))}
@@ -502,5 +505,56 @@ const Balao = {
     if (!this.el?.classList.contains('aberto')) return;
     this.el.classList.remove('aberto'); this.botao?.setAttribute('aria-expanded', 'false');
     this.botao = null; this.fixo = false;
+  },
+};
+
+// Modelo do toner nos pedidos da Logística: aparece embaixo da quantidade; "Alterar modelo" troca por um toner que tem no estoque.
+// O servidor confere a permissão (montar rotas ou alterar chamados), a cor e se o toner tem no estoque.
+const ModeloLg = {
+  cores(p) { const t = tonersDo({ tipo: 'Toner', toner: p.toner }); return t ? Object.keys(t.porCor).filter(k => k !== 'nao_informado') : []; },
+  texto(p) {
+    const m = p.toner?.modelos || {}, cs = this.cores(p);
+    return cs.map(k => `${cs.length > 1 ? nomeCor(k) + ': ' : ''}${m[k] ? esc(m[k]) : '<span class="muted">não informado</span>'}`).join(' · ');
+  },
+  celula(p, troca) {
+    if (!this.cores(p).length) return '';
+    return `<div class="lg-mod">Modelo: <b>${this.texto(p)}</b></div>${troca && p.status !== 'Concluído'
+      ? `<button type="button" class="btn btn-sm lg-mod-btn" data-modelo="${p.id}">Alterar modelo</button>` : ''}`;
+  },
+  // o toner serve na impressora? (as partes com número de um dos modelos cadastrados aparecem no nome da impressora)
+  serve(compat, impressora) {
+    const k = String(impressora || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (k.length < 3) return false;
+    return (compat || []).some(c => String(c).toUpperCase().split(/[/,;]/).some(alt => {
+      const t = alt.split(/[^A-Z0-9]+/).filter(x => /\d/.test(x)); return t.length && t.every(x => k.includes(x)); }));
+  },
+  async alterar(p, depois) {
+    if (!p) return;
+    let itens; try { itens = chk(await LG.db().rpc('logistica_toners_estoque')) || []; } catch (e) { return erro(e); }
+    const atual = p.toner?.modelos || {};
+    const blocos = this.cores(p).map(k => {
+      const op = itens.filter(i => i.cor === k || i.cor === 'nao_aplica')
+        .map(i => ({ ...i, ok: this.serve(i.compat, p.impressora) })).sort((a, b) => b.ok - a.ok);
+      const lista = op.length ? op.map(i => { const cod = i.codigo || i.modelo; return `<label class="lg-mod-op${i.ok ? ' serve' : ''}">
+          <input type="radio" name="lm-${k}" value="${i.id}" ${atual[k] && atual[k] === cod ? 'checked' : ''}>
+          <span><b>${esc(cod)}</b> ${esc([i.marca, i.modelo !== cod ? i.modelo : ''].filter(Boolean).join(' · '))}
+            <small>${fmtNum(i.quantidade)} no estoque${i.ok ? ' · <b class="lg-mod-serve">serve nesta impressora</b>' : ''}</small></span></label>`; }).join('')
+        : '<p class="muted small">Nenhum toner dessa cor no estoque.</p>';
+      return `<fieldset class="lg-mod-grupo"><legend>Toner ${esc(nomeCor(k).toLowerCase())} · agora: <b>${atual[k] ? esc(atual[k]) : 'não informado'}</b></legend>${lista}</fieldset>`;
+    }).join('');
+    abrirModal(`Modelo do toner · Pedido ${numCh(p.id)}`, `
+      <p class="small muted">${esc(p.destino || '')}${p.impressora ? ' · ' + esc(p.impressora) : ''}. Só aparecem os toners que têm no estoque.</p>${blocos}`, {
+      salvar: 'Salvar modelo',
+      onSalvar: async m => {
+        let mudou = false;
+        for (const k of this.cores(p)) {
+          const v = $(`input[name="lm-${k}"]:checked`, m)?.value; if (!v) continue;
+          const it = itens.find(i => i.id === +v); if (!it || (it.codigo || it.modelo) === atual[k]) continue;
+          p.toner = chk(await LG.db().rpc('logistica_toner_modelo', { p_chamado: p.id, p_cor: k, p_item: +v })) || p.toner; mudou = true;
+        }
+        toast(mudou ? `Modelo do toner alterado no pedido ${numCh(p.id)}` : 'Nada mudou');
+        depois?.();
+      },
+    });
   },
 };
