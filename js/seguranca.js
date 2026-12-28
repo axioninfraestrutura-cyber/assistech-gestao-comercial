@@ -117,7 +117,7 @@ const Seguranca = {
         <p class="muted">Para incluir o banco do AssisPrint na verificação, o acesso com o seu e-mail precisa ser Administrador no AssisPrint.</p></div>`;
     return `<div class="card card-pad sg-ap"><b>AssisPrint não verificado</b><p class="muted">${esc(e)}</p></div>`;
   },
-  pinta(html) { const c = 197121'#sg-conteudo'); c.innerHTML = html; this.ligarFeito(c); },
+  pinta(html) { const c = $('#sg-conteudo'); c.innerHTML = html; this.ligarFeito(c); },
   achadoHtml(a) {
     return `<div class="sg-achado sg-${a.nivel}"><span class="sg-nivel">${SG_NIVEIS[a.nivel].nome}</span>
       <div><b>${esc(a.titulo)}</b><p>${a.detalhe}</p>${a.acao ? `<p class="sg-acao">→ ${a.acao}</p>` : ''}</div></div>`;
