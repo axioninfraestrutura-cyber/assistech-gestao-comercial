@@ -272,7 +272,8 @@ const FeRel = {
     const [chs, clis, fils, eqs, ats, usus] = await Promise.all([
       apTodas(() => sbA.from('chamados').select('id,tipo,status,cliente_id,equipamento_id,ativo_id,created_at,atendimento_em,concluido_em,atendente_id,atendente_nome')
         .gte('created_at', ini).lte('created_at', fim).order('id')),
-      apTodas(() => sbA.from('clientes').select('id,nome,cidade,uf,lat,lng').order('id')),
+      // sem permissão para o ponto no mapa das empresas: lê sem ele (o mapa fica só com os pontos das filiais)
+      apTodas(() => sbA.from('clientes').select('id,nome,cidade,uf,lat,lng').order('id')).catch(() => apTodas(() => sbA.from('clientes').select('id,nome,cidade,uf').order('id'))),
       apTodas(() => sbA.from('filiais').select('id,cliente_id,nome,cidade,uf,lat,lng').order('id')),
       apTodas(() => sbA.from('equipamentos').select('id,filial_id').order('id')),
       apTodas(() => sbA.from('ativos').select('id,filial_id').order('id')),
